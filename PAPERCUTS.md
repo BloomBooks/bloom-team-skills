@@ -188,6 +188,46 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
 - **Context:** investigating a BloomBridge origami/overflow bug; reading `HtmlGenerator.pagePx` and
   `origamiPaneRect`.
 
+## 2026-08-06 — Chrome MCP `computer` screenshots dead in this session; `chrome-devtools-cli` covered for it
+- **Cut:** Every `mcp__claude-in-chrome__computer` action with `action: screenshot` failed with
+  "Script injection timed out after 5000ms — the page is busy or mid-navigation", including on a
+  freshly-loaded `https://example.com` in a brand new tab. So it was not the page: the extension's
+  capture path was simply broken for the whole session. `javascript_tool`, `navigate`,
+  `read_console_messages` and `tabs_*` on the *same* tab all worked fine throughout, which makes the
+  failure easy to misread as "my app is hanging" and send you debugging a nonexistent render loop.
+  I burned several round trips proving the page was idle (patched `console.log` and counted calls
+  over 1s: zero) before concluding the tool was at fault.
+- **Idea:** When `computer screenshot` times out, don't debug the page — first sanity-check the tool
+  against `example.com` in a new tab. If that fails too, fall back to the `chrome-devtools-cli`
+  skill: `chrome-devtools new_page <url>` then `chrome-devtools take_screenshot --filePath <png>`
+  worked first try. Two gotchas with that fallback: it drives its **own** Chrome instance (separate
+  profile, so localStorage from the extension-driven tab is not there — seed it with
+  `evaluate_script`), and `evaluate_script` rejects a multi-line arrow function ("Unexpected token
+  ')'"), so collapse the script to one line before passing it. Remember `chrome-devtools stop` at
+  the end; `new_page` also holds the terminal until the daemon is stopped, so run it backgrounded.
+- **Context:** verifying the config-r prototyper's three-pane layout (Phase 0 + 1) in the browser.
+- **seen again 2026-09-11:** two more `evaluate_script` traps, both from its argument splitting.
+  It splits the script on spaces, so any selector containing a space — `[data-q="Q2 leave-comment"]`
+  — is torn into separate args and comes back as `Element uid "..." not found`; `--args` does not
+  help, as those are read as element UIDs, not strings. Worse, the split fragments are then
+  interpreted by the shell, which silently created three junk files in the repo working tree
+  (`1+1`, `document.documentElement.clientWidth`, ...) that would have been committed unnoticed.
+  Workaround: keep the whole script space-free outside string literals, or select without spaces
+  and compare attributes in JS. Check `git status` after driving the CLI.
+- **seen again 2026-08-19:** same failure across a whole session, on a local Vite dev server and
+  its `vite preview` build alike, in a fresh tab. `javascript_tool`, `navigate`,
+  `read_console_messages` and `tabs_close_mcp` all worked on that tab throughout. Verified a new
+  dashboard tab entirely through the DOM instead: read back the SVG geometry and the rendered
+  labels, dispatched `click` on the regions, and drove the filter box with the native value
+  setter plus an `input` event. That was enough to catch a real bug (a filter left over from the
+  previously selected region), so DOM-reading is a workable substitute for anything but pure
+  appearance.
+- **seen again 2026-08-24:** same failure for a whole session on Google Sheets, a localhost Vite
+  dev page, and every other tab: `computer screenshot` and `get_page_text` timed out on every
+  attempt, while `navigate`, `read_console_messages` and `tabs_*` worked. The `chrome-devtools-cli`
+  fallback again worked first try (new_page, take_snapshot, click, take_screenshot), and it was
+  enough to verify the bloom-budget-tracker dashboard visually and drive its review-queue flow.
+
 ## 2026-08-13 — The Edit tool cannot touch a line containing a zero-width character
 - **Cut:** ESLint's `no-irregular-whitespace` flagged a literal U+200B in a spec assertion
   (`expect(entries).not.toContain("​")` written with the real character). Every attempt to
@@ -221,6 +261,25 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
   project up. Also: when Bash is denied for a file edit, the Edit tool is the fallback and works.
 - **Context:** EthnoLib `supporting-data`, applying two migrations after the developer asked
   "what do we need so you can operate Supabase for me just like GitHub".
+
+## 2026-09-21 — OpenRouter's model list is not an existence test for a model
+
+- **Cut:** Asked to use `typesafe/jev-1.13`, I checked `https://openrouter.ai/api/v1/models` (446
+  models) and the model's own page, got no match and an HTTP 404, and told the developer the model
+  did not exist. It does: BloomBridge has been calling it for weeks from
+  `packages/lib/src/2-llm/jevClient.ts`. Jev is served from a separate alpha endpoint
+  (`/api/alpha/decisions`, a body shape of its own rather than chat completions) and is absent from
+  both the public catalog and the marketing pages, so the two obvious checks agree with each other
+  and are both wrong.
+- **Idea:** Before concluding that a model, endpoint or tool the developer named does not exist,
+  grep the transcripts (`~/.claude/projects/<repo-slug>/*.jsonl`) and the sibling repos — "a
+  previous session already did this" is a lookup, and here the working client, the endpoint URL and
+  the auth shape were all sitting in a file. A 404 plus an empty catalog is evidence about the
+  catalog, not about the thing.
+- **Also worth knowing:** the `OPENROUTER_KEY` in the User environment scope is dead (401 "User not
+  found" on `/api/v1/key`), as is `openrouterKey` in `~/.bloombridge/settings.json`. Anything
+  reaching OpenRouter from this machine needs a fresh key first.
+- **Context:** BL-16458 game theme editor, wiring "describe a theme in words" into the editor.
 
 ## 2026-10-14 — Deleting a worktree can empty the node_modules its junction points at
 
