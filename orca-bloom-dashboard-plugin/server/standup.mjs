@@ -44,6 +44,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { ORGS, orgsQuery } from "./row-facts.mjs";
 import { mayHoldPrompt, promptText, typedPrompt } from "./transcripts.mjs";
+import { isMain } from "../../is-main.mjs";
 
 export const WEEKDAYS = 3;
 // The stand-up meeting's time of day, Monday to Friday, in its time zone (which follows daylight
@@ -340,7 +341,7 @@ export function teamRepos(repos) {
 }
 
 // node standup.mjs: print the developer's days.
-if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, "/").split("/").pop())) {
+if (isMain(import.meta.url)) {
   const { developer } = await import("../../developer.mjs");
   const { reviewedCards } = await import("./reviewed.mjs");
   const token = process.env.YOUTRACK_BOT || execFileSync("powershell.exe", ["-NoProfile", "-Command", "[Environment]::GetEnvironmentVariable('YOUTRACK_BOT','User')"], { encoding: "utf8" }).trim();

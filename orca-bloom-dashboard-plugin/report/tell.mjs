@@ -11,7 +11,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { isMain } from "../../is-main.mjs";
 
 export const KINDS = ["card-changed", "pr-changed", "refresh"];
 
@@ -33,5 +33,4 @@ export async function main([kind]) {
   else console.log((await tellDashboard(kind)) ? "told the dashboard" : "no dashboard service is running");
 }
 
-const isMain = (() => { try { return fs.realpathSync(process.argv[1] || "") === fs.realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } })();
-if (isMain) await main(process.argv.slice(2));
+if (isMain(import.meta.url)) await main(process.argv.slice(2));

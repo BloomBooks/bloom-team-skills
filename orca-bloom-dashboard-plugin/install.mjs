@@ -22,6 +22,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { ORIGIN, dataDir, dataFile, serviceKey, readJsonFile } from "./server/env.mjs";
+import { isMain } from "../is-main.mjs";
 
 const here = path.dirname(fs.realpathSync(fileURLToPath(import.meta.url)));
 const settingsFile = path.join(os.homedir(), ".claude", "settings.json");
@@ -75,9 +76,7 @@ function installHooks(remove) {
   return remove ? "removed" : "written";
 }
 
-// Run as a script, and not imported: through the skills link, argv[1] is another path to this file.
-const isMain = (() => { try { return fs.realpathSync(process.argv[1] || "") === fs.realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } })();
-if (isMain) {
+if (isMain(import.meta.url)) {
   const args = process.argv.slice(2);
   const remove = args.includes("--uninstall");
   fs.mkdirSync(dataDir(), { recursive: true });

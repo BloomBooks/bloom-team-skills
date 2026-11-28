@@ -6,9 +6,9 @@
 // Run on its own to see the list: node review-requests.mjs
 
 import { execFileSync } from "node:child_process";
-import { pathToFileURL } from "node:url";
 import { cardOf, orgsQuery } from "./row-facts.mjs";
 import { graphqlBatches } from "./reviewed.mjs";
+import { isMain } from "../../is-main.mjs";
 
 /**
  * Asks GitHub for the open PRs in the team's organizations that request a review from
@@ -61,7 +61,7 @@ export function requestLines(items) {
   }).sort((a, b) => a.openedAt.localeCompare(b.openedAt));
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] || "").href) {
+if (isMain(import.meta.url)) {
   const { developer } = await import("../../developer.mjs");
   const dev = await developer();
   for (const l of reviewRequests(dev.github)) console.log(`${l.id.padEnd(22)} ${l.author.padEnd(16)} ${l.pr}  ${l.summary}`);

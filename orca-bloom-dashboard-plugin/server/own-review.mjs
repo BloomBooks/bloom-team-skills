@@ -18,8 +18,8 @@
 // each source could be read. Prints null when neither could.
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { pathToFileURL } from "node:url";
 import * as reviewable from "./reviewable.mjs";
+import { isMain } from "../../is-main.mjs";
 
 const exec = promisify(execFile);
 async function out(cmd, args) {
@@ -112,7 +112,7 @@ export async function ownReview(prUrl, githubLogin) {
   return { files: gh.files.length, reviewed: gh.files.length - left.length, left, github: true, reviewable: reviewableOk };
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] || "").href) {
+if (isMain(import.meta.url)) {
   const { developer } = await import("../../developer.mjs");
   const url = process.argv[2];
   if (!url) { console.error("usage: node own-review.mjs <PR URL>"); process.exit(1); }

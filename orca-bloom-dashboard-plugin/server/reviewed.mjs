@@ -24,6 +24,7 @@
 
 import { execFileSync } from "node:child_process";
 import { orgsQuery } from "./row-facts.mjs";
+import { isMain } from "../../is-main.mjs";
 
 const DAYS = 14;
 // How far back the search for PRs reaches. Past DAYS, a review stays on the list only when its
@@ -269,7 +270,7 @@ export function cardFollowUps(prs, me) {
 }
 
 // node reviewed.mjs: print the developer's lists.
-if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, "/").split("/").pop())) {
+if (isMain(import.meta.url)) {
   const { developer } = await import("../../developer.mjs");
   const token = process.env.YOUTRACK_BOT || execFileSync("powershell.exe", ["-NoProfile", "-Command", "[Environment]::GetEnvironmentVariable('YOUTRACK_BOT','User')"], { encoding: "utf8" }).trim();
   const yt = async (p, params) => {
