@@ -8,9 +8,9 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 import { oneLine, promptText, typedPrompt } from "./server/transcripts.mjs";
 import { agentState, norm, orca } from "../orca-worktrees.mjs";
+import { isMain } from "../is-main.mjs";
 
 const home = os.homedir();
 const PROMPTS_SHOWN = 3;
@@ -154,7 +154,7 @@ export async function panelFacts({ displayName, branch, paneKey, terminalIds, pa
   };
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] || "").href) {
+if (isMain(import.meta.url)) {
   const wt = process.argv[2];
   if (!wt) { console.error("usage: node panel-facts.mjs <worktree path>"); process.exit(1); }
   console.log(JSON.stringify(await panelFacts({ path: wt }), null, 2));

@@ -23,8 +23,8 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 import { callService } from "./bloom-services/sources.mjs";
+import { isMain } from "./is-main.mjs";
 
 export const FILE = join(homedir(), ".claude", "bloom-developer.json");
 
@@ -96,7 +96,7 @@ export async function developer() {
   return rec;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (isMain(import.meta.url)) {
   const args = process.argv.slice(2);
   const rec = load();
   if (args[0] === "--set") {

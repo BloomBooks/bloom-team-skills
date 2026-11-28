@@ -10,9 +10,9 @@
 // Usage: node pr-comments.mjs <PR URL>
 // Prints { total, from: [{ who, you, count }], texts, peers }, the developer first, or null when
 // Reviewable could not be read.
-import { pathToFileURL } from "node:url";
 import { pool } from "./own-review.mjs";
 import { discussion, discussionKeys, reviewState } from "./reviewable.mjs";
+import { isMain } from "../../is-main.mjs";
 
 // A comment that starts with a bracketed tag, which is no Markdown link.
 const TAGGED = /^\s*\[[^\]\n]+\](?!\()/;
@@ -112,7 +112,7 @@ export async function prComments(prUrl, githubLogin, now = Date.now()) {
   }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] || "").href) {
+if (isMain(import.meta.url)) {
   const { developer } = await import("../../developer.mjs");
   const url = process.argv[2];
   if (!url) { console.error("usage: node pr-comments.mjs <PR URL>"); process.exit(1); }

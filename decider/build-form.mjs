@@ -7,6 +7,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isMain } from "../is-main.mjs";
 
 const TEMPLATE = path.join(path.dirname(fileURLToPath(import.meta.url)), "form.html");
 
@@ -35,7 +36,7 @@ export function buildForm(form) {
   return fs.readFileSync(TEMPLATE, "utf8").replace("/*FORM*/", () => json);
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   const [input, output] = process.argv.slice(2);
   if (!input || !output) {
     console.error("usage: node build-form.mjs <form.json> <page.html>");

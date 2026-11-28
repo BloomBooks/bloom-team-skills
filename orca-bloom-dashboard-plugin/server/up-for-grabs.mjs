@@ -11,8 +11,8 @@
 // Run on its own to see the list: node up-for-grabs.mjs [board]
 
 import { execFileSync } from "node:child_process";
-import { pathToFileURL } from "node:url";
 import { cardFacts, cardPrs, cardReviewers, isAssignee } from "./reviewed.mjs";
+import { isMain } from "../../is-main.mjs";
 
 /**
  * The open, ready PRs of a card that "Review up for grabs" shows ([] for none), from the card's PRs
@@ -48,7 +48,7 @@ export async function upForGrabs(yt, board, githubLogin, youtrackLogin) {
   return out.sort((a, b) => a.readyAt.localeCompare(b.readyAt));
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] || "").href) {
+if (isMain(import.meta.url)) {
   const { developer } = await import("../../developer.mjs");
   const token = process.env.YOUTRACK_BOT || execFileSync("powershell.exe", ["-NoProfile", "-Command", "[Environment]::GetEnvironmentVariable('YOUTRACK_BOT','User')"], { encoding: "utf8" }).trim();
   const yt = async (p, params) => {

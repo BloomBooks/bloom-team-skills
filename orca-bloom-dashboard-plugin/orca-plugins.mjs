@@ -19,6 +19,7 @@
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isMain } from "../is-main.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -117,7 +118,7 @@ export function describe(result) {
     });
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
     const args = process.argv.slice(2);
     const result = loadOrcaPlugins({ approve: args.includes("--approve") });
     if (args.includes("--json")) {

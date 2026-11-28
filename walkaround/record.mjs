@@ -19,7 +19,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { isMain } from "../is-main.mjs";
 
 const git = (worktree, args, env) =>
   execFileSync("git", ["-C", worktree, ...args], {
@@ -112,8 +112,7 @@ export function finishedRecord(worktree) {
 export const simplifyNote = ({ simplify }) =>
   simplify.status === "ran" ? "(/simplify ran)" : `(/simplify not needed: ${simplify.reason})`;
 
-// Compared by real path, so the CLI also runs through the ~/.claude/skills symlink.
-if (process.argv[1] && fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url))) {
+if (isMain(import.meta.url)) {
   const args = process.argv.slice(2);
   const wtArg = args.indexOf("--worktree");
   const worktree = topOf(wtArg >= 0 ? args.splice(wtArg, 2)[1] : "");

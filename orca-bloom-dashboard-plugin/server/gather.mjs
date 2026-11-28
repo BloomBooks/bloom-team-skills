@@ -11,7 +11,6 @@
 import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
 import { writeFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
 import { developer } from "../../developer.mjs";
 import { callService } from "../../bloom-services/sources.mjs";
 import { reviewedCards, backForReview as cardsBackForReview } from "./reviewed.mjs";
@@ -21,6 +20,7 @@ import { standupDays, teamRepos } from "./standup.mjs";
 import { cardOf, cardsOf, checksState, reportDecisions, reportOf } from "./row-facts.mjs";
 import { agentState, orca as orcaCli } from "../../orca-worktrees.mjs";
 import { removalWarnings, statusEntries } from "./stale-worktrees.mjs";
+import { isMain } from "../../is-main.mjs";
 
 // `raw` keeps the output as git wrote it: `git status` starts a line with a space.
 function run(cmd, args, { raw = false, ...opts } = {}) {
@@ -305,7 +305,7 @@ export async function gather({ board: boardArg = null, core = false } = {}) {
 return { gatheredAt: new Date().toISOString(), core, board, boardActivity, boards, cards: kept, reviewRequests, standup, backForReview, upForGrabs, staleWorktrees, worktrees: worktrees.filter(w => onBoard(w.card)), prs: prs.filter(p => onBoard(p.card)) };
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] || "").href) {
+if (isMain(import.meta.url)) {
   const card = process.argv.indexOf("--card");
   if (card > 0) {
     const [out, , id, ...repos] = process.argv.slice(2);
