@@ -57,16 +57,6 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
 - **Idea:** Add to the `windows-agent-gotchas` list in TEAM-AGENTS.md: run wrangler with `--cwd <folder outside the repo>` or `--config <file>`, and run `git status` afterwards.
 - **Context:** lameta, Claude Opus 5.5 while writing the `share-lameta-alpha` skill.
 
-## 2026-10-20 — youtrack-create-issue's sprint endpoint returns 404
-
-- **Cut:** Step 3 of `youtrack-create-issue` adds the issue to the release sprint with `POST /api/agiles/89-5/sprints/93-213/issues` and `{"id":"<numeric id>"}`. As the Bot, that returned HTTP 404, so the following `State Ready For Work` command failed with "Set Kanban Board before leaving Incoming". The command `Kanban Board Bloom 6.5` through `POST /api/commands` set the field at once.
-- **Idea:** Replace step 3 with the `Kanban Board Bloom <version>` command (the field's values are named like the sprints, e.g. `Bloom 6.5`).
-- **Context:** creating BL-17026, Claude Opus 5.5 during youtrack-create-issue.
-- **Note (2026-10-22):** caused by using an archived board, not a broken endpoint. Sprint `93-213`
-  is Bloom 6.5, which was already archived on 2026-10-20; the same call adding BL-17040 to the live
-  Bloom 6.6 sprint (`93-216`) returned 200. The skill now says never to create a card on an
-  archived board.
-
 ## 2026-10-15 — Breaking the source on purpose can break an e2e run that uses the same dev server
 
 - **Cut:** An e2e run whose Bloom loads its UI from a worktree's Vite dev server runs whatever source is on disk at that moment. An agent that breaks the source on purpose, for a minute, to check that its tests catch the breakage can make a concurrent e2e run fail in a way the real code doesn't. This is a risk; it was not proven to cause the failure that raised it.
@@ -84,53 +74,6 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
 - **Cut:** In a BloomLibrary2 git worktree, `pnpm install`'s postinstall (`shx rm -rf .git/hooks && shx ln -s ../.husky .git/hooks`) fails because `.git` is a file there. pnpm's verify-deps-before-run then re-runs that failing install on every `pnpm exec`, including the husky pre-commit hook's `pnpm exec pretty-quick` / `lint-staged`, so `git commit` fails. `husky install` also rewrites `.husky/.gitignore` each time.
 - **Idea:** Make the postinstall skip the hooks symlink when `.git` is not a directory (or drop it; `prepare: husky install` already exists), or document `export npm_config_verify_deps_before_run=false pnpm_config_verify_deps_before_run=false` (both are needed with pnpm 11; hooks still run) plus calling `node_modules/.bin/*` directly.
 - **Context:** BL-17000-relogin worktree, PR BloomBooks/BloomLibrary2#625, Claude Opus 5.5 during preflight.
-
-## 2026-10-05 — `reviewable-replies` cannot start a new thread, and its Bash recipe hangs
-
-- **Cut:** the installed `reviewable` CLI (1.0.1) has no `discussions create`, so a reviewer's
-  "post a comment on this line" can't be done; 1.3.1 (`pnpm dlx reviewable@1.3.1`) has it, but
-  its `location` needs Reviewable's internal file key, found only via `review files list`. Every
-  `reviewable` call from the Bash tool hung with no output (even under `timeout 60`); the same
-  calls from PowerShell via `cmd /c "... < body.json > out.txt"` worked at once.
-- **Idea:** in `reviewable-replies`, bump the CLI to 1.3.x, add the create recipe (files list →
-  file key → `discussions create`, which leaves a draft), and make the PowerShell/cmd form the
-  primary one instead of Bash.
-- **Context:** reviewing PR 8388 (BL-16902) for Hatton.
-
-## 2026-10-02 — Vite+ downloads pnpm 12.8.1, which then will not run
-
-- **Cut:** `vp create vite -- <name> --template react-ts` wrote `devEngines.packageManager` pnpm
-  12.8.1 into package.json and downloaded it under `D:\.pnpm-store\v11\links\@\pnpm\12.8.1\`, but
-  every `vp install` then failed: `'...\node_modules\pnpm\pnpm' is not recognized as an internal
-  or external command`.
-- **Idea:** Find out why the downloaded pnpm has no runnable entry point. Until then, the
-  workaround is to set `devEngines.packageManager.version` to the globally installed pnpm (11.0.3).
-- **Context:** D:\coanda scaffold, vp v0.2.1, hit by Hatton's agent.
-
-## 2026-09-27 — `curl -F file=@/c/...` in Git Bash uploads nothing and says nothing
-
-- **Cut:** Git Bash's `curl` is the mingw64 build, which does not translate MSYS paths inside
-  `-F "file=@/c/Users/..."`. The `youtrack-api` attachment upload then returned an empty body with
-  exit 0 and attached nothing; only listing the attachments afterwards showed it had failed.
-- **Idea:** In `youtrack-api` (and `pr-attach`, if it takes paths the same way), say to pass a
-  Windows path (`C:/Users/...`) to `-F`, and add `-w '%{http_code}'` to the upload example so a
-  silent failure shows.
-- **Context:** BL-16931 preflight, attaching a screenshot to the card.
-
-## 2026-09-23 — Orca-started workers cannot build a worktree's front end without an auto-mode allow line
-
-- **Cut:** a Claude worker following `add-e2e-test` in its own worktree was refused `pnpm build`
-  by the auto-mode classifier ("Modify Shared Resources"), refused again after the developer added
-  `Bash(pnpm -C * build)` to `permissions.allow` (the worker had appended `> log 2>&1`, so the
-  pattern no longer matched, and a go-ahead relayed by the controller session was read as an
-  "Auto-Mode Bypass"). The controller may not run it on the worker's behalf. BL-16777's card sat
-  blocked for over an hour on a five-minute build.
-- **Idea:** what worked was a plain-language entry in `autoMode.allow` in `~/.claude/settings.json`
-  ("Building BloomDesktop into a worktree's own output folder … while writing or running BloomE2E
-  tests in a worktree no developer is running Bloom from, as the add-e2e-test skill directs"). Put
-  that sentence in `add-e2e-test` and `improve-test-automation-coverage` as a one-time setup step,
-  and tell workers to run the build without output redirection so allow patterns match.
-- **Context:** the 2026-09-23 UI-test run over John's 6.6 cards; worker in D:/grid-calendar.
 
 ## 2026-09-22 — `ln -s` in Git Bash copies a skill folder instead of linking it
 
@@ -154,16 +97,6 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
   section of TEAM-AGENTS.md next to the "never `cd`" rule.
 - **Context:** D:\bloom, moving the AI image editor pin to dist-v0.2.3; caught and reset within
   the same turn, no push happened.
-
-## 2026-09-05 — A worktree named `*-tests` made vitest coverage exclude the whole tree
-- **Cut:** In bloom-table, `coverage.exclude: ["tests/**"]` in `vite.config.ts` reported 0 of 0
-  files with no warning. The pattern is matched against the absolute path, and the worktree was
-  `D:/more-e2e-tests`, whose own directory name ends in `tests`, so every file was excluded.
-  Anchoring the pattern as `./tests/**` did not help.
-- **Idea:** Name what to measure, not what to skip: `coverage.include: ["src/**"]`. Worth a line
-  in the worktree-naming guidance in TEAM-AGENTS.md, because Orca worktree names are free text and
-  `tests`, `dist` or `src` at the end of one silently changes what such globs match.
-- **Context:** bloom-table branch `more-e2e-tests`, Phase 0 of `plans/005-test-coverage-for-shipping.md`.
 
 ## 2026-09-02 — The worktree git guard fires on the string "github.com" in a URL
 
@@ -193,25 +126,6 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
   building the path with `Join-Path` into a variable rather than inlining a quoted literal.
 - **Context:** Hit on Hatton's machine while an agent cleaned up its own test files under
   `C:\Screenshot History` during work on the screen-tray project.
-
-## 2026-07-28 — Markdown links in Claude Code replies aren't clickable in Orca's terminal
-
-- **Cut:** `[BL-16618](https://…)` in a chat reply renders coloured + underlined but does
-  nothing on click, and the URL is hidden inside the markup so it can't be copied either —
-  strictly worse than plain text. Cause is Claude Code's hyperlink gate, not Orca: it emits OSC 8
-  only for `WT_SESSION`, or `TERM_PROGRAM` in {ghostty, Hyper, kitty, alacritty, iTerm.app,
-  iTerm2, WezTerm, vscode}, or JediTerm/alacritty. Orca sets `TERM_PROGRAM=Orca`, which matches
-  nothing, so hyperlinks are suppressed. Orca's own terminal is fine — it bundles xterm.js with
-  `OscLinkService` + `WebLinksAddon` (which is why *bare* URLs are clickable).
-- **Idea:** Fixed locally with `"FORCE_HYPERLINK": "1"` in the `env` block of
-  `~/.claude/settings.json` (scoped to Claude Code; a machine-wide env var would force
-  hyperlinks on every CLI). Worth asking Orca to set `FORCE_HYPERLINK` itself when it launches
-  an agent, and/or asking Anthropic to add `Orca` to the allowlist. Note Claude Code checks an
-  embedder handshake (`attacherCaps.hyperlinks`) *before* the env var, so if Orca ever declares
-  that capability explicitly it wins over `FORCE_HYPERLINK`.
-- **Context:** Found 2026-07-28 while reporting BL-16618 links; guidance to prefer bare URLs in
-  chat replies added to `TEAM-AGENTS.md` regardless, since it survives copy-paste and doesn't
-  depend on the reader's terminal.
 
 ## 2026-07-23 — nx test runner hangs with no output; direct vitest is instant
 
@@ -247,23 +161,6 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
 - **Context:** bloom-core-supabase readiness work 2026-07-18; CI-fixture agent vs a
   concurrent reset during B-track parallelism.
 
-## 2026-07-18 — Background subagents go idle without delivering their final report
-
-- **Cut:** Claude Code background agents (Agent tool) frequently finish and emit only an
-  `idle_notification` — the final report never arrives until the coordinator sends a
-  SendMessage ping asking for it, which then works immediately. Hit 5 times in one
-  session (roughly half of all spawned agents); each costs a round-trip and user-visible
-  delay.
-- **Idea:** Investigate whether this is a harness bug or a prompt-shape issue (agents may
-  be ending on a tool call instead of final text). If prompt-shape: add a standard
-  "your final message must be the report, output it as plain text last" line to our
-  agent-spawning conventions; if harness: report upstream.
-- **Context:** bloom-core-supabase readiness session 2026-07-18, agents on sonnet+opus.
-- seen again: 2026-07-18 (decisions round) — opus agent idled twice without its report even
-  after a SendMessage ping; coordinator gave up and read the working-tree diff instead,
-  which worked fine as a fallback. The "final message must be the report" prompt line was
-  present and did not help.
-
 ## 2026-07-18 — Orca worktree rm hangs on zombie PTYs; workaround is sending "exit"
 
 - **Cut:** `orca worktree rm --force` fails with "Timed out waiting for physical PTY
@@ -275,35 +172,6 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
   `worktree rm` succeeds and locked dirs become deletable.
 - **Context:** Hit removing failed SupabaseMigration worktrees of the blorg repo (Windows,
   Git Bash PTYs).
-
-## 2026-07-17 — Machine-wide SUPABASE_* env vars silently redirect tools to a cloud project
-
-- **Cut:** John's machine has global `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY` env vars
-  pointing at a real cloud Supabase project (live service key). Any tool reading the
-  conventional `SUPABASE_*` names targets that project instead of the local stack — the new
-  sync-tool in bloom-core-supabase nearly wrote sample data into it before a Parse-side error
-  stopped the run.
-- **Idea:** Tools should use app-specific env names (sync-tool now uses `SYNC_*`) and refuse
-  non-localhost writes without an explicit opt-in flag. Also review whether those global env
-  vars should be removed from the machine (deploy creds belong in per-repo `.env` files).
-- **Context:** Hit while building `packages/sync-tool` in bloom-core-supabase (Local
-  Supabase + Blorg milestone).
-
-## 2026-07-14 — plannotator-last shows a blank page when reviewing plans
-
-- **Cut:** `/plannotator-last` runs `plannotator annotate-last`, which annotates the *last
-assistant chat message*. After plan-mode work the last message is often a one-liner, so the
-review page looks empty/broken; one invocation also died with exit code 4 after an
-interrupted turn, and retries left multiple zombie plannotator instances on different ports.
-- **Idea:** Teach the skill (or the CLI) a plan-file mode: `plannotator annotate-last --stdin --gate < <plan-file>` works today; the skill could locate the current session's plan file
-automatically, kill stale instances, and print the localhost URL.
-- **Context:** Hit while reviewing the AI-source-bubbles batch plan in BloomDesktop.
-- **Cut:** An agent driving Bloom (or another GUI app) gets stuck because a native dialog box
-opened that it doesn't see; John has to notice and dismiss it by hand.
-- **Idea:** Detection/notification: a watcher that spots unexpected top-level windows/dialogs
-during agent runs and either alerts John or auto-dismisses known-safe ones; or make the
-run-bloom skill screenshot-check for dialogs when the app seems unresponsive.
-- **Context:** Recurring across agent sessions driving Bloom.exe/WebView2.
 
 ## 2026-07-29 — The Read tool renders `//` as `\` in some source files, so comments look like syntax errors
 - **Cut:** Reading `packages/lib/src/4-generate-html/html-generator.ts` with the Read tool, several
@@ -393,19 +261,6 @@ run-bloom skill screenshot-check for dialogs when the app seems unresponsive.
   project up. Also: when Bash is denied for a file edit, the Edit tool is the fallback and works.
 - **Context:** EthnoLib `supporting-data`, applying two migrations after the developer asked
   "what do we need so you can operate Supabase for me just like GitHub".
-
-## 2026-09-14 — the documented one-file publish to dev-process-artifacts fails on any real report
-
-- **Cut:** `dev-process-artifacts.md`'s "Republishing one file: use the contents API" snippet passes
-  the base64 payload as a command-line argument (`-f content="$(base64 -w0 ...)"`). A 25 KB preflight
-  report becomes a ~33 KB argument and Git Bash rejects the whole call with
-  `/c/Program Files/GitHub CLI/gh: Argument list too long`. Every report the skills actually produce
-  is well past that, so the documented route fails on the normal case rather than an extreme one, and
-  the error names `gh` rather than the argument, which reads as a broken CLI.
-- **Idea:** Change the snippet to build a JSON body in a file and pass `--input <file>`, which has no
-  length limit: write `{"message":..., "content":<base64>, "sha":<sha>}` and call
-  `gh api -X PUT <path> --input body.json`. Worth stating the reason inline so nobody "simplifies" it
-  back to an inline argument.
 
 ## 2026-09-21 — OpenRouter's model list is not an existence test for a model
 
