@@ -237,9 +237,13 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
   bloom-core-supabase. One agent's `supabase db reset` + reimport wiped another agent's
   in-place data scrub mid-task (books went 699→0→699 under it); the second agent only
   succeeded because it made its scrub idempotent and re-ran in a tight window.
-- **Idea:** Treat the local stack as a shared resource: a convention (announce resets in the
-  workspace, or a lock file), or per-task throwaway stacks/DBs for destructive ops
-  (`supabase db reset` should be the exception, not a casual verify step).
+- **Fix:** a rule in bloom-core-supabase's AGENTS.md. `supabase db reset` is never a way to
+  check work: an agent runs it only when its task cannot be done without it, and asks the
+  developer first, because the reset wipes the data that every other agent on the machine is
+  using. A script that changes data in the local stack can be run twice with the same result,
+  so that it survives a reset by someone else. No lock file and no database per task: a lock
+  needs every agent to honor it and goes stale when a session dies, and a second stack needs
+  its own ports and a full import for each task.
 - **Context:** bloom-core-supabase readiness work 2026-07-18; CI-fixture agent vs a
   concurrent reset during B-track parallelism.
 
