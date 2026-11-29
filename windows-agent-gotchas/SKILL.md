@@ -1,6 +1,6 @@
 ---
 name: windows-agent-gotchas
-description: Diagnose a tooling failure on a Windows dev machine under Claude Code that presents as a bug in the code or the repo — a subprocess that "can't find" a file in its own cwd, a node -e that prints nothing, a heredoc-written script with impossible syntax errors, a module that won't resolve from a scratch directory, a .cmd shim that rejects arguments, a browser screenshot tool that times out, a background tab whose CSS or focus seems dead, mojibake seen only through a formatter, a backgrounded command that shows no output for minutes, npm -C serving the wrong root, sed -i or a heredoc corrupting a script, a Filename-too-long worktree, a pnpm install that says "Already up to date" after a rebase and leaves old packages in place. Use when the symptom matches a line of the "Tooling traps" index in TEAM-AGENTS.md, before changing any product code.
+description: Diagnose a tooling failure on a Windows dev machine under Claude Code that presents as a bug in the code or the repo — a subprocess that "can't find" a file in its own cwd, a node -e that prints nothing, a heredoc-written script with impossible syntax errors, a module that won't resolve from a scratch directory, a .cmd shim that rejects arguments, a browser screenshot tool that times out, a background tab whose CSS or focus seems dead, mojibake seen only through a formatter, a backgrounded command that shows no output for minutes, npm -C serving the wrong root, sed -i or a heredoc corrupting a script, a Filename-too-long worktree, a pnpm install that does nothing after a rebase. Use when the symptom matches a line of the "Tooling traps" index in TEAM-AGENTS.md, before changing any product code.
 ---
 
 # Windows and Claude Code tooling gotchas
@@ -116,8 +116,8 @@ node's `fetch` fine — probably the missing User-Agent; use node for API probin
 ## pnpm says "Already up to date" after a rebase, and installs nothing
 
 **Symptom:** after a rebase or merge, `pnpm install` prints "Already up to date" in a fraction of
-a second, and a test that came from the base branch fails only on your branch. The failure looks
-like a bug in your branch. In fact `node_modules` still holds the versions from before the rebase.
+a second, and a test that came from the base branch fails only on your branch, because `node_modules`
+still holds the versions from before the rebase.
 
 **Cause:** pnpm 11 turns on `optimisticRepeatInstall` by default. A repeat install first reads
 `node_modules/.pnpm-workspace-state-v1.json` and skips the install when no `package.json` changed
