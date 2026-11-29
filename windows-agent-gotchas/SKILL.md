@@ -1,6 +1,6 @@
 ---
 name: windows-agent-gotchas
-description: Diagnose a tooling failure on a Windows dev machine under Claude Code that presents as a bug in the code or the repo — a subprocess that "can't find" a file in its own cwd, a node -e that prints nothing, a heredoc-written script with impossible syntax errors, a module that won't resolve from a scratch directory, a .cmd shim that rejects arguments, a browser screenshot tool that times out, a background tab whose CSS or focus seems dead, mojibake seen only through a formatter, a backgrounded command that shows no output for minutes, npm -C serving the wrong root, sed -i or a heredoc corrupting a script, a Filename-too-long worktree. Use when the symptom matches a line of the "Tooling traps" index in TEAM-AGENTS.md, before changing any product code.
+description: Diagnose a tooling failure on a Windows dev machine under Claude Code that presents as a bug in the code or the repo — a subprocess that "can't find" a file in its own cwd, a node -e that prints nothing, a heredoc-written script with impossible syntax errors, a module that won't resolve from a scratch directory, a .cmd shim that rejects arguments, a browser screenshot tool that times out, a background tab whose CSS or focus seems dead, mojibake seen only through a formatter, a backgrounded command that shows no output for minutes, npm -C serving the wrong root, sed -i or a heredoc corrupting a script, a Filename-too-long worktree, a pnpm install that does nothing after a rebase. Use when the symptom matches a line of the "Tooling traps" index in TEAM-AGENTS.md, before changing any product code.
 ---
 
 # Windows and Claude Code tooling gotchas
@@ -112,6 +112,28 @@ bad. Eyeball non-ASCII JSON through `node -e`, or set `PYTHONIOENCODING=utf-8` a
 `ensure_ascii=False`. Before believing any encoding bug seen through a formatter, check one record
 through a second path. (Relatedly, Python's `urllib` gets a bare 403 from endpoints that answer
 node's `fetch` fine — probably the missing User-Agent; use node for API probing.)
+
+## pnpm says "Already up to date" after a rebase, and installs nothing
+
+**Symptom:** after a rebase or merge, `pnpm install` prints "Already up to date" in a fraction of
+a second, and a test that came from the base branch fails only on your branch, because `node_modules`
+still holds the versions from before the rebase.
+
+**Cause:** pnpm 11 turns on `optimisticRepeatInstall` by default. A repeat install first reads
+`node_modules/.pnpm-workspace-state-v1.json` and skips the install when no `package.json` changed
+since that record was written. Before pnpm 11.8.0 it did not look at `pnpm-lock.yaml` at all
+(pnpm/pnpm#12100, fixed in 11.8.0). So a rebase that changes only the lockfile, such as
+BloomDesktop's `src/BloomBrowserUI` moving `bloom-player` (declared as `"alpha"`, a dist-tag) to
+a new prerelease, installs nothing. `--force`, `--frozen-lockfile` and deleting
+`node_modules/.pnpm/lock.yaml` do not get past the check. BloomDesktop pins `pnpm@11.5.2` in
+`packageManager`, so its worktrees meet this until that pin reaches 11.8.0 or later.
+
+**Check:** compare the version in `node_modules/<pkg>/package.json` with the version that
+`pnpm-lock.yaml` names for it. When they differ, the install was skipped, unless you linked that
+package on purpose (`pnpm link`), which also makes them differ.
+
+**Fix:** delete `node_modules/.pnpm-workspace-state-v1.json` and run `pnpm install` again, or run
+`pnpm install --config.optimistic-repeat-install=false` once. Either does the real install.
 
 ## Looking at a page in the browser: when the tools fail, and what to use instead
 
