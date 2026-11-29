@@ -129,7 +129,8 @@ a new prerelease, installs nothing. `--force`, `--frozen-lockfile` and deleting
 `packageManager`, so its worktrees meet this until that pin reaches 11.8.0 or later.
 
 **Check:** compare the version in `node_modules/<pkg>/package.json` with the version that
-`pnpm-lock.yaml` names for it. When they differ, the install was skipped.
+`pnpm-lock.yaml` names for it. When they differ, the install was skipped, unless you linked that
+package on purpose (`pnpm link`), which also makes them differ.
 
 **Fix:** delete `node_modules/.pnpm-workspace-state-v1.json` and run `pnpm install` again, or run
 `pnpm install --config.optimistic-repeat-install=false` once. Either does the real install.
