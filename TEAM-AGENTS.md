@@ -234,6 +234,9 @@ load the `windows-agent-gotchas` skill for the fix before touching the product.
 - `npm -C <pkg> exec vite` serves the wrong root → `-C` is npm's prefix, not a cd; pass `--config`.
 - `spawnSync npx.cmd EINVAL`, or a CLI answering with its own help → `.cmd` shims need
   `shell: true` and arguments that need no quoting.
+- After a rebase, `pnpm install` says "Already up to date" and a test from the base branch fails
+  only on your branch → pnpm before 11.8 skips an install when only the lockfile changed; delete
+  `node_modules/.pnpm-workspace-state-v1.json` and install again.
 - Mojibake seen only through `py -m json.tool` → the formatter re-encoded; check via node.
 - `sed -i` broke a script → it eats backslashes; rewrite the file. Seven `<` in `node -e` → shell
   redirection; build the marker by concatenation. `git apply -3` → read `git diff --cached`.
