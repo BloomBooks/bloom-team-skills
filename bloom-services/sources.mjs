@@ -413,21 +413,27 @@ async function downloadProblemBook(arg) {
     const size = Number(response.headers.get("content-length"));
     if (size > BOOK_MAX_BYTES) throw new Error(`${id}'s problem book is ${Math.round(size / 1024 / 1024)} MB, over the ${BOOK_MAX_BYTES / 1024 / 1024} MB limit`);
     const zip = Buffer.from(await response.arrayBuffer());
-    // Unpacked into a folder of this call's own beside the card's folder and moved into place, so a
-    // failure leaves an earlier copy as it was, and two downloads of one card can't mix their files.
-    // The card's folder is removed as a name, so if it is a link, the link goes and not its target.
+    // Unpacked into a folder of this call's own, which then replaces the card's folder, so a failed
+    // unpack leaves an earlier copy as it was and two downloads of one card can't mix their files.
+    // When the replacing fails (another download of the card got there first, or Windows has a file
+    // in the folder open), the book stays in this call's folder, which the result names. Removing
+    // and renaming act on the card folder's name, so if it is a link, the link goes and not its target.
     const parent = pathInWorkingDirectory(".problem-book");
     fs.mkdirSync(parent, { recursive: true });
-    const dir = path.join(parent, id);
     const fresh = fs.mkdtempSync(path.join(parent, `${id}.new-`));
     let files;
     try {
         files = unzip(zip, fresh);
-        fs.rmSync(dir, { recursive: true, force: true });
-        fs.renameSync(fresh, dir);
     } catch (error) {
         fs.rmSync(fresh, { recursive: true, force: true });
         throw error;
+    }
+    let dir = path.join(parent, id);
+    try {
+        fs.rmSync(dir, { recursive: true, force: true });
+        fs.renameSync(fresh, dir);
+    } catch {
+        dir = fresh;
     }
     const pages = files.filter((f) => /\.html?$/i.test(f));
     return `${id}'s problem book: ${files.length} files in ${dir}${pages.length ? `; its HTML: ${pages.join(", ")}` : ""}`;
