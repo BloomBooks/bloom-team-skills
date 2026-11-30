@@ -39,7 +39,9 @@
 //   book <Bloom Library link or book id>                 saves a public book's files under ./.book/<title>/
 //   problem-book <card id>                               saves the book that Report a Problem uploaded
 //                                                        for the card, unzipped, under
-//                                                        ./.problem-book/<card id>/
+//                                                        ./.problem-book/<card id>/, or in the
+//                                                        folder that it prints when it can't
+//                                                        replace that one
 //   community <path>                                     a GET on the community forum's JSON
 //                                                        (https://community.software.sil.org), e.g.
 //                                                        /c/bloom/5.json, /t/<topic id>.json, /search.json?q=...
