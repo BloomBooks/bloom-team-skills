@@ -11,6 +11,8 @@ Run the commands in `tools.mjs` beside this file:
 node <this skill's folder>/tools.mjs <command> [arguments] [@<body file>]
 ```
 
+They need Node 22.2 or later (`problem-book` uses `zlib.crc32`).
+
 The commands, their arguments and what they print are listed at the top of `sources.mjs`, beside
 this file. Some that come up often:
 
@@ -24,6 +26,9 @@ this file. Some that come up often:
   POST, so the command takes no method. `notion-text <page id>` prints a page. Where the roadmap,
   the docs and the test cases are: [notion.md](notion.md).
 - `book <Bloom Library link>` saves a public book's files under `./.book/`.
+- `problem-book BL-17219` saves the book that Report a Problem uploaded for that card, unzipped,
+  under `./.problem-book/BL-17219/`, or in the folder that its result names when another download
+  of that card got there first.
 
 A request body goes in a file under the working directory, passed as `@<file>`.
 

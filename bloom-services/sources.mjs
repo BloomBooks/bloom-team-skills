@@ -37,6 +37,11 @@
 //                                                        Slack channel, or in that thread, as the bot
 //   slack-delete <channel id> <message ts>               deletes one of the bot's own Slack messages
 //   book <Bloom Library link or book id>                 saves a public book's files under ./.book/<title>/
+//   problem-book <card id>                               saves the book that Report a Problem uploaded
+//                                                        for the card, unzipped, under
+//                                                        ./.problem-book/<card id>/, or in the
+//                                                        folder that it prints when it can't
+//                                                        replace that one
 //   community <path>                                     a GET on the community forum's JSON
 //                                                        (https://community.software.sil.org), e.g.
 //                                                        /c/bloom/5.json, /t/<topic id>.json, /search.json?q=...
@@ -64,6 +69,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import zlib from "node:zlib";
 
 // Where the tool server runs: the Worker on Cloudflare (bloom-bot's worker/README.md), so that
 // developers need to set nothing. BLOOM_BOT_WORKER_URL, when set, points elsewhere, such as a copy
@@ -77,6 +83,9 @@ const SLACK_MARKDOWN_MAX_CHARS = 12_000;
 // The files that a Slack image block shows.
 const SLACK_IMAGE_TYPES = [".png", ".jpg", ".jpeg", ".gif"];
 const BOOK_MAX_BYTES = 300 * 1024 * 1024;
+// The S3 bucket that Bloom uploads Bloom Library's books to (BloomS3Client.cs's
+// ProductionBucketName), the only one that `book` downloads from.
+const BOOK_BUCKETS = ["BloomLibraryBooks"];
 const MAX_PRINT_CHARS = 40_000;
 const PARSE = "https://server.bloomlibrary.org/parse";
 // Bloom Library's public Parse application id, the one its website sends (BloomLibrary2's
@@ -365,6 +374,7 @@ async function downloadBook(arg) {
     const match = /^https:\/\/s3\.amazonaws\.com\/([^/]+)\/(.+)$/.exec(book.baseUrl ?? "");
     if (!match) throw new Error(`book ${id} has no files on S3 (baseUrl ${book.baseUrl})`);
     const [, bucket, encodedPrefix] = match;
+    if (!BOOK_BUCKETS.includes(bucket)) throw new Error(`book ${id}'s files are in the S3 bucket ${bucket}, which is not one of Bloom's (${BOOK_BUCKETS.join(", ")})`);
     const prefix = decodeURIComponent(encodedPrefix.replace(/\+/g, " "));
     // S3 lists at most 1,000 files a page; a longer listing ends with a token for the next page.
     const keys = [];
@@ -377,7 +387,7 @@ async function downloadBook(arg) {
     } while (token);
     const total = keys.reduce((sum, k) => sum + k.size, 0);
     if (total > BOOK_MAX_BYTES) throw new Error(`book ${id} is ${Math.round(total / 1024 / 1024)} MB, over the ${BOOK_MAX_BYTES / 1024 / 1024} MB limit`);
-    const dir = path.join(process.cwd(), ".book", (book.title || id).replace(/[^\w .-]+/g, "_"));
+    const dir = pathInWorkingDirectory(path.join(".book", (book.title || id).replace(/[^\w .-]+/g, "_")));
     for (const { key } of keys) {
         const relative = key.slice(prefix.length);
         if (!relative || relative.includes("..")) continue;
@@ -388,6 +398,97 @@ async function downloadBook(arg) {
         fs.writeFileSync(file, Buffer.from(await response.arrayBuffer()));
     }
     return `${book.title} (${book.inCirculation === false ? "not in circulation" : "in circulation"}, harvest ${book.harvestState}): ${keys.length} files, ${Math.round(total / 1024)} KB, in ${dir}`;
+}
+
+/**
+ * Saves the book that Bloom's Report a Problem dialog uploaded for a card, unzipped, under
+ * ./.problem-book/<card id>/. Bloom puts it in the public bucket that BloomS3Client.cs names
+ * ProblemBookUploadsBucketName, as <card id>.BloomProblemBook, a zip of the book's folder.
+ */
+async function downloadProblemBook(arg) {
+    const id = /^[A-Z]+-\d+$/.exec(arg ?? "")?.[0];
+    if (!id) throw new Error(`expected a card id such as BL-17219, got ${arg}`);
+    const url = `https://s3.amazonaws.com/bloom-problem-books/${id}.BloomProblemBook`;
+    const response = await fetchWithTimeout(url, {}, 600_000);
+    if (response.status === 403 || response.status === 404) throw new Error(`${id} has no problem book (${url} answered ${response.status})`);
+    await check(response, url);
+    const size = Number(response.headers.get("content-length"));
+    if (size > BOOK_MAX_BYTES) throw new Error(`${id}'s problem book is ${Math.round(size / 1024 / 1024)} MB, over the ${BOOK_MAX_BYTES / 1024 / 1024} MB limit`);
+    const zip = Buffer.from(await response.arrayBuffer());
+    // Unpacked into a folder of this call's own, which then replaces the card's folder, so a failed
+    // unpack leaves an earlier copy as it was and two downloads of one card can't mix their files.
+    // When the replacing fails (another download of the card got there first, or Windows has a file
+    // in the folder open), the book stays in this call's folder, which the result names. Removing
+    // and renaming act on the card folder's name, so if it is a link, the link goes and not its target.
+    const parent = pathInWorkingDirectory(".problem-book");
+    fs.mkdirSync(parent, { recursive: true });
+    const fresh = fs.mkdtempSync(path.join(parent, `${id}.new-`));
+    let files;
+    try {
+        files = unzip(zip, fresh);
+    } catch (error) {
+        fs.rmSync(fresh, { recursive: true, force: true });
+        throw error;
+    }
+    let dir = path.join(parent, id);
+    try {
+        fs.rmSync(dir, { recursive: true, force: true });
+        fs.renameSync(fresh, dir);
+    } catch {
+        dir = fresh;
+    }
+    const pages = files.filter((f) => /\.html?$/i.test(f));
+    return `${id}'s problem book: ${files.length} files in ${dir}${pages.length ? `; its HTML: ${pages.join(", ")}` : ""}`;
+}
+
+/**
+ * Writes each file in the zip into dir and returns their paths relative to dir, refusing a zip
+ * whose files come to more than maxBytes once unpacked. Names are read as UTF-8, as Bloom writes
+ * them; tar on Windows converts them to the system code page and skips any file whose name has a
+ * letter outside it, such as ə. Handles stored and deflated files, not ZIP64.
+ */
+export function unzip(zip, dir, maxBytes = BOOK_MAX_BYTES) {
+    const tooBig = () => new Error(`the zip unpacks to more than ${maxBytes / 1024 / 1024} MB`);
+    const inflate = (data, limit) => {
+        try {
+            return zlib.inflateRawSync(data, { maxOutputLength: limit });
+        } catch (error) {
+            throw error.code === "ERR_BUFFER_TOO_LARGE" ? tooBig() : error;
+        }
+    };
+    fs.mkdirSync(dir, { recursive: true });
+    let room = maxBytes;
+    const end = zip.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+    if (end < 0) throw new Error("not a zip file");
+    const count = zip.readUInt16LE(end + 10);
+    let at = zip.readUInt32LE(end + 16);
+    if (count === 0xffff || at === 0xffffffff) throw new Error("the zip is in ZIP64 form, which this does not read");
+    const written = [];
+    for (let i = 0; i < count; i++) {
+        if (zip.readUInt32LE(at) !== 0x02014b50) throw new Error(`the zip's directory is damaged at entry ${i}`);
+        const method = zip.readUInt16LE(at + 10);
+        const crc = zip.readUInt32LE(at + 16);
+        const compressedSize = zip.readUInt32LE(at + 20);
+        const size = zip.readUInt32LE(at + 24);
+        const nameLength = zip.readUInt16LE(at + 28);
+        const local = zip.readUInt32LE(at + 42);
+        const name = zip.toString("utf8", at + 46, at + 46 + nameLength).replace(/\\/g, "/");
+        at += 46 + nameLength + zip.readUInt16LE(at + 30) + zip.readUInt16LE(at + 32);
+        if (name.endsWith("/")) continue;
+        if (method !== 0 && method !== 8) throw new Error(`${name} is compressed with method ${method}, which this does not read`);
+        const file = pathInWorkingDirectory(name, dir);
+        const start = local + 30 + zip.readUInt16LE(local + 26) + zip.readUInt16LE(local + 28);
+        const data = zip.subarray(start, start + compressedSize);
+        // inflateRawSync takes a limit of at least 1 byte; a file that fills it leaves room below 0.
+        const content = method === 8 ? inflate(data, Math.max(room, 1)) : data;
+        room -= content.length;
+        if (room < 0) throw tooBig();
+        if (content.length !== size || zlib.crc32(content) !== crc) throw new Error(`${name} in the zip is damaged`);
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, content);
+        written.push(path.relative(dir, file));
+    }
+    return written;
 }
 
 const plain = (rich) => (rich ?? []).map((t) => t.plain_text).join("");
@@ -465,9 +566,7 @@ export const sourceCommands = {
         const list = await serviceJson("youtrack", `/issues/${encodeURIComponent(issueId)}/attachments?fields=name,url,size&$top=200`);
         const attachment = list.find((a) => a.name === name);
         if (!attachment) throw new Error(`${issueId} has no attachment named ${name}`);
-        const file = destination === undefined
-            ? path.join(process.cwd(), ".card", path.basename(name))
-            : pathInWorkingDirectory(destination);
+        const file = pathInWorkingDirectory(destination ?? path.join(".card", path.basename(name)));
         fs.mkdirSync(path.dirname(file), { recursive: true });
         // attachment.url starts with /youtrack/api/files/ and carries a signature that lets it load
         // without a login. With YOUTRACK in front, the doubled /youtrack would return YouTrack's web
@@ -619,6 +718,9 @@ export const sourceCommands = {
     },
     async book(args) {
         return downloadBook(args[0]);
+    },
+    async "problem-book"(args) {
+        return downloadProblemBook(args[0]);
     },
     async community(args) {
         return json(await publicJson(`https://community.software.sil.org${apiPath(args[0])}`));
