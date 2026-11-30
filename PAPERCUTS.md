@@ -2,6 +2,12 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
 
 ---
 
+## 2026-11-30 — A short (8.3) path makes FullName-based relative paths garbage, and a backup script deleted its backup
+
+- **Cut:** The Claude scratchpad path comes in 8.3 form (`C:\Users\JOHNTH~1\...`), but `Get-ChildItem` returns `FullName` in long form, so `$_.FullName.Substring($shortPath.Length)` gives a wrong relative path. A hand-rolled "copy changed files aside, check out master's, run a test, copy them back" script failed every `Copy-Item` and then ran its `Remove-Item` of the backup folder, losing uncommitted work. (`git checkout <rev> -- files` also staged master's versions.)
+- **Idea:** Add to `windows-agent-gotchas`: normalize both sides with `(Resolve-Path x).Path` or `[IO.Path]::GetFullPath`; and to test a branch against base code, commit first (or `git stash push -m <tag>`) and use `git worktree`, never a hand-rolled backup folder.
+- **Context:** BloomDesktop BL-17118, PR #8887; Claude Opus 5.5 following a prompt from John Thomson. The work was recovered from the session.
+
 ## 2026-11-19 — The `yarn` on PATH ignores `packageManager` and migrates a yarn 1 project to Yarn 4
 
 - **Cut:** On Hatton's machine `yarn` resolves to the vite-plus shim (`C:\Users\hatto\.vite-plus\bin\yarn.exe`). In a package whose package.json says `"packageManager": "yarn@1.22.19"`, `yarn install` ran Yarn 4.18.1, printed "Migrated your project to the latest Yarn version", rewrote `yarn.lock` and added `.yarnrc.yml` and `.yarn/`. `corepack yarn ...` honors the field and runs yarn 1.
