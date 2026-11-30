@@ -215,6 +215,16 @@ in place. If you're not certain the change is truly invisible to users, don't cl
 the one or two things worth a sanity check ("just confirm the affected screen still opens and looks
 normal") instead of declaring nothing to test.
 
+A change to **tests only** (test files, test helpers and test fixtures, nothing that ships) is the
+commonest such case, and its card belongs in Closed once the PR merges, not in Ready For Testing;
+`merge-without-peer-review` closes it, with a comment that says why. So:
+
+- **The card is already Closed** (read its State through the tracker skill): post nothing. The
+  closing comment already says there is nothing to test, and a second note only adds noise. An
+  existing marked test-ideas comment stays as it is.
+- **Otherwise**, the note says the change touched only tests and that the card can be closed once
+  the PR is merged, instead of going to Ready For Testing.
+
 ## Earn every item — is there a plausible way *this change* breaks it?
 
 Choosing the right *dimensions* is only half the job. Within a dimension you're including, every

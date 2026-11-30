@@ -32,6 +32,7 @@ that implementation for Bloom repos — the mapping is:
 | Read a card's title and description (the problem statement) | §3 "Read an issue" — the `summary` and `description` fields |
 | Move a card to "ready for peer review" (`request-peer-review` only) | §3 "Set an issue's State" — for Bloom that state is **`Ready For Code Review`** |
 | Move a card to "ready for testing" (`merge-without-peer-review` only) | §3 "Set an issue's State" — for Bloom that state is **`Ready For Testing`** |
+| Close a card whose merged PR changed only tests (`merge-without-peer-review` only) | §3 "Set an issue's State" — for Bloom that state is **`Closed`** |
 | Read a card's tags (`merge-without-peer-review` checks for "Approved Plan") | §3 "Read an issue" — the `tags(name)` field |
 
 Auth is this skill's business alone; callers must not reason about tokens. A team adopting
