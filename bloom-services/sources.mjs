@@ -423,12 +423,12 @@ async function downloadProblemBook(arg) {
     let files;
     try {
         files = unzip(zip, fresh);
+        fs.rmSync(dir, { recursive: true, force: true });
+        fs.renameSync(fresh, dir);
     } catch (error) {
         fs.rmSync(fresh, { recursive: true, force: true });
         throw error;
     }
-    fs.rmSync(dir, { recursive: true, force: true });
-    fs.renameSync(fresh, dir);
     const pages = files.filter((f) => /\.html?$/i.test(f));
     return `${id}'s problem book: ${files.length} files in ${dir}${pages.length ? `; its HTML: ${pages.join(", ")}` : ""}`;
 }

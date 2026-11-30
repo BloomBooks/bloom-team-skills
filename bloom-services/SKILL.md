@@ -11,7 +11,7 @@ Run the commands in `tools.mjs` beside this file:
 node <this skill's folder>/tools.mjs <command> [arguments] [@<body file>]
 ```
 
-They need Node 22 or later (`problem-book` uses `zlib.crc32`).
+They need Node 22.2 or later (`problem-book` uses `zlib.crc32`).
 
 The commands, their arguments and what they print are listed at the top of `sources.mjs`, beside
 this file. Some that come up often:
