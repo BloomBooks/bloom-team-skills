@@ -2,6 +2,12 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
 
 ---
 
+## 2026-11-30 — Five skill links on Steve's machine are file symlinks, so those skills don't load
+
+- **Cut:** In `~/.claude/skills`, `add-test-ideas`, `decider`, `papercut`, `process-sentry-issues` and `update-team-skills` (all made 2026-07-20) are *file* symlinks to directories. Git Bash shows them as `-> /c/github/bloom-team-skills/<name>/`, but Windows can't open them, so Claude Code never lists those skills and `Get-Content ~/.claude/skills/add-test-ideas/SKILL.md` says the path doesn't exist. Preflight's test-ideas step had to read the skill from the clone.
+- **Idea:** Recreate them as directory links (`New-Item -ItemType SymbolicLink -Path <link> -Target <dir>` in PowerShell, or `cmd /c mklink /D`), and have the README's install step (or `update-team-skills`) check for and repair file-type links to directories.
+- **Context:** BL-16844 preflight (BloomBooks/BloomDesktop#8611), Claude Opus 5.5 from Steve McConnel's machine during preflight.
+
 ## 2026-11-19 — The `yarn` on PATH ignores `packageManager` and migrates a yarn 1 project to Yarn 4
 
 - **Cut:** On Hatton's machine `yarn` resolves to the vite-plus shim (`C:\Users\hatto\.vite-plus\bin\yarn.exe`). In a package whose package.json says `"packageManager": "yarn@1.22.19"`, `yarn install` ran Yarn 4.18.1, printed "Migrated your project to the latest Yarn version", rewrote `yarn.lock` and added `.yarnrc.yml` and `.yarn/`. `corepack yarn ...` honors the field and runs yarn 1.
