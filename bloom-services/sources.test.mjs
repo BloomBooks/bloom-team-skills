@@ -15,9 +15,11 @@ function makeZip(files) {
     for (const { name, content, method } of files) {
         const nameBytes = Buffer.from(name, "utf8");
         const data = method === 8 ? zlib.deflateRawSync(content) : content;
+        const crc = zlib.crc32(content);
         const local = Buffer.alloc(30);
         local.writeUInt32LE(0x04034b50, 0);
         local.writeUInt16LE(method, 8);
+        local.writeUInt32LE(crc, 14);
         local.writeUInt32LE(data.length, 18);
         local.writeUInt32LE(content.length, 22);
         local.writeUInt16LE(nameBytes.length, 26);
@@ -25,6 +27,7 @@ function makeZip(files) {
         const entry = Buffer.alloc(46);
         entry.writeUInt32LE(0x02014b50, 0);
         entry.writeUInt16LE(method, 10);
+        entry.writeUInt32LE(crc, 16);
         entry.writeUInt32LE(data.length, 20);
         entry.writeUInt32LE(content.length, 24);
         entry.writeUInt16LE(nameBytes.length, 28);
@@ -68,6 +71,19 @@ test("unzip refuses a zip whose files unpack to more than its limit", (t) => {
     assert.throws(() => unzip(makeZip([{ name: "a", content: zeros, method: 8 }, { name: "b", content: zeros, method: 0 }]), dir, 1000), /more than/);
     // One deflated file over the limit is stopped while it unpacks.
     assert.throws(() => unzip(makeZip([{ name: "c", content: Buffer.alloc(5000), method: 8 }]), dir, 1000), /more than/);
+});
+
+test("unzip refuses a damaged or cut-off file", (t) => {
+    const content = Buffer.from("a page of the book");
+    const zip = makeZip([{ name: "page.htm", content, method: 0 }]);
+    const damaged = Buffer.from(zip);
+    damaged[30 + "page.htm".length] ^= 0xff; // the file's first byte
+    assert.throws(() => unzip(damaged, tempDir(t)), /damaged/);
+    // The directory says the file is longer than what the zip holds before its end.
+    const cutOff = Buffer.from(zip);
+    const entry = cutOff.lastIndexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
+    cutOff.writeUInt32LE(cutOff.length, entry + 20);
+    assert.throws(() => unzip(cutOff, tempDir(t)), /damaged/);
 });
 
 test("unzip refuses a file that would land outside its folder", (t) => {

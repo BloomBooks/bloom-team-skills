@@ -385,7 +385,7 @@ async function downloadBook(arg) {
     } while (token);
     const total = keys.reduce((sum, k) => sum + k.size, 0);
     if (total > BOOK_MAX_BYTES) throw new Error(`book ${id} is ${Math.round(total / 1024 / 1024)} MB, over the ${BOOK_MAX_BYTES / 1024 / 1024} MB limit`);
-    const dir = path.join(process.cwd(), ".book", (book.title || id).replace(/[^\w .-]+/g, "_"));
+    const dir = pathInWorkingDirectory(path.join(".book", (book.title || id).replace(/[^\w .-]+/g, "_")));
     for (const { key } of keys) {
         const relative = key.slice(prefix.length);
         if (!relative || relative.includes("..")) continue;
@@ -414,7 +414,7 @@ async function downloadProblemBook(arg) {
     if (size > BOOK_MAX_BYTES) throw new Error(`${id}'s problem book is ${Math.round(size / 1024 / 1024)} MB, over the ${BOOK_MAX_BYTES / 1024 / 1024} MB limit`);
     const zip = Buffer.from(await response.arrayBuffer());
     // Unpacked beside the folder and moved into place, so a failure leaves an earlier copy as it was.
-    const dir = path.join(process.cwd(), ".problem-book", id);
+    const dir = pathInWorkingDirectory(path.join(".problem-book", id));
     const fresh = `${dir}.new`;
     fs.rmSync(fresh, { recursive: true, force: true });
     let files;
@@ -456,7 +456,9 @@ export function unzip(zip, dir, maxBytes = BOOK_MAX_BYTES) {
     for (let i = 0; i < count; i++) {
         if (zip.readUInt32LE(at) !== 0x02014b50) throw new Error(`the zip's directory is damaged at entry ${i}`);
         const method = zip.readUInt16LE(at + 10);
+        const crc = zip.readUInt32LE(at + 16);
         const compressedSize = zip.readUInt32LE(at + 20);
+        const size = zip.readUInt32LE(at + 24);
         const nameLength = zip.readUInt16LE(at + 28);
         const local = zip.readUInt32LE(at + 42);
         const name = zip.toString("utf8", at + 46, at + 46 + nameLength).replace(/\\/g, "/");
@@ -470,6 +472,7 @@ export function unzip(zip, dir, maxBytes = BOOK_MAX_BYTES) {
         const content = method === 8 ? inflate(data, Math.max(room, 1)) : data;
         room -= content.length;
         if (room < 0) throw tooBig();
+        if (content.length !== size || zlib.crc32(content) !== crc) throw new Error(`${name} in the zip is damaged`);
         fs.mkdirSync(path.dirname(file), { recursive: true });
         fs.writeFileSync(file, content);
         written.push(path.relative(dir, file));
@@ -552,9 +555,7 @@ export const sourceCommands = {
         const list = await serviceJson("youtrack", `/issues/${encodeURIComponent(issueId)}/attachments?fields=name,url,size&$top=200`);
         const attachment = list.find((a) => a.name === name);
         if (!attachment) throw new Error(`${issueId} has no attachment named ${name}`);
-        const file = destination === undefined
-            ? path.join(process.cwd(), ".card", path.basename(name))
-            : pathInWorkingDirectory(destination);
+        const file = pathInWorkingDirectory(destination ?? path.join(".card", path.basename(name)));
         fs.mkdirSync(path.dirname(file), { recursive: true });
         // attachment.url starts with /youtrack/api/files/ and carries a signature that lets it load
         // without a login. With YOUTRACK in front, the doubled /youtrack would return YouTrack's web
