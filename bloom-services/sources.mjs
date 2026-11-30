@@ -412,9 +412,20 @@ async function downloadProblemBook(arg) {
     await check(response, url);
     const size = Number(response.headers.get("content-length"));
     if (size > BOOK_MAX_BYTES) throw new Error(`${id}'s problem book is ${Math.round(size / 1024 / 1024)} MB, over the ${BOOK_MAX_BYTES / 1024 / 1024} MB limit`);
+    const zip = Buffer.from(await response.arrayBuffer());
+    // Unpacked beside the folder and moved into place, so a failure leaves an earlier copy as it was.
     const dir = path.join(process.cwd(), ".problem-book", id);
+    const fresh = `${dir}.new`;
+    fs.rmSync(fresh, { recursive: true, force: true });
+    let files;
+    try {
+        files = unzip(zip, fresh);
+    } catch (error) {
+        fs.rmSync(fresh, { recursive: true, force: true });
+        throw error;
+    }
     fs.rmSync(dir, { recursive: true, force: true });
-    const files = unzip(Buffer.from(await response.arrayBuffer()), dir);
+    fs.renameSync(fresh, dir);
     const pages = files.filter((f) => /\.html?$/i.test(f));
     return `${id}'s problem book: ${files.length} files in ${dir}${pages.length ? `; its HTML: ${pages.join(", ")}` : ""}`;
 }
