@@ -24,6 +24,8 @@ this file. Some that come up often:
   POST, so the command takes no method. `notion-text <page id>` prints a page. Where the roadmap,
   the docs and the test cases are: [notion.md](notion.md).
 - `book <Bloom Library link>` saves a public book's files under `./.book/`.
+- `problem-book BL-17219` saves the book that Report a Problem uploaded for that card, unzipped,
+  under `./.problem-book/BL-17219/`.
 
 A request body goes in a file under the working directory, passed as `@<file>`.
 
