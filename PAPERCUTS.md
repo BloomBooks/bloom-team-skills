@@ -2,6 +2,12 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
 
 ---
 
+## 2026-12-01 — The report-chip patch's `clone` + `commit -am` can commit case-collided files
+
+- **Cut:** `before-merge-or-peer-review.md`'s "Correcting the published preflight report's PR-state chip" clones `dev-process-artifacts` and runs `git commit -am`. On Windows the clone warns that `deciders/BloomDesktop-BL-16741-…` / `bloomdesktop-BL-16741-…` (and the BL-16822 pair) collided, and one of each pair shows as modified, so `-a` can commit one file's content over the other. This time the commit held only the report (checked afterwards), but nothing in the procedure guards it. `dev-process-artifacts.md` already says to use the contents API for exactly this case.
+- **Idea:** Have the chip step fetch the file through the contents API, patch it, and PUT it back (no working tree), or at least `git add` only the one path; and merge or delete the two collided pairs.
+- **Context:** BloomDesktop BL-17190, PR #8900, Claude Opus 5.5 from John Thomson's machine during merge-without-peer-review.
+
 ## 2026-12-01 — patch-report-chip.mjs changes the chip's label but not its data-pr-state
 
 - **Cut:** On a decider report built by `build-form.mjs`, the chip sits in JSON-escaped page data (`data-pr-state=\"draft\"`). `patch-report-chip.mjs` matches only `data-pr-state="[a-z]+"`, so it rewrote the label to "Ready for review" and left the attribute at `draft`, while printing `patched`.
