@@ -32,9 +32,9 @@
 // The Bloom bot opens PRs on GitHub as Hatton, so a PR authored by the developer can be someone
 // else's work. Its ready-for-review and merge count only when its card is or was assigned to the
 // developer. The bot also commits as Hatton, on branches named bot/…, so for those PRs commits too
-// count only on the developer's own cards. Its nightly triage goes straight to master under the
-// git name "John Hatton", so commits count only when their author name is the developer's git
-// name exactly.
+// count only on the developer's own cards. What it learns goes straight to master under the git
+// name "John Hatton", so commits count only when their author name is the developer's git name
+// exactly.
 //
 // Run on its own to see the days: node standup.mjs
 
@@ -202,8 +202,8 @@ export async function standupDays({ yt, githubLogin, youtrackLogin, gitName, wor
         const main = (git(place.path, "rev-parse", "--abbrev-ref", "origin/HEAD") || "origin/master").replace(/^origin\//, "");
         range = [main, "origin/" + main];
       }
-      // The whole author name, not a part of it: the Bloom bot commits its nightly triage straight
-      // to master as "John Hatton", which --author=Hatton would also match.
+      // The whole author name, not a part of it: the Bloom bot commits what it learns straight to
+      // master as "John Hatton", which --author=Hatton would also match.
       const author = "^" + gitName.replace(/[.*[\]^$\\]/g, "\\$&") + " <";
       const log = git(place.path, "log", "--no-merges", `--author=${author}`, `--since=${sinceIso}`, "--format=%H%x09%aI%x09%s", ...range);
       for (const l of log.split("\n").filter(Boolean)) {

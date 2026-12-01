@@ -54,12 +54,13 @@ you ask for, so the rules below are yours to keep.
   which is the only thing on YouTrack that says who asked for it. `youtrack-worker` takes the same
   arguments and writes as the Greenhouse Worker account, or as the Bot while the tool server lacks
   that account's token; only a Greenhouse worker uses it, for what it writes on a card that it is
-  fixing.
+  fixing or triaging.
 - **Notion writes** are made as yourself, through Notion's own MCP server: [notion.md](notion.md).
 - **Changing Azure, Supabase or Sentry** (settings, functions, resources, resolving Sentry issues)
   is done with your own account in that service: [own-logins.md](own-logins.md).
-- **Slack posts** (`slack-post`, `slack-upload`, `slack-delete`) are for the bot. Don't post as the
-  bot from your own session, and never open Slack's Socket Mode connection (`slack-connect`): a
+- **Slack posts** (`slack-post`, `slack-upload`, `slack-delete`) are for the bot, and for the
+  Greenhouse Supervisor's precheck, which posts what a triage of a nightly run found in the thread
+  of the nightly's report. Don't post as the bot from your own session, and never open Slack's Socket Mode connection (`slack-connect`): a
   second connection takes some of the bot's messages away from it.
 - **Contentful** changes are made in Contentful's own web app. Through here every Contentful command
   only reads: `contentful-model` and `contentful-management` use a token of a user whose role in
