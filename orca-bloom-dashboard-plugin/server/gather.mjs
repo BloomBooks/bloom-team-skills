@@ -21,6 +21,7 @@ import { cardOf, cardsOf, checksState, reportDecisions, reportOf } from "./row-f
 import { agentState, orca as orcaCli } from "../../orca-worktrees.mjs";
 import { removalWarnings, statusEntries } from "./stale-worktrees.mjs";
 import { isMain } from "../../is-main.mjs";
+import { sequencePosition } from "./rows.mjs";
 
 // `raw` keeps the output as git wrote it: `git status` starts a line with a space.
 function run(cmd, args, { raw = false, ...opts } = {}) {
@@ -133,8 +134,22 @@ async function openPrs(repo, branches = []) {
 }
 
 /**
+ * The developer's recently merged PRs in one GitHub repo ("owner/name") that have a place in a
+ * one-at-a-time PR sequence (`(<n>/<total>)` in the title, rows.mjs sequencePosition), one entry for
+ * each card the PR is for. The rows use them to count the sequence's merged PRs, and to show the
+ * sequence while no PR of it is open. Throws when GitHub cannot be read.
+ */
+function mergedSequencePrs(repo) {
+  const text = run("gh", ["pr", "list", "-R", repo, "--state", "merged", "--author", "@me", "--limit", "50", "--json", "number,url,title,headRefName,baseRefName,mergedAt,additions,deletions"]);
+  if (text == null) throw new Error(`gh pr list --state merged failed for ${repo}; is gh signed in and GitHub reachable?`);
+  return JSON.parse(text).filter(p => sequencePosition(p.title))
+    .flatMap(p => cardsOf(p.headRefName, p.title).map(card => ({ ...p, repo, card })));
+}
+
+/**
  * Reads one card again, for a row's own refresh button: { card, prs } with the card from YouTrack
- * and its open PRs in `repos`. The PRs come from the same list as gather()'s, so a PR that names
+ * and its open PRs in `repos`, with `merged`, its merged PRs that have a place in a one-at-a-time
+ * PR sequence (mergedSequencePrs). The PRs come from the same list as gather()'s, so a PR that names
  * the card in its branch or title counts, and so does one on the branch of one of the card's
  * worktrees. Throws when YouTrack, GitHub or Orca cannot be read.
  */
@@ -147,14 +162,15 @@ export async function gatherCard(id, repos) {
     .map(w => (w.branch || "").replace("refs/heads/", ""))
     .filter(b => cardOf(b, "") === id);
   const prs = (await Promise.all(repos.map(r => openPrs(r, branches)))).flat().filter(p => p.card === id);
-  return { card, prs, repos };
+  const merged = repos.flatMap(mergedSequencePrs).filter(p => p.card === id);
+  return { card, prs, merged, repos };
 }
 
 /**
  * Gathers the facts and returns them: { gatheredAt, core, board, boardActivity, boards, cards, worktrees,
- * prs, reviewRequests, standup, backForReview, upForGrabs, staleWorktrees, unavailable }. `board` as on the command line;
+ * prs, mergedPrs (mergedSequencePrs), reviewRequests, standup, backForReview, upForGrabs, staleWorktrees, unavailable }. `board` as on the command line;
  * `core` leaves out the last four and each worktree's git state, which makes it one YouTrack
- * query, one `orca worktree list`, one `gh pr list` per repo and one GitHub search. Throws when Orca, YouTrack or GitHub cannot
+ * query, one `orca worktree list`, two `gh pr list` per repo (open, and merged) and one GitHub search. Throws when Orca, YouTrack or GitHub cannot
  * be read: a failed read is an error, never an empty list.
  */
 export async function gather({ board: boardArg = null, core = false } = {}) {
@@ -236,6 +252,7 @@ export async function gather({ board: boardArg = null, core = false } = {}) {
   repos.add("bloombooks/bloomdesktop");
   const branchesIn = repo => worktrees.filter(w => w.repo === "github:" + repo).flatMap(w => [w.branch, w.upstreamBranch]);
   const prs = (await Promise.all([...repos].map(r => openPrs(r, branchesIn(r))))).flat();
+  const mergedPrs = [...repos].flatMap(mergedSequencePrs);
 
   // The open PRs that ask the developer for a review, from every board and repo
   // (review-requests.mjs). null when GitHub would not give them, so the page keeps no stale list.
@@ -316,7 +333,7 @@ export async function gather({ board: boardArg = null, core = false } = {}) {
     return list.sort((a, b) => a.warnings.length - b.warnings.length || a.card.localeCompare(b.card, undefined, { numeric: true }));
   }
 
-return { gatheredAt: new Date().toISOString(), core, board, boardActivity, boards, cards: kept, reviewRequests, standup, backForReview, upForGrabs, staleWorktrees, unavailable, worktrees: worktrees.filter(w => onBoard(w.card)), prs: prs.filter(p => onBoard(p.card)) };
+return { gatheredAt: new Date().toISOString(), core, board, boardActivity, boards, cards: kept, reviewRequests, standup, backForReview, upForGrabs, staleWorktrees, unavailable, worktrees: worktrees.filter(w => onBoard(w.card)), prs: prs.filter(p => onBoard(p.card)), mergedPrs: mergedPrs.filter(p => onBoard(p.card)) };
 }
 
 if (isMain(import.meta.url)) {

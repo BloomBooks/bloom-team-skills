@@ -3,9 +3,11 @@
 // a timer while a surface shows the worktree. Each read starts four or five git processes, so
 // nothing reads on a short timer.
 import fs from "node:fs";
+import path from "node:path";
 import crypto from "node:crypto";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { parseSequencePlan } from "./rows.mjs";
 
 const execFileP = promisify(execFile);
 const git = async (wt, ...args) => (await execFileP("git", ["-C", wt, ...args], { windowsHide: true, timeout: 30_000, maxBuffer: 16 << 20 })).stdout.trim();
@@ -48,38 +50,71 @@ async function commitsAfter(wt, since) {
 }
 
 /**
+ * The plan of a one-at-a-time PR sequence (the one-at-a-time-pr-sequence skill) that the checkout
+ * holds, committed or not: the first SEQUENCE-PLAN.md that has a `## PR <n>: ...` heading, looked for
+ * in each folder under docs/ (BloomDesktop's plan folders, docs/<slug>/), then in docs/ and the
+ * checkout's root. { path, prs } with `path` relative to the checkout, in forward slashes, and `prs`
+ * as parseSequencePlan gives them; null when there is none. Reads only the folder list of docs/ and
+ * the files of that name, so it costs no git process.
+ */
+export async function readSequencePlan(wt) {
+  const docs = await fs.promises.readdir(path.join(wt, "docs"), { withFileTypes: true }).catch(() => []);
+  const candidates = [
+    ...docs.filter(d => d.isDirectory()).map(d => d.name).sort().map(name => `docs/${name}/SEQUENCE-PLAN.md`),
+    "docs/SEQUENCE-PLAN.md",
+    "SEQUENCE-PLAN.md",
+  ];
+  for (const rel of candidates) {
+    const text = await fs.promises.readFile(path.join(wt, rel), "utf8").catch(() => null);
+    if (text == null) continue;
+    const prs = parseSequencePlan(text);
+    if (prs.length) return { path: rel, prs };
+  }
+  return null;
+}
+
+/**
  * What the row and the panel need from a checkout:
  *   head, tree, headTime   HEAD's commit, its tree, and its commit time
  *   uncommitted            tracked files with uncommitted changes (what makes preflight stale)
  *   untracked              untracked files (the panel counts them as uncommitted; preflight does not)
  *   branch, upstream       the branch and whether it has an upstream
+ *   upstreamRef            the upstream's name, e.g. "origin/BL-1-x", or "" (Orca makes a new
+ *                          worktree's branch track the branch it started from, often origin/master)
  *   unpushed               commits ahead of the upstream, or null with no upstream
  *   base, behind, ahead    the base branch, and commits behind and beyond it
+ *   added, removed         lines added and removed since the base, or null when nothing differs
  *   commitsSince           with `since` (the commit a preflight run ended on): how many commits
  *                          follow it, or null when that commit is no longer in the branch's history
  *   commitsSinceList       those commits, as commitsAfter gives them, or null
+ *   plan                   the one-at-a-time PR sequence plan in the checkout (readSequencePlan), or null
  * Throws when git cannot read the folder.
  */
 export async function readGit(wt, since = null) {
   const base = await baseOf(wt);
-  const [head, status, counts, commitsSinceList] = await Promise.all([
+  const [head, status, counts, commitsSinceList, plan, shortstat] = await Promise.all([
     git(wt, "log", "-1", "--format=%H %T %cI"),
     git(wt, "status", "--porcelain=v2", "--branch"),
     git(wt, "rev-list", "--left-right", "--count", `${base}...HEAD`).catch(() => ""),
     since ? commitsAfter(wt, since).catch(() => null) : null,
+    readSequencePlan(wt),
+    git(wt, "diff", "--shortstat", `${base}...HEAD`).catch(() => ""),
   ]);
   const commitsSince = commitsSinceList ? commitsSinceList.length : null;
   const [sha, tree, headTime] = head.split(" ");
-  let uncommitted = 0, untracked = 0, branch = "", upstream = false, unpushed = null;
+  let uncommitted = 0, untracked = 0, branch = "", upstream = false, upstreamRef = "", unpushed = null;
   for (const line of status.split(/\r?\n/)) {
     if (line.startsWith("# branch.head ")) branch = line.slice(14);
-    else if (line.startsWith("# branch.upstream ")) upstream = true;
+    else if (line.startsWith("# branch.upstream ")) { upstream = true; upstreamRef = line.slice(18).trim(); }
     else if (line.startsWith("# branch.ab ")) unpushed = Number((/\+(\d+)/.exec(line) || [])[1] ?? 0);
     else if (line.startsWith("? ")) untracked++;
     else if (line && !line.startsWith("#") && !line.startsWith("! ")) uncommitted++;
   }
   const [behind, ahead] = counts ? counts.split(/\s+/).map(Number) : [null, null];
-  return { head: sha, tree, headTime, uncommitted, untracked, branch, upstream, unpushed: upstream ? unpushed ?? 0 : null, base: base.replace(/^origin\//, ""), behind, ahead, commitsSince, commitsSinceList };
+  // Lines added and removed since the base, as a PR of this branch would show them.
+  const added = shortstat ? Number((/(\d+) insertion/.exec(shortstat) || [0, 0])[1]) : null;
+  const removed = shortstat ? Number((/(\d+) deletion/.exec(shortstat) || [0, 0])[1]) : null;
+  return { added, removed, head: sha, tree, headTime, uncommitted, untracked, branch, upstream, upstreamRef, unpushed: upstream ? unpushed ?? 0 : null, base: base.replace(/^origin\//, ""), behind, ahead, commitsSince, commitsSinceList, plan };
 }
 
 /**

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { allowAction, codeSince, computeRow, groupOf, prRowTitle, prSets, stateOf, wantsRow } from "./rows.mjs";
+import { allowAction, cardRows, codeSince, computeRow, groupOf, originalBranch, originalPrNote, prRowTitle, parseSequencePlan, prSets, sequenceOf, sequencePosition, sequenceViews, splitOffBrief, splitOffCheck, splittingWorktree, stateOf, wantsRow } from "./rows.mjs";
 
 const card = { id: "BL-1", url: "u", summary: "A card", state: "In Progress", approvedPlan: false, updated: "2026-11-01" };
 const pr = { url: "https://github.com/BloomBooks/BloomDesktop/pull/9", isDraft: true, mergeable: "MERGEABLE", checks: "SUCCESS", changedFiles: 3, additions: 10, deletions: 2, report: "https://bloombooks.github.io/dev-process-artifacts/r.html", reportDecisions: 0 };
@@ -268,4 +268,263 @@ test("a row counts its teammates' comments to answer apart from the answered one
   const theirTurn = computeRow({ ...base, comments: { total: 0, from: [], peers: answered } });
   assert.deepEqual(theirTurn.peerComments.parts, [{ text: "2 answered", yours: false }]);
   assert.equal(computeRow(base).peerComments, null);
+});
+
+// One-at-a-time PR sequences (sequenceOf). The PRs are BL-17178's as the skill would name them.
+const seqPr = (n, total, number, more = {}) => ({ number, url: "https://github.com/o/r/pull/" + number, title: `BL-17178 (${n}/${total}) Part ${n}`, headRefName: `BL-17178-part-${n}`, baseRefName: "master", isDraft: false, ...more });
+const states = q => q.prs.map(p => p.state);
+
+test("a PR's place in a sequence comes from (n/total) in its title, and a stack's title has none", () => {
+  assert.deepEqual(sequencePosition("BL-17178 (2/4) Paste a table"), { n: 2, total: 4 });
+  assert.equal(sequencePosition("BL-17105 (2/3 in stack) Let each table text cell choose"), null);
+  assert.equal(sequencePosition("BL-1 Fix it"), null);
+  assert.equal(sequencePosition("BL-1 (5/4) Fix it"), null);
+});
+
+test("with only PR 1 open, the rest are not split off yet and the original branch holds them", () => {
+  const q = sequenceOf({ open: [seqPr(1, 4, 8700)], merged: [], branches: ["BL-17178-insert-table", "BL-17178-part-1"] });
+  assert.equal(q.current, 1);
+  assert.deepEqual(states(q), ["review", "not-split-off", "not-split-off", "not-split-off"]);
+  assert.equal(q.rest, "BL-17178-insert-table");
+  assert.equal(q.text, "PR 1 of 4 in review; 2–4 not split off yet (still on BL-17178-insert-table)");
+});
+
+test("PR 2 open after PR 1 merged: 1 merged, 2 current, 3-4 not split off", () => {
+  const q = sequenceOf({ open: [seqPr(2, 4, 8710, { isDraft: true })], merged: [{ ...seqPr(1, 4, 8700), mergedAt: "2026-11-30T10:00:00Z" }], branches: ["BL-17178-insert-table"] });
+  assert.equal(q.current, 2);
+  assert.deepEqual(states(q), ["merged", "draft", "not-split-off", "not-split-off"]);
+  assert.deepEqual([q.merged, q.notSplitOff], [[1], [3, 4]]);
+  assert.equal(q.prs[0].url, "https://github.com/o/r/pull/8700");
+  assert.equal(q.text, "PR 2 of 4 is a draft; 1 merged; 3–4 not split off yet (still on BL-17178-insert-table)");
+});
+
+test("the PRs before the open one count as merged when GitHub's merged list does not reach them", () => {
+  const q = sequenceOf({ open: [seqPr(3, 4, 8720)], merged: [], branches: [] });
+  assert.deepEqual(states(q), ["merged", "merged", "review", "not-split-off"]);
+  assert.deepEqual([q.prs[0].url, q.rest], [null, null]);
+  assert.equal(q.text, "PR 3 of 4 in review; 1–2 merged; 4 not split off yet");
+});
+
+test("between a merge and the next split-off, the next PR is the current place", () => {
+  const q = sequenceOf({ open: [], merged: [{ ...seqPr(1, 3, 8700), mergedAt: "2026-11-30T10:00:00Z" }], branches: ["BL-17178-insert-table"] });
+  assert.equal(q.current, 2);
+  assert.deepEqual(states(q), ["merged", "next", "not-split-off"]);
+  assert.equal(q.text, "PR 2 of 3 is next to split off; 1 merged; 3 not split off yet (still on BL-17178-insert-table)");
+});
+
+test("once every PR has merged, there is no current place and nothing is left on a branch", () => {
+  const merged = [1, 2].map(n => ({ ...seqPr(n, 2, 8700 + n), mergedAt: `2026-11-2${n}T10:00:00Z` }));
+  const q = sequenceOf({ open: [], merged, branches: ["BL-17178-insert-table"] });
+  assert.deepEqual([q.current, q.rest, q.text], [null, null, "All 2 PRs merged"]);
+});
+
+test("the total comes from the latest PR split off, since the plan may grow", () => {
+  const q = sequenceOf({ open: [seqPr(2, 5, 8710)], merged: [{ ...seqPr(1, 4, 8700), mergedAt: "2026-11-30T10:00:00Z" }] });
+  assert.equal(q.total, 5);
+  assert.deepEqual(q.notSplitOff, [3, 4, 5]);
+});
+
+test("open PRs that target each other's branches are a stack, not a sequence", () => {
+  const lower = seqPr(1, 2, 8700), upper = seqPr(2, 2, 8701, { baseRefName: lower.headRefName });
+  assert.equal(sequenceOf({ open: [lower, upper] }), null);
+});
+
+test("a card whose PRs have no place in their titles has no sequence", () => {
+  assert.equal(sequenceOf({ open: [{ ...seqPr(1, 2, 8700), title: "BL-17178 Insert a table" }], merged: [] }), null);
+});
+
+test("a second open PR in the sequence is named, and the lower one is current", () => {
+  const q = sequenceOf({ open: [seqPr(3, 4, 8720), seqPr(2, 4, 8710)], merged: [] });
+  assert.equal(q.current, 2);
+  assert.equal(q.text, "PR 2 of 4 in review; 3 also open; 1 merged; 4 not split off yet");
+});
+
+// A sequence's plan, SEQUENCE-PLAN.md (parseSequencePlan), alone and with the PRs.
+const planText = [
+  "# BL-17178 as a one-at-a-time PR sequence", "", "## Entry points that create a table in text", "",
+  "## PR 1: keep an existing table in text safe", "- files", "",
+  "## PR 2: edit a table in text (no way to create one yet)", "",
+  "### PR 9: a sub-heading is not a PR", "## PR 3 drag without a colon is not a PR", "",
+  "## PR 3: drag a table by its grip", "", "## PR 4: make it reachable  ", "", "## The e2e fixture",
+].join("\r\n");
+const plan = { path: "docs/insert-table/SEQUENCE-PLAN.md", prs: parseSequencePlan(planText) };
+
+test("a plan's PRs are its headings of the form '## PR <n>: <what it adds>', and no others", () => {
+  assert.deepEqual(plan.prs, [
+    { n: 1, text: "keep an existing table in text safe" },
+    { n: 2, text: "edit a table in text (no way to create one yet)" },
+    { n: 3, text: "drag a table by its grip" },
+    { n: 4, text: "make it reachable" },
+  ]);
+  assert.deepEqual(parseSequencePlan("## PR 2: second\n## PR 1: first\n## PR 2: again"), [{ n: 1, text: "first" }, { n: 2, text: "second" }]);
+  assert.deepEqual(parseSequencePlan("# A plan with no PR headings\n## Steps"), []);
+});
+
+test("a plan with no PR split off yet shows every PR, PR 1 next to split off", () => {
+  const original = { ...seqPr(1, 1, 8661), title: "BL-17178 Insert a table in a text box", headRefName: "BL-17178-insert-table" };
+  assert.equal(sequenceOf({ open: [original], merged: [] }), null, "sanity check: the original PR alone is no sequence");
+  const q = sequenceOf({ open: [original], merged: [], branches: ["BL-17178-insert-table"], plan });
+  assert.equal(q.planned, true);
+  assert.deepEqual([q.total, q.current, q.rest], [4, 1, null]);
+  assert.deepEqual(states(q), ["next", "not-split-off", "not-split-off", "not-split-off"]);
+  assert.deepEqual(q.prs.map(p => p.heading), plan.prs.map(p => p.text));
+  assert.deepEqual(q.prs.map(p => [p.number, p.branch]), [[null, null], [null, null], [null, null], [null, null]]);
+  assert.equal(q.text, "Sequence planned: PR 1 of 4 is next to split off (docs/insert-table/SEQUENCE-PLAN.md)");
+});
+
+test("with a plan and PRs, each place carries the plan's heading and its PR, and the total is the plan's", () => {
+  const q = sequenceOf({ open: [seqPr(2, 3, 8710)], merged: [{ ...seqPr(1, 3, 8700), mergedAt: "2026-11-30T10:00:00Z" }], branches: ["BL-17178-insert-table", "BL-17178-part-2"], plan });
+  assert.equal(q.planned, false);
+  assert.equal(q.total, 4, "the plan has 4 PRs though the titles say 3");
+  assert.deepEqual(states(q), ["merged", "review", "not-split-off", "not-split-off"]);
+  assert.deepEqual(q.prs[1], { n: 2, state: "review", number: 8710, url: "https://github.com/o/r/pull/8710", title: "BL-17178 (2/3) Part 2", branch: "BL-17178-part-2", heading: "edit a table in text (no way to create one yet)" });
+  assert.equal(q.prs[3].heading, "make it reachable");
+  assert.equal(q.text, "PR 2 of 4 in review; 1 merged; 3–4 not split off yet (still on BL-17178-insert-table)");
+});
+
+test("a PR title whose total is more than the plan's sets the total; the extra place has no heading", () => {
+  const q = sequenceOf({ open: [seqPr(2, 5, 8710)], merged: [], plan });
+  assert.equal(q.total, 5);
+  assert.deepEqual([q.prs[4].heading, q.prs[4].state], ["", "not-split-off"]);
+});
+
+test("a plan with no PR headings counts as no plan", () => {
+  assert.equal(sequenceOf({ open: [], merged: [], plan: { path: "SEQUENCE-PLAN.md", prs: [] } }), null);
+});
+
+// The card's original branch, the PR being split off, and what each box selects (sequenceViews).
+// The facts are BL-17178's on 2026-12-02: the plan and PR 8661 on BL-17178-insert-table in
+// D:/bloom/insert-table, and PR 1 being split off in D:/bloom/t1 on BL-17178-table-groundwork, with
+// two local commits and Orca's upstream origin/master.
+const originalOpen = { number: 8661, url: "https://github.com/o/r/pull/8661", title: "BL-17178 Insert a table in a text box", headRefName: "BL-17178-insert-table", baseRefName: "master", isDraft: false };
+const realWorktrees = [
+  { key: "d:/bloom/insert-table", path: "D:/bloom/insert-table", branch: "BL-17178-insert-table", headTime: "2026-12-01T18:00:00-07:00" },
+  { key: "d:/bloom/t1", path: "D:/bloom/t1", branch: "BL-17178-table-groundwork", headTime: "2026-12-02T09:40:00-07:00" },
+];
+const t1Git = { head: "3aeb853", tree: "t9", headTime: "2026-12-02T09:40:00-07:00", uncommitted: 0, untracked: 0, branch: "BL-17178-table-groundwork", upstream: true, upstreamRef: "origin/master", unpushed: 2, ahead: 2, behind: 0, base: "master", commitsSince: null };
+const original = { key: "d:/bloom/insert-table", path: "D:/bloom/insert-table", branch: "BL-17178-insert-table" };
+const t1Row = (more = {}) => computeRow({ ...base, pr: null, worktree: { path: "D:/bloom/t1", branch: "BL-17178-table-groundwork" }, git: t1Git, preflight: null, review: null, comments: null,
+  activity: { working: true, asking: false, orcaOk: true, since: Date.parse("2026-12-02T09:00:00-07:00") }, card: { ...card, id: "BL-17178" }, ...more });
+const realSequence = () => sequenceOf({ open: [originalOpen], merged: [], branches: realWorktrees.map(w => w.branch), plan, original: "BL-17178-insert-table", splitting: "BL-17178-table-groundwork" });
+
+test("the original branch is the one whose worktree holds the plan, or else the open PR's with no place", () => {
+  assert.equal(originalBranch({ planBranch: "BL-17178-insert-table", open: [seqPr(1, 4, 8700)] }), "BL-17178-insert-table");
+  assert.equal(originalBranch({ planBranch: null, open: [seqPr(1, 4, 8700), originalOpen] }), "BL-17178-insert-table");
+  assert.equal(originalBranch({ planBranch: null, open: [seqPr(1, 4, 8700)] }), null);
+});
+
+test("a card worktree on a branch with no PR, other than the original branch, is the PR being split off", () => {
+  assert.equal(splittingWorktree({ worktrees: realWorktrees, original: "BL-17178-insert-table", heads: ["BL-17178-insert-table"] }).path, "D:/bloom/t1");
+  assert.equal(splittingWorktree({ worktrees: realWorktrees, original: "BL-17178-insert-table", heads: ["BL-17178-insert-table", "BL-17178-table-groundwork"] }), null, "a branch with a PR is not being split off");
+  assert.equal(splittingWorktree({ worktrees: [realWorktrees[0], { key: "m", path: "D:/m", branch: "master" }], original: "BL-17178-insert-table", heads: [] }), null);
+  const older = { key: "o", path: "D:/o", branch: "BL-17178-old-try", headTime: "2026-11-01T00:00:00Z" };
+  assert.equal(splittingWorktree({ worktrees: [older, ...realWorktrees], original: "BL-17178-insert-table", heads: [] }).path, "D:/bloom/t1", "the newest commit wins");
+});
+
+test("the PR being split off is its own state, and the current place", () => {
+  const q = realSequence();
+  assert.deepEqual(states(q), ["splitting", "not-split-off", "not-split-off", "not-split-off"]);
+  assert.deepEqual([q.current, q.prs[0].branch, q.notSplitOff], [1, "BL-17178-table-groundwork", [1, 2, 3, 4]]);
+  assert.equal(q.text, "Sequence planned: PR 1 of 4 is being split off (BL-17178-table-groundwork) (docs/insert-table/SEQUENCE-PLAN.md)");
+  const after = sequenceOf({ open: [], merged: [{ ...seqPr(1, 4, 8700), mergedAt: "2026-12-03T10:00:00Z" }], plan, original: "BL-17178-insert-table", splitting: "BL-17178-part-2" });
+  assert.deepEqual(states(after), ["merged", "splitting", "not-split-off", "not-split-off"]);
+  assert.equal(after.rest, "BL-17178-insert-table", "the original branch is named, not the branch being split off");
+  const withOpen = sequenceOf({ open: [seqPr(1, 4, 8700)], plan, original: "BL-17178-insert-table", splitting: "BL-17178-part-2" });
+  assert.equal(withOpen.prs[1].state, "not-split-off", "while a PR is open, nothing is being split off");
+});
+
+test("a card in a sequence has one row: the current PR's, else the original PR's, else one on the original branch", () => {
+  const q = realSequence();
+  assert.deepEqual(cardRows({ sequence: q, open: [originalOpen], originalPr: originalOpen }), { listed: [originalOpen], base: originalOpen, seqOpen: [] });
+  const two = sequenceOf({ open: [seqPr(2, 4, 8710), seqPr(3, 4, 8720), originalOpen], merged: [], original: "BL-17178-insert-table" });
+  const other = { ...seqPr(1, 1, 9000), title: "BL-17178 Fix a typo", headRefName: "BL-17178-typo" };
+  const r = cardRows({ sequence: two, open: [seqPr(3, 4, 8720), seqPr(2, 4, 8710), originalOpen, other], originalPr: originalOpen });
+  assert.deepEqual(r.listed.map(p => p.number), [8710, 9000], "PR 3 shows through the boxes and the original PR has no row");
+  assert.equal(r.base.number, 8710);
+  const between = sequenceOf({ open: [], merged: [{ ...seqPr(1, 4, 8700), mergedAt: "x" }], original: "BL-17178-insert-table" });
+  assert.deepEqual(cardRows({ sequence: between, open: [], originalPr: null }), { listed: [null], base: null, seqOpen: [] });
+  assert.deepEqual(cardRows({ sequence: null, open: [originalOpen] }).listed, [originalOpen], "sanity check: a card with no sequence keeps a row per PR");
+});
+
+test("the box of the PR being split off shows its worktree, with Split off in hand until preflight runs", () => {
+  const q = realSequence();
+  const views = sequenceViews({ sequence: q, card: "BL-17178", original, splitting: { row: t1Row(), git: t1Git }, activity: { working: false, orcaOk: true } }, Date.parse("2026-12-02T10:00:00-07:00"));
+  const v = views[1];
+  assert.deepEqual([v.pr, v.worktree], [null, "D:/bloom/t1"], "no PR line, and not PR 8661");
+  assert.deepEqual(v.steps.map(s => [s.id, s.state]), [["split", "running"], ["preflight", "later"], ["review", "later"], ["request", "later"], ["peer", "later"]]);
+  assert.equal(v.steps[0].runningNote, "Agent working");
+  assert.match(v.steps[0].note, /^2 commits on BL-17178-table-groundwork, not pushed; last commit (today|\d\d-\d\d) \d\d:\d\d$/);
+  assert.equal(v.seqStands.text, "PR 1 of 4 is being split off in D:/bloom/t1 (BL-17178-table-groundwork): 2 commits, not pushed. Next, preflight will open it as a draft PR.");
+  assert.equal(v.seqStands.heading, "keep an existing table in text safe");
+  assert.equal(v.seqStands.button, null);
+  assert.deepEqual([views[2].seqStands.text, views[2].seqStands.button], ["Not split off yet. Waits for PR 1 to merge.", null]);
+});
+
+test("once preflight runs in the worktree being split off, its progress is that box's Process", () => {
+  const q = realSequence();
+  const running = { ...finished, state: "working", result: null, phases: { local: { state: "running" } } };
+  const row = t1Row({ preflight: running, open: running, activity: { working: true, orcaOk: true } });
+  const v = sequenceViews({ sequence: q, card: "BL-17178", original, splitting: { row, git: t1Git } })[1];
+  assert.equal(v.steps.find(s => s.id === "split").state, "done");
+  assert.equal(v.steps.find(s => s.id === "preflight").state, "running");
+  assert.deepEqual(v.run.phases, { local: { state: "running" } });
+  assert.match(v.seqStands.text, /Preflight is running there and will open it as a draft PR\.$/);
+});
+
+test("a merged box shows every step done, its PR and when it merged; an open PR's box is its own row", () => {
+  const m = { ...seqPr(1, 4, 8700), mergedAt: "2026-11-30T10:00:00Z", additions: 300, deletions: 20 };
+  const q = sequenceOf({ open: [seqPr(2, 4, 8710)], merged: [m], plan, original: "BL-17178-insert-table" });
+  const open = { ...computeRow(base), key: "d:/bloom/part-2" };
+  const views = sequenceViews({ sequence: q, card: "BL-17178", rows: { 2: open }, merged: [m], original });
+  assert.deepEqual([views[1].pr, views[1].prState, views[1].prAdditions, views[1].seqStands.at], [m.url, "merged", 300, m.mergedAt]);
+  assert.ok(views[1].steps.every(s => s.state === "done"));
+  assert.equal(views[1].seqStands.text, "PR 1 of 4 merged into master");
+  assert.deepEqual([views[2].steps, views[2].key, views[2].seqStands], [open.steps, "d:/bloom/part-2", null]);
+  assert.equal(views[3].seqStands.button.enabled, false, "the first PR not split off has the button, disabled");
+  assert.equal(views[3].seqStands.button.reason, "PR 2 is still open; it merges before PR 3 is split off.");
+  assert.equal(views[4].seqStands.button, null);
+});
+
+test("the next PR to split off offers Split off PR n, disabled while an agent works on the original branch", () => {
+  const q = sequenceOf({ open: [], merged: [{ ...seqPr(1, 4, 8700), mergedAt: "2026-11-30T10:00:00Z" }], plan, original: "BL-17178-insert-table" });
+  const next = act => sequenceViews({ sequence: q, card: "BL-17178", merged: [], original, activity: act })[2];
+  const v = next({ orcaOk: true });
+  assert.deepEqual(v.steps.map(s => [s.id, s.state]), [["split", "now"], ["preflight", "later"], ["review", "later"], ["request", "later"], ["peer", "later"]]);
+  assert.equal(v.seqStands.text, "PR 2 of 4 is next to split off from BL-17178-insert-table");
+  assert.deepEqual(v.seqStands.button, { id: "split-off", label: "Split off PR 2", enabled: true, reason: "", body: { action: "split-off", card: "BL-17178", place: 2 } });
+  assert.deepEqual([next({ orcaOk: true, working: true }).seqStands.button.enabled, next({ orcaOk: true, working: true }).seqStands.button.reason], [false, "Claude is working in that worktree; wait for it to finish."]);
+  assert.equal(sequenceViews({ sequence: q, card: "BL-17178", original: null })[2].seqStands.button.reason, "No worktree is on the card's original branch, which holds the work not yet in a PR.");
+  const launched = sequenceViews({ sequence: q, card: "BL-17178", original, launch: { skill: "split-off", place: 2, at: 1000, failed: false } }, 5000)[2];
+  assert.deepEqual([launched.steps[0].state, launched.steps[0].label, launched.seqStands.button.enabled], ["running", "Splitting off", false]);
+});
+
+test("Split off is allowed only for the next PR, in order, with none open", () => {
+  const q = sequenceOf({ open: [seqPr(2, 4, 8710)], merged: [], plan });
+  assert.deepEqual(splitOffCheck(q, 3, original), { ok: false, reason: "PR 2 is still open; it merges before PR 3 is split off." });
+  assert.deepEqual(splitOffCheck(q, 1, original), { ok: false, reason: "PR 1 is already split off." });
+  assert.deepEqual(splitOffCheck(realSequence(), 1, original), { ok: false, reason: "PR 1 is already being split off, on BL-17178-table-groundwork." });
+  const planned = sequenceOf({ open: [originalOpen], plan });
+  assert.deepEqual(splitOffCheck(planned, 1, original), { ok: true });
+  assert.deepEqual(splitOffCheck(planned, 2, original), { ok: false, reason: "PR 1 has not merged yet; the PRs are split off one at a time, in order." });
+  const allowed = (check, act) => allowAction("split-off", { splitOff: check }, { orcaOk: true, working: false, asking: false, ...act });
+  assert.deepEqual(allowed({ ok: true }, {}), { ok: true });
+  assert.equal(allowed({ ok: true }, { asking: true }).reason, "Claude is asking a question in that worktree; answer it first.");
+  assert.equal(allowed({ ok: true }, { orcaOk: false }).ok, false);
+});
+
+test("the brief for PR 1 splits it off from the original branch; a later PR rebases first", () => {
+  assert.equal(splitOffBrief({ card: "BL-17178", n: 1, total: 4, branch: "BL-17178-insert-table", heading: "keep an existing table in text safe" }),
+    "Split off PR 1 of 4 (keep an existing table in text safe) of BL-17178 from BL-17178-insert-table, following the one-at-a-time-pr-sequence skill: split off PR 1 into its own worktree, named like its branch, with its tests, retire the original PR as the skill says, then run preflight there.");
+  assert.equal(splitOffBrief({ card: "BL-17178", n: 3, total: 4, branch: "BL-17178-insert-table" }),
+    "Split off PR 3 of 4 of BL-17178 from BL-17178-insert-table, following the one-at-a-time-pr-sequence skill: rebase BL-17178-insert-table onto master (PR 2 has merged), resolve what review changed, update SEQUENCE-PLAN.md, split off PR 3 into its own worktree, named like its branch, with its tests, then run preflight there.");
+});
+
+test("the original PR shows as replaced by the sequence, not as a PR to review", () => {
+  assert.deepEqual(originalPrNote(realSequence(), originalOpen), { number: 8661, url: originalOpen.url, text: "holds the work not yet split off; it will close when PR 1 opens." });
+  const late = sequenceOf({ open: [seqPr(1, 4, 8700), originalOpen], plan, original: "BL-17178-insert-table" });
+  assert.match(originalPrNote(late, originalOpen).text, /^on BL-17178-insert-table is still open, though PR 1 has opened/);
+  assert.equal(originalPrNote(late, null), null);
+  // Its own Process never shows: the row is drawn with the selected place's view, whose steps are the sequence's.
+  const v = sequenceViews({ sequence: realSequence(), card: "BL-17178", original, splitting: { row: t1Row(), git: t1Git } })[1];
+  assert.ok(!v.steps.some(s => /Your review \(/.test(s.label)), "no file count to review");
 });

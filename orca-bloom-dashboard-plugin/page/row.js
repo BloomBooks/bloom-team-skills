@@ -64,6 +64,8 @@ function serviceButton(b, body, cls, text, key) {
   return btn;
 }
 const bodyOf = (d, id, anyway) => id === "create" ? { action: "create", card: d.card, pr: d.pr || "", front: FRONT } :{ action: id, path: d.worktree, front: FRONT, ...(anyway ? { anyway: true } : {}) };
+// What a button posts: the body the service gave it (Split off PR n names its card and place), or bodyOf's.
+const buttonBody = (d, b) => b.body ? { ...b.body, front: FRONT } : bodyOf(d, b.id);
 // The row's Orca button: opens its worktree, or makes one first when it has none (the sparkle).
 function orcaButton(d) {
   const b = d.worktree ? d.actions.open : d.actions.create;
@@ -103,7 +105,7 @@ function processCell(d) {
         s.since ? el("span", { class: "elapsed", "data-since": String(s.since) }, elapsedText(s.since)) : null,
         s.runningNote ? el("small", {}, s.runningNote) : null);
     } else if (s.buttons?.length) {
-      const bs = s.buttons.map(b => serviceButton(b, bodyOf(d, b.id), "orca skill", b.label, "step:" + b.id + ":" + (d.worktree || d.id)));
+      const bs = s.buttons.map(b => serviceButton(b, buttonBody(d, b), "orca skill", b.label, "step:" + b.id + ":" + (d.worktree || d.id)));
       body = bs.length > 1 ? el("span", { class: "alts" }, ...bs) : bs[0];
     } else if (s.labelButton) {
       // The step is not the one on offer, and its label starts the skill anyway.
@@ -198,6 +200,9 @@ function showBox(anchor, heading, ...content) {
 // not be read.
 function standsCell(d) {
   const out = el("div", { class: "stands" });
+  if (d.seqStands) out.append(sequenceStands(d));
+  const o = d.sequence?.originalPr;
+  if (o) out.append(el("span", { class: "seq-original" }, link(o.url, "PR " + o.number), " " + o.text));
   if (d.peerComments) out.append(peerLine(d.peerComments));
   if (d.run) {
     out.append(preflightSteps({ steps: d.run.phases }));
@@ -382,6 +387,13 @@ function baseLine(d) {
 }
 // "+120 −8": the lines that the PR adds and removes, as GitHub counts them. Null when GitHub has
 // not given the counts.
+// The line under a sequence's numbers for a PR being split off: its branch and its size so far.
+function branchLine(d) {
+  const b = d.branchLine;
+  if (!b) return null;
+  const size = b.added == null ? null : prSize({ prAdditions: b.added, prDeletions: b.removed ?? 0 });
+  return el("span", { class: "pr-line" }, el("span", { class: "branch-name" }, b.branch), el("span", { class: "no-pr" }, "no PR yet; preflight will open it"), size);
+}
 function prSize(d) {
   if (d.prAdditions == null || d.prDeletions == null) return null;
   const tip = `This PR adds ${d.prAdditions} lines and removes ${d.prDeletions}`;
@@ -399,6 +411,68 @@ function prLine(d, showStackAt = true) {
   const where = d.stack && showStackAt ? el("span", { class: "stack-at", title: `PR ${d.stack.at} of the ${d.stack.of} PRs in this stack, each one built on the one before` }, `${d.stack.at} of ${d.stack.of} in stack`) : null;
   if (!size && !where) return links;
   return el("span", { class: "pr-line" }, links, size, where);
+}
+// A one-at-a-time PR sequence (the service's sequenceOf): "Sequence" over a numbered box for each
+// PR of the sequence. A merged PR's box is blue with a tick, an open PR's is filled in its PR's
+// colour, the PR being split off is filled orange, the next PR to split off has an orange dashed
+// outline, and a PR not split off yet a grey dashed one.
+// Each box is a button that selects its PR: the row's Process, "Where it stands" and links then
+// show that PR (the service's sequenceViews), and the selected box has a ring. Its tooltip gives the
+// plan's heading for that PR and the PR's title. Null for a row with no sequence.
+const SEQUENCE_STATE = { merged: "merged", draft: "a draft", review: "in review", next: "next to split off", splitting: "being split off", "not-split-off": "not split off yet" };
+// The place selected on each card's row, by card id. The rows are redrawn from each new state, so
+// the selection is kept here; each page (the dashboard and the Worktree panel) keeps its own.
+const sequenceChosen = new Map();
+// Each page sets this to redraw its rows from the state it last drew, after a box is selected.
+let redrawSequence = () => {};
+// The place whose view the row shows: the one selected, while the sequence still has it, or else the current one.
+function sequencePlace(d) {
+  const q = d.sequence;
+  if (!q?.views) return null;
+  const chosen = sequenceChosen.get(d.card);
+  return chosen && q.views[chosen] ? chosen : q.current;
+}
+// The row as drawn: the card's row with the selected place's view over it.
+function shownRow(d) {
+  const n = sequencePlace(d);
+  const v = n ? d.sequence.views[n] : null;
+  return v ? { ...d, ...v } : d;
+}
+function sequenceLine(d) {
+  const q = d.sequence;
+  if (!q) return null;
+  const selected = sequencePlace(d);
+  const select = n => {
+    sequenceChosen.set(d.card, n);
+    redrawSequence();
+    document.querySelector(`.seq-box[data-seq="${CSS.escape(d.card + ":" + n)}"]`)?.focus();
+  };
+  const boxes = q.prs.map(p => {
+    const tip = `PR ${p.n} of ${q.total}, ${SEQUENCE_STATE[p.state]}${p.n === q.current ? " (the current PR)" : ""}${p.heading ? ": " + p.heading : ""}${p.title ? "\n" + p.title : ""}`;
+    const b = el("button", { type: "button", class: "seq-box " + p.state + (p.n === q.current ? " current" : ""), title: tip, "aria-label": tip,
+      "aria-pressed": String(p.n === selected), "data-seq": d.card + ":" + p.n }, String(p.n));
+    b.addEventListener("click", () => select(p.n));
+    // The arrow keys select the PR before or after.
+    b.addEventListener("keydown", e => {
+      const to = e.key === "ArrowLeft" ? p.n - 1 : e.key === "ArrowRight" ? p.n + 1 : 0;
+      if (to >= 1 && to <= q.prs.length) { e.preventDefault(); select(to); }
+    });
+    return b;
+  });
+  return el("span", { class: "seq", title: q.text },
+    el("span", { class: "seq-label" }, "Sequence"), el("span", { class: "seq-boxes", role: "group", "aria-label": "The PRs of the sequence" }, ...boxes));
+}
+// What "Where it stands" says about the selected place of a sequence: where it is, the plan's
+// heading for it, and for the next PR to split off, the Split off button, with why it is disabled.
+function sequenceStands(d) {
+  const s = d.seqStands;
+  const text = s.text + (s.at ? ` (${localTime(s.at)})` : "") + (/[.)]$/.test(s.text) ? "" : ".");
+  const out = el("span", { class: "seq-stands" }, el("span", {}, text), s.heading ? el("small", { class: "seq-heading" }, s.heading) : null);
+  if (s.button) {
+    const b = serviceButton(s.button, buttonBody(d, s.button), "orca skill", s.button.label, "split-off:" + d.card + ":" + s.button.body.place);
+    out.append(el("span", { class: "seq-action" }, b, s.button.enabled ? null : el("small", {}, s.button.reason)));
+  }
+  return out;
 }
 // How long an agent has worked, as "for 12 min"; the rows redraw only when the state changes, so
 // the running steps' times are updated here.

@@ -52,7 +52,7 @@ import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { PORT, ORIGIN, serviceDir, dashboardDir, repoDir, dataDir, dataFile, serviceKey, readJsonFile, writeJsonFile, ownEnvironment, orcaRunning, log } from "./env.mjs";
 import { emptyState, applyHook, applyProgress, applyInterrupt, checkLiveness, openRun, latestRun, sessionsIn, prune, isOpen, SKILLS } from "./runs.mjs";
-import { computeRow, allowAction, orderOf, wantsRow, prSets, prRowTitle, GROUPS, ROW_STATES, IN_REVIEW } from "./rows.mjs";
+import { computeRow, allowAction, orderOf, wantsRow, prSets, prRowTitle, sequenceOf, sequencePosition, sequenceViews, originalBranch, splittingWorktree, cardRows, splitOffCheck, splitOffBrief, originalPrNote, GROUPS, ROW_STATES, IN_REVIEW } from "./rows.mjs";
 import { readGit, gitWatcher, checkoutNow } from "./git.mjs";
 import { commentRunSteps, unchanged, WORKING } from "./comment-runs.mjs";
 import { callService } from "../../bloom-services/sources.mjs";
@@ -64,7 +64,7 @@ import { prComments } from "./pr-comments.mjs";
 import { STANDUP } from "./standup.mjs";
 import { changeTask, readTasks, TASK_ACTIONS } from "./tasks.mjs";
 import { unconfirmed } from "./stale-worktrees.mjs";
-import { orca, norm, setLog, bringOrcaToFront, openWorktree, createWorktree, runSkill, sendPrompt, openInVsCode } from "../../orca-worktrees.mjs";
+import { orca, norm, setLog, bringOrcaToFront, openWorktree, createWorktree, runSkill, sendPrompt, openInVsCode, launchClaude } from "../../orca-worktrees.mjs";
 import { developer } from "../../developer.mjs";
 import { openChange, openCommit } from "./open-change.mjs";
 import { workerState, workerSummary, workerGateNow, saveSettings, saveDeveloperSettings, recordHook, startRecording } from "./greenhouse-worker.mjs";
@@ -413,6 +413,7 @@ async function readCard(id) {
       ...remote,
       cards: remote.cards.map(c => c.id === id ? next.card : c),
       prs: [...remote.prs.filter(p => !(p.card === id && next.repos.includes(p.repo))), ...next.prs],
+      mergedPrs: [...(remote.mergedPrs || []).filter(p => !(p.card === id && next.repos.includes(p.repo))), ...next.merged],
     };
     cacheDirty = true;
     await Promise.all([git, orcaNow, ...next.prs.flatMap(p => [readReview("comments", p.url), readReview("review", p.url)])]);
@@ -487,10 +488,14 @@ async function finishCommentRun(run) {
 
 // ---- rows --------------------------------------------------------------------------------------
 let rowsNow = [], inReviewNow = [];
+// The worktrees that a row shows only through its sequence's boxes (rows.mjs, sequenceViews),
+// whose git is kept current like a row's own.
+let viewKeys = new Set();
 // What names a row: the card id, and the PR's number too when the card has a row for each PR.
 const rowId = (card, pr) => pr ? card + "#" + pr.number : card;
 function buildRows(now = Date.now()) {
   const known = worktrees();
+  viewKeys = new Set();
   // A decider can never be answered to anyone once its session has ended, or once nothing waits
   // on it any more (deciders.mjs, isAbandoned): it is dropped before it marks a row.
   const deciders = waitingDeciders(now).filter(d => {
@@ -511,11 +516,34 @@ function buildRows(now = Date.now()) {
     const wts = [...known.entries()].filter(([, w]) => w.card === card.id || mine.some(p => p.headRefName === w.branch));
     if (!card.assignedToDeveloper) for (const [k] of wts) if (!gits.has(k)) refreshGit(k);
     if (!wantsRow({ card, prs: mine, gits: wts.map(([k]) => gits.get(k)?.value ?? null) })) continue;
+    // A one-at-a-time PR sequence (rows.mjs, sequenceOf), from the titles of the card's PRs and
+    // the plan in the first of its worktrees that holds one (git.mjs, readSequencePlan). The worktree
+    // that holds the plan is on the original branch; another worktree of the card on a branch with no
+    // PR is the next PR being split off (splittingWorktree).
+    const merged = (remote.mergedPrs || []).filter(p => p.card === card.id);
+    const [planKey, planWt] = wts.find(([k]) => gits.get(k)?.value?.plan) ?? [null, null];
+    const plan = planKey ? gits.get(planKey).value.plan : null;
+    let sequence = null, original = null, originalPr = null, splitting = null;
+    if (sequenceOf({ open: mine, merged, plan })) {
+      const originalName = originalBranch({ planBranch: planWt?.branch ?? null, open: mine });
+      const heads = [...mine, ...merged.filter(p => sequencePosition(p.title))].map(p => p.headRefName);
+      const found = splittingWorktree({ worktrees: wts.map(([k, w]) => ({ key: k, path: w.path, branch: w.branch, headTime: gits.get(k)?.value?.headTime })), original: originalName, heads });
+      sequence = sequenceOf({ open: mine, merged, branches: wts.map(([, w]) => w.branch), plan, original: originalName, splitting: found?.branch ?? null });
+      splitting = found && sequence.prs.some(p => p.state === "splitting") ? found : null;
+      const ow = originalName ? wts.find(([, w]) => w.branch === originalName) : null;
+      original = ow ? { key: ow[0], path: ow[1].path, branch: ow[1].branch } : null;
+      originalPr = originalName ? mine.find(p => !sequencePosition(p.title) && p.headRefName === originalName) ?? null : null;
+    }
     // Each PR has a row of its own, with the worktree on its branch. A card with one PR or none
-    // keeps the card's own worktree on its one row.
-    const listed = mine.length ? mine : [null];
-    listed.forEach(pr => {
-      const [key, wt] = wts.find(([, w]) => pr && w.branch === pr.headRefName) ?? (listed.length === 1 ? wts[0] : null) ?? [null, null];
+    // keeps the card's own worktree on its one row. A card in a sequence has one row for the whole
+    // sequence (rows.mjs, cardRows), which the original branch's worktree backs when it has no PR;
+    // the worktree in which the next PR is being split off shows only through the sequence's boxes
+    // (rows.mjs, sequenceViews).
+    const { listed, base: seqBase, seqOpen } = cardRows({ sequence, open: mine, originalPr });
+    const wtOf = pr => wts.find(([, w]) => pr && w.branch === pr.headRefName)
+      ?? (sequence && pr === seqBase && original ? wts.find(([k]) => k === original.key) : null)
+      ?? (listed.length === 1 ? wts[0] : null) ?? [null, null];
+    const rowFor = (pr, [key, wt], id) => {
       // A worktree seen for the first time is read at once; after that its file watch and the
       // timer keep it current.
       if (key && !gits.has(key)) refreshGit(key);
@@ -532,20 +560,45 @@ function buildRows(now = Date.now()) {
         preflight: key ? latestRun(runs, key, "preflight") : null, open: key ? openRun(runs, key) : null,
         review: rv?.value ?? null, comments: cm?.value ?? null,
         activity: key ? activityOf(key) : { orcaOk: !sources.orca.error && sources.orca.at > 0, orcaError: sources.orca.error },
-        launch, prose: proseFor(rowId(card.id, listed.length > 1 ? pr : null)), deciders: key ? deciders.filter(d => d.worktree === key) : [],
+        launch, prose: proseFor(id), deciders: key ? deciders.filter(d => d.worktree === key) : [],
         ages: { git: git?.at || 0, github: sources.github.at, youtrack: sources.youtrack.at, review: rv?.at || 0, comments: cm?.at || 0, orca: sources.orca.at },
         failing,
       }, now);
       row.key = key;
-      row.id = rowId(card.id, listed.length > 1 ? pr : null);
+      row.id = id;
+      row.events = key ? eventsOf(key) : [];
+      row.git = git?.value ?? null;
+      return row;
+    };
+    for (const pr of listed) {
+      const row = rowFor(pr, wtOf(pr), rowId(card.id, listed.length > 1 ? pr : null));
       if (listed.length > 1) { row.title = prRowTitle(pr.title) || row.title; row.cardTitle = card.summary || ""; }
       row.stack = null;
       row.set = null;
-      row.events = key ? eventsOf(key) : [];
-      row.git = git?.value ?? null;
+      row.sequence = null;
+      if (sequence && (seqBase === undefined || pr === seqBase)) {
+        // The rows that the boxes switch to: each open PR of the sequence, and the worktree in which
+        // the next PR is being split off.
+        const byPlace = {};
+        for (const p of seqOpen) byPlace[sequencePosition(p.title).n] = p === pr ? row : rowFor(p, wtOf(p), rowId(card.id, p));
+        const splitRow = splitting ? rowFor(null, wts.find(([k]) => k === splitting.key), card.id + "~split-off") : null;
+        for (const r of [...Object.values(byPlace), splitRow]) if (r && r !== row && r.key) viewKeys.add(r.key);
+        const views = sequenceViews({ sequence, card: card.id, rows: byPlace, merged, original,
+          splitting: splitRow ? { row: splitRow, git: splitRow.git } : null,
+          activity: original ? activityOf(original.key) : {}, launch: original ? launches.get(original.key) ?? null : null }, now);
+        row.sequence = { ...sequence, original, originalPr: originalPrNote(sequence, originalPr), views };
+        const facts = [];
+        facts.push(sequence.planned
+          ? { label: "Sequence", text: `${sequence.text}. A one-at-a-time PR sequence, from its plan alone: no PR's title has a place as (n/${sequence.total}) yet`, source: "git", at: gits.get(planKey)?.at || 0 }
+          : { label: "Sequence", text: `${sequence.text}. A one-at-a-time PR sequence: each PR's title has its place as (n/${sequence.total}); the PRs before the open one count as merged${plan ? "; the total is the plan's unless a title says more" : ""}`, source: "GitHub", at: sources.github.at });
+        if (plan) facts.push({ label: "Sequence plan", text: `${plan.path} in ${planWt.path}: ${plan.prs.map(p => `PR ${p.n}: ${p.text}`).join("; ")}`, source: "git", at: gits.get(planKey)?.at || 0 });
+        facts.push({ label: "Original branch", text: original ? `${original.branch} in ${original.path}, which holds the work not yet in a PR${originalPr ? `; its PR ${originalPr.number} is still open` : ""}` : "no worktree of the card is on it", source: "git" });
+        if (splitting) facts.push({ label: "Being split off", text: `${splitting.path} on ${splitting.branch}: a worktree of the card on a branch that is neither the original branch nor the head of any of the card's PRs`, source: "git", at: gits.get(splitting.key)?.at || 0 });
+        row.why.splice(3, 0, ...facts);
+      }
       if (pr) prOf.set(row.id, pr);
       (review ? inReview : rows).push(row);
-    });
+    }
   }
   // A stack of PRs and a card with several PRs each get a section of their own (prSets), listed
   // before the groups, the section with the row nearest to hand-off first.
@@ -580,7 +633,7 @@ function buildRows(now = Date.now()) {
     return 0;
   });
   rowsNow = rows; inReviewNow = inReview;
-  watcher.set([...rows, ...inReview].map(r => r.worktree).filter(Boolean));
+  watcher.set([...[...rows, ...inReview].map(r => r.worktree).filter(Boolean), ...[...viewKeys].map(k => known.get(k)?.path).filter(Boolean)]);
   return { rows, inReview, deciders };
 }
 
@@ -761,6 +814,7 @@ async function act(b) {
   if (action === "open-commit") return { message: await openCommit(staleAt(b.path).path, b.commit) };
   if (action === "claim" || action === "unclaim") return claimReview(action, String(b.pr || ""));
   if (action === "set-board") { writeJsonFile(dataFile("board.json"), { board: String(b.board || "") }); remote = null; gather(true); return {}; }
+  if (action === "split-off") return splitOff(String(b.card || ""), Number(b.place), b.front === true);
   // Everything else acts on a card's worktree, by the rule that set the button's enabled state,
   // run again on what Orca says now.
   await readPs();
@@ -810,6 +864,37 @@ async function act(b) {
   readPsSoon();
   recompute();
   return { message };
+}
+// Split off PR n of a card's one-at-a-time PR sequence: starts Claude in the worktree on the card's
+// original branch with splitOffBrief's brief as its first message (orca-worktrees.mjs, launchClaude,
+// the way work-on-youtrack hands a brief to a new session), by the rule that set the button's
+// enabled state, run again on what Orca says now. The launch is recorded like a skill button's, and
+// counts as begun once Orca sees an agent working or asking there.
+async function splitOff(card, n, front) {
+  await readPs();
+  const row = [...rowsNow, ...inReviewNow].find(r => r.card === card && r.sequence);
+  if (!row) throw new Error(`the dashboard shows no one-at-a-time PR sequence for ${card}; press Refresh`);
+  const q = row.sequence, original = q.original;
+  const key = original ? original.key : null;
+  const allowed = allowAction("split-off", { splitOff: splitOffCheck(q, n, original) }, key ? activityOf(key) : { orcaOk: !sources.orca.error });
+  if (!allowed.ok) throw new Error(allowed.reason);
+  const brief = splitOffBrief({ card, n, total: q.total, branch: original.branch, heading: q.prs[n - 1].heading });
+  const launched = await launchClaude(original.path, brief);
+  const at = Date.now();
+  launches.set(key, { skill: "split-off", place: n, at, failed: false });
+  note(key, `split-off: started Claude to split off PR ${n} of ${card} (${launched.kind || "kind unknown"}${launched.delivered ? ", brief " + launched.delivered : ""})`);
+  setTimeout(() => {
+    const l = launches.get(key);
+    if (l?.at !== at) return;
+    const a = activityOf(key);
+    if (a.working || a.asking) launches.delete(key);
+    else { l.failed = true; note(key, `split-off: Claude started, but Orca saw no agent at work within ${LAUNCH_MS / 1000} s`); setTimeout(() => { if (launches.get(key)?.at === at) { launches.delete(key); recompute(); } }, 10 * 60_000); }
+    recompute();
+  }, LAUNCH_MS);
+  if (front) await bringOrcaToFront().catch(e => log("front: " + e.message));
+  readPsSoon();
+  recompute();
+  return { message: `Started Claude to split off PR ${n}.` };
 }
 // Claim: asks GitHub for the developer's own review of a PR that "Review up for grabs" lists, so
 // that it leaves everyone else's list and joins the developer's "Review Requested". Unclaim takes
@@ -870,7 +955,7 @@ function tick() {
   if (!looking) return;
   if (now - (sources.gather.fullAt || extras.at || 0) >= FULL_MS && !gathering) gather(true);
   else if (now - sources.gather.at >= CORE_MS && !gathering) gather(false);
-  if (now - due.git >= GIT_MS) { due.git = now; for (const r of [...rowsNow, ...inReviewNow]) if (r.key) refreshGit(r.key); }
+  if (now - due.git >= GIT_MS) { due.git = now; for (const r of [...rowsNow, ...inReviewNow]) if (r.key) refreshGit(r.key); for (const k of viewKeys) refreshGit(k); }
   for (const r of [...rowsNow, ...inReviewNow]) {
     if (!r.pr) continue;
     const ask = (kind, every) => { const k = kind + " " + r.pr; if (now - (reviewDue.get(k) || 0) >= every) { reviewDue.set(k, now); wantReview(kind, r.pr); } };
@@ -960,7 +1045,10 @@ const server = http.createServer(async (req, res) => {
         const state = stateNow ?? buildState();
         if (pathname === "/state") return send(res, 200, { version, ...state });
         const key = worktreeOf(url.searchParams.get("path") || "") ?? norm(url.searchParams.get("path") || "");
-        const row = [...state.rows, ...state.inReview].find(r => r.key === key) ?? null;
+        // A worktree that a sequence's row shows through its boxes, or the original branch's, shows that row.
+        const all = [...state.rows, ...state.inReview];
+        const row = all.find(r => r.key === key)
+          ?? all.find(r => r.sequence && (r.sequence.original?.key === key || Object.values(r.sequence.views).some(v => v.key === key))) ?? null;
         // A row's worktree is kept current by its file watch and the timer. Any other worktree is
         // read here, when the panel asks and the last read is older than PANEL_GIT_MS.
         if (!gits.has(key) || (!row && Date.now() - gits.get(key).at >= PANEL_GIT_MS)) await refreshGit(key);

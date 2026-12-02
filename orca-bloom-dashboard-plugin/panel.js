@@ -90,16 +90,21 @@ const plainButton = { enabled: true, reason: "" };
 // The row, as the dashboard draws its cells (without its Orca button: this is Orca), stacked for
 // the sidebar. Only a card's worktree has one.
 function rowBox(s) {
-  const d = s.row;
+  // In a sequence the row shows the PR whose box is selected (row.js, shownRow).
+  const d = shownRow(s.row);
   const links = el("span", { class: "links" });
-  if (d.pr) links.append(prLine(d));
+  // In a sequence each numbered PR has its own PR, so the PR's line goes under the numbers.
+  const seq = sequenceLine(d);
+  if (d.pr && !seq) links.append(prLine(d));
   const base = baseLine(d);
   if (base) links.append(base);
   links.append(folderButton(d));
   const card = el("div", { class: "card-cell" },
     el("span", { class: "title" }, d.title || ""),
     el("span", { class: "meta" }, el("span", { class: "id" }, stateIcon(d.ytState), cardLabel(d))),
-    links);
+    links,
+    seq,
+    seq && (d.pr || d.branchLine) ? el("span", { class: "links" }, d.pr ? prLine(d) : branchLine(d)) : null);
   const box = el("section", { class: "row-box" + (d.busy ? " agent-row" : "") }, el("div", { class: "head" }, card, infoButton(d)));
   box.append(cell("Process", processCell(d)), cell("Where it stands", standsCell(d)));
   return box;
@@ -214,6 +219,8 @@ orca.on("workspace.changed", ({ context }) => {
   refresh();
 });
 wireService(renderService);
+// Selecting a box of a sequence redraws the panel from the last answer (row.js, sequenceLine).
+redrawSequence = () => { if (lastState) render(lastState); };
 orca.on("agent.status.changed", () => refresh());
 orca.on("state", () => refresh());
 setInterval(() => { if (document.visibilityState === "visible") refresh(); }, SLOW_MS);

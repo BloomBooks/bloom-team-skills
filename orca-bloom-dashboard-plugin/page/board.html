@@ -147,16 +147,25 @@ function section(heading, rows) {
     tbody);
   return el("section", { class: "group" }, heading, el("div", { class: "table-scroll" }, table));
 }
-function boardRow(d) {
+function boardRow(row) {
+  // In a sequence the row shows the PR whose box is selected (row.js, shownRow).
+  const d = shownRow(row);
   const cell = el("div", { class: "card-cell" },
     el("span", { class: "title" }, d.title || ""),
     el("span", { class: "meta" }, el("span", { class: "id" }, stateIcon(d.ytState), cardLabel(d))));
+  // In a sequence each numbered PR has its own PR, so the PR's line goes under the numbers.
+  const seq = sequenceLine(d);
   const links = el("span", { class: "links" });
-  if (d.pr) links.append(prLine(d, false));
+  if (d.pr && !seq) links.append(prLine(d, false));
   const base = baseLine(d);
   if (base) links.append(base);
   if (d.worktree) links.append(folderButton(d));
   if (links.childNodes.length) cell.append(links);
+  if (seq) {
+    cell.append(seq);
+    const under = d.pr ? prLine(d, false) : branchLine(d);
+    if (under) cell.append(el("span", { class: "links" }, under));
+  }
   // The rows of a stack of PRs are joined by a line down their left edge, with each PR's place
   // in the stack in a circle on that line.
   const cls = [d.busy ? "agent-row" : "", d.stack ? "stacked" : "", d.stack?.at === 1 ? "stack-first" : "", d.stack && d.stack.at === d.stack.of ? "stack-last" : ""].filter(Boolean).join(" ");
@@ -170,7 +179,8 @@ function boardRow(d) {
 
 // One card in peer review: its title, the comments waiting on its PR with the Process PR Comments
 // button, the card's State and id, and its PR with Reviewable's rabbit.
-function reviewItem(d) {
+function reviewItem(row) {
+  const d = shownRow(row);
   const c = d.comments;
   let comments = null;
   const running = d.steps.find(s => s.state === "running");
@@ -183,6 +193,7 @@ function reviewItem(d) {
     el("span", { class: "title", title: d.title }, d.title || ""),
     comments,
     el("span", { class: "id" }, stateIcon(d.ytState), cardLabel(d)),
+    sequenceLine(d),
     d.pr ? el("span", { class: "id" }, prLine(d)) : null,
     d.worktree ? orcaButton(d) : null);
 }
@@ -234,7 +245,11 @@ function show(state) {
   renderStandup(lastStandup, lastTasks);
   renderStale(state.staleWorktrees);
   renderService();
+  lastRows = state.rows; lastInReview = state.inReview;
 }
+// Selecting a box of a sequence redraws the rows from the last state (row.js, sequenceLine).
+let lastRows = [], lastInReview = [];
+redrawSequence = () => { render(lastRows); renderInReview(lastInReview); };
 // The board picker: every board that holds one of the developer's cards, the board showing now
 // even when it holds none, and every board at once. It is left alone while it is open or while
 // its own change is on the way to the service.

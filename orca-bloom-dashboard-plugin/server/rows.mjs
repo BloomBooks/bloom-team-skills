@@ -132,6 +132,320 @@ export function prRowTitle(title) {
 }
 
 /**
+ * A PR's place in a one-at-a-time PR sequence (the one-at-a-time-pr-sequence skill), from the
+ * `(<n>/<total>)` in its title: "BL-17178 (2/4) Paste a table" gives { n: 2, total: 4 }. Null for a
+ * title with no such number, and for a stack's "(2/3 in stack)", which has more inside the brackets.
+ */
+export function sequencePosition(title) {
+  const m = String(title || "").match(/\(\s*(\d+)\s*\/\s*(\d+)\s*\)/);
+  if (!m) return null;
+  const n = Number(m[1]), total = Number(m[2]);
+  return n >= 1 && total >= 2 && n <= total ? { n, total } : null;
+}
+
+// "3", "3–4", or "2, 4": PR numbers within a sequence, in order.
+function numbersText(ns) {
+  if (ns.length > 1 && ns.every((n, i) => !i || n === ns[i - 1] + 1)) return `${ns[0]}–${ns[ns.length - 1]}`;
+  return ns.join(", ");
+}
+
+/**
+ * The PRs that a one-at-a-time PR sequence's plan (SEQUENCE-PLAN.md, the one-at-a-time-pr-sequence
+ * skill) lists, from its headings of the form `## PR <n>: <what it adds>`, in order of n:
+ * [{ n, text }]. A heading of any other form is not a PR of the plan, and of two headings with the
+ * same n the first counts. An empty list when the plan has no such heading.
+ */
+export function parseSequencePlan(markdown) {
+  const prs = new Map();
+  for (const m of String(markdown || "").matchAll(/^##[ \t]+PR[ \t]+(\d+):[ \t]*(.*?)[ \t]*\r?$/gm)) {
+    const n = Number(m[1]);
+    if (n >= 1 && !prs.has(n)) prs.set(n, m[2]);
+  }
+  return [...prs.entries()].sort((a, b) => a[0] - b[0]).map(([n, text]) => ({ n, text }));
+}
+
+/**
+ * Where a card's one-at-a-time PR sequence stands: each PR is based on master and merges before the
+ * next is split off, and the work not yet in a PR stays on the card's original branch. A PR belongs to the
+ * sequence when its title has `(<n>/<total>)` (sequencePosition). The PRs before the lowest open one
+ * count as merged even when GitHub's list of merged PRs does not reach back to them, because the
+ * skill splits off a PR only after the one before it merged.
+ *   open      the card's open PRs [{ number, url, title, headRefName, baseRefName, isDraft }]
+ *   merged    the card's merged PRs [{ number, url, title, headRefName, mergedAt }]
+ *   branches  the branches of the card's worktrees, to name the one that holds the work not yet in a PR
+ *   plan      the sequence's plan as a worktree holds it, { path, prs: parseSequencePlan's list }, or null
+ *   original  the card's original branch (originalBranch), when known; it names `rest` in place of
+ *             the first of `branches` that is the head of no PR
+ *   splitting the branch of the worktree in which the next PR is being split off (splittingWorktree),
+ *             or null
+ * Returns null when neither a PR nor the plan has a place, or when one open PR targets another's
+ * branch (a stack, which prSets shows). Otherwise { total, current, prs, merged, notSplitOff, rest,
+ * text, plan, planned }:
+ *   total    the plan's number of PRs, or the total in the latest PR's title when that says more
+ *   prs      one entry per place, { n, state, number, url, title, branch, heading }, with state "merged", "draft",
+ *            "review" (open and ready), "next" (the next to split off, when no PR is open), "splitting"
+ *            (that next PR, while a worktree on `splitting` holds it and it has no PR yet) or "not-split-off";
+ *            `branch` is the PR's head branch (or `splitting`), or null with no PR; `heading` is the text of the plan's heading for that PR, or ""
+ *   current  the place of the lowest open PR, or of the next to split off, or null once all have merged
+ *   merged, notSplitOff  the places in each, as lists of numbers (notSplitOff includes "next" and "splitting")
+ *   rest     the original branch, or else the worktree branch that is the head of none of the sequence's PRs,
+ *            while some are not split off yet and at least one has been; null otherwise
+ *   plan     the `plan` given, or null
+ *   planned  true when no PR has a place yet, so the plan alone shows the sequence
+ */
+export function sequenceOf({ open = [], merged = [], branches = [], plan = null, original = null, splitting = null }) {
+  if (plan && !plan.prs?.length) plan = null;
+  const placed = [
+    ...open.map(p => ({ ...p, state: p.isDraft ? "draft" : "review" })),
+    ...merged.map(p => ({ ...p, state: "merged" })),
+  ].map(p => ({ ...p, at: sequencePosition(p.title) })).filter(p => p.at);
+  if (!placed.length && !plan) return null;
+  const openPlaced = placed.filter(p => p.state !== "merged");
+  const heads = new Set(openPlaced.map(p => p.headRefName));
+  if (openPlaced.some(p => heads.has(p.baseRefName) && p.baseRefName !== p.headRefName)) return null;
+  // The total in the title of the latest PR split off, the open one when one is open: the plan may have
+  // grown since the earlier PRs merged.
+  const latest = [...placed].sort((a, b) => b.at.n - a.at.n || (a.state === "merged") - (b.state === "merged"))[0];
+  const planTotal = plan ? Math.max(...plan.prs.map(p => p.n)) : 0;
+  const total = Math.max(planTotal, latest?.at.total ?? 0);
+  const headingOf = new Map((plan?.prs || []).map(p => [p.n, p.text]));
+  const lowestOpen = openPlaced.length ? Math.min(...openPlaced.map(p => p.at.n)) : null;
+  const highestMerged = Math.max(0, ...placed.filter(p => p.state === "merged").map(p => p.at.n));
+  const prs = [];
+  for (let n = 1; n <= total; n++) {
+    const here = placed.filter(p => p.at.n === n)
+      .sort((a, b) => (a.state === "merged") - (b.state === "merged") || String(b.mergedAt || "").localeCompare(String(a.mergedAt || "")))[0];
+    let state;
+    if (here) state = here.state;
+    else if (lowestOpen ? n < lowestOpen : n < highestMerged) state = "merged";
+    else state = "not-split-off";
+    prs.push({ n, state, number: here?.number ?? null, url: here?.url ?? null, title: here?.title ?? "", branch: here?.headRefName ?? null, heading: headingOf.get(n) ?? "" });
+  }
+  if (lowestOpen === null) {
+    const next = prs.find(p => p.state === "not-split-off");
+    if (next && splitting) { next.state = "splitting"; next.branch = splitting; }
+    else if (next) next.state = "next";
+  }
+  const current = lowestOpen ?? prs.find(p => p.state === "next" || p.state === "splitting")?.n ?? null;
+  const mergedNs = prs.filter(p => p.state === "merged").map(p => p.n);
+  const notSplitOff = prs.filter(p => ["not-split-off", "next", "splitting"].includes(p.state)).map(p => p.n);
+  const splitOffHeads = new Set([...placed.map(p => p.headRefName), splitting]);
+  const rest = placed.length && notSplitOff.length ? original ?? branches.find(b => b && !splitOffHeads.has(b)) ?? null : null;
+  const planned = !placed.length;
+  const nowText = p => p.state === "splitting" ? `PR ${p.n} of ${total} is being split off (${p.branch})` : `PR ${p.n} of ${total} is next to split off`;
+
+  if (planned) {
+    return { total, current, prs, merged: mergedNs, notSplitOff, rest, plan, planned,
+      text: `Sequence planned: ${nowText(prs[current - 1])} (${plan.path})` };
+  }
+  const parts = [];
+  if (current === null) parts.push(`All ${total} PRs merged`);
+  else {
+    const now = prs[current - 1];
+    parts.push(["next", "splitting"].includes(now.state) ? nowText(now) : `PR ${current} of ${total} ${now.state === "draft" ? "is a draft" : "in review"}`);
+    const alsoOpen = prs.filter(p => p.n !== current && (p.state === "draft" || p.state === "review")).map(p => p.n);
+    if (alsoOpen.length) parts.push(`${numbersText(alsoOpen)} also open`);
+    if (mergedNs.length) parts.push(`${numbersText(mergedNs)} merged`);
+    const later = notSplitOff.filter(n => n !== current);
+    if (later.length) parts.push(`${numbersText(later)} not split off yet`);
+  }
+  const text = parts.join("; ") + (rest ? ` (still on ${rest})` : "");
+  return { total, current, prs, merged: mergedNs, notSplitOff, rest, plan, planned, text };
+}
+
+/**
+ * The card's original branch in a one-at-a-time PR sequence, the one that holds the work not yet in
+ * a PR: the branch of the worktree that holds the plan, or else the head of the card's open PR that
+ * has no place in the sequence, or null. The PRs split off are based on master and do not carry the
+ * plan, so the plan marks the original branch even before any PR is split off.
+ *   planBranch  the branch of the worktree whose plan counts, or null
+ *   open        the card's open PRs [{ title, headRefName }]
+ */
+export function originalBranch({ planBranch = null, open = [] }) {
+  return planBranch || open.find(p => !sequencePosition(p.title))?.headRefName || null;
+}
+
+/**
+ * The worktree in which the next PR of a card's one-at-a-time PR sequence is being split off: a
+ * worktree of the card on a branch that is not the original branch, is the head of none of the
+ * card's PRs (open, or merged with a place in the sequence), and is not a base branch such as
+ * master. When several are, the one with the newest commit counts. Null when none is.
+ *   worktrees  [{ key, path, branch, headTime }]
+ *   original   the original branch (originalBranch)
+ *   heads      the head branches of the card's open PRs and of its merged PRs with a place
+ */
+export function splittingWorktree({ worktrees = [], original = null, heads = [] }) {
+  const taken = new Set(heads);
+  const found = worktrees.filter(w => w.branch && w.branch !== original && !taken.has(w.branch) && !/^(master|main|Version[\d.]+)$/.test(w.branch));
+  return found.sort((a, b) => String(b.headTime || "").localeCompare(String(a.headTime || "")))[0] ?? null;
+}
+
+/**
+ * The rows of a card: one for each open PR, or one with no PR when it has none. A card in a sequence
+ * has one row for the whole sequence instead: its current PR's, or else the original PR's while that
+ * is open, or else one with no PR (on the original branch's worktree). Its other open PRs of the
+ * sequence show only through the sequence's boxes, and the original PR gets no row of its own while
+ * the sequence replaces it. The card's other open PRs keep theirs.
+ *   sequence    sequenceOf's answer, or null
+ *   open        the card's open PRs
+ *   originalPr  the open PR on the original branch, or null
+ * Returns { listed, base, seqOpen }: `listed` the PRs that get a row, in order (null for a row with
+ * no PR); `base` the one of them that shows the sequence, or undefined when each of them shows it
+ * (no row is the sequence's own: the card has other PRs and the sequence none open); `seqOpen` the
+ * open PRs with a place.
+ */
+export function cardRows({ sequence, open = [], originalPr = null }) {
+  if (!sequence) return { listed: open.length ? open : [null], base: undefined, seqOpen: [] };
+  const seqOpen = sequence.planned ? [] : open.filter(p => sequencePosition(p.title));
+  const others = open.filter(p => !seqOpen.includes(p) && p !== originalPr);
+  const current = seqOpen.find(p => sequencePosition(p.title).n === sequence.current) ?? seqOpen[0] ?? null;
+  const base = current ?? originalPr ?? (others.length ? undefined : null);
+  return { listed: base === undefined ? others : [base, ...others], base, seqOpen };
+}
+
+/**
+ * Whether PR `n` of a sequence may be split off now, as { ok } or { ok: false, reason }: only the
+ * next place, once every earlier PR has merged and no PR of the sequence is open, from the worktree on
+ * the original branch (`original`, { path, branch } or null).
+ */
+export function splitOffCheck(sequence, n, original) {
+  const place = sequence.prs[n - 1];
+  if (!place) return { ok: false, reason: `The sequence has no PR ${n}.` };
+  if (place.state === "splitting") return { ok: false, reason: `PR ${n} is already being split off, on ${place.branch}.` };
+  if (!["next", "not-split-off"].includes(place.state)) return { ok: false, reason: `PR ${n} is already split off.` };
+  const open = sequence.prs.find(p => p.state === "draft" || p.state === "review");
+  if (open) return { ok: false, reason: `PR ${open.n} is still open; it merges before PR ${n} is split off.` };
+  const waiting = sequence.prs.find(p => p.n < n && p.state !== "merged");
+  if (waiting) return { ok: false, reason: `PR ${waiting.n} has not merged yet; the PRs are split off one at a time, in order.` };
+  if (!original) return { ok: false, reason: "No worktree is on the card's original branch, which holds the work not yet in a PR." };
+  return { ok: true };
+}
+
+/**
+ * The brief that Split off PR n gives the Claude it starts in the original branch's worktree. For
+ * PR 1 there is nothing to rebase onto yet, and opening it retires the original PR.
+ */
+export function splitOffBrief({ card, n, total, branch, heading = "" }) {
+  const what = `PR ${n} of ${total}${heading ? ` (${heading})` : ""}`;
+  const steps = n === 1
+    ? [`split off PR 1 into its own worktree, named like its branch, with its tests`, `retire the original PR as the skill says`, `then run preflight there`]
+    : [`rebase ${branch} onto master (PR ${n - 1} has merged)`, `resolve what review changed`, `update SEQUENCE-PLAN.md`, `split off PR ${n} into its own worktree, named like its branch, with its tests`, `then run preflight there`];
+  return `Split off ${what} of ${card} from ${branch}, following the one-at-a-time-pr-sequence skill: ${steps.join(", ")}.`;
+}
+
+// What a sequence's box shows of a row computed for one of its PRs or worktrees.
+const VIEW_KEYS = ["key", "pr", "prState", "prBase", "prMergeable", "prAdditions", "prDeletions", "worktree", "branch", "state", "steps", "badge", "busy",
+  "actions", "run", "stopped", "report", "question", "comments", "prose", "peerComments", "failed", "unknown"];
+const pick = row => Object.fromEntries(VIEW_KEYS.map(k => [k, row[k] ?? null]));
+// A view of a place that has no row of its own: nothing of the card's row shows through.
+const BLANK = { pr: null, prState: null, prBase: null, prMergeable: null, prAdditions: null, prDeletions: null, badge: null, report: null, run: null, stopped: null,
+  question: "", comments: null, prose: null, peerComments: null, failed: "", unknown: [] };
+const SEQ_STEPS = [["preflight", "Preflight"], ["review", "Your review"], ["request", "Request Peer Review"], ["peer", "Peer review"]];
+const seqSteps = (split, rest) => [{ id: "split", label: "Split off", buttons: [], ...split }, ...SEQ_STEPS.map(([id, label]) => ({ id, label, state: rest, buttons: [] }))];
+// "today 10:31", or "11-30 10:31" on another day.
+function when(t, now) {
+  const d = new Date(t);
+  if (isNaN(d)) return "";
+  const two = x => String(x).padStart(2, "0");
+  return `${d.toDateString() === new Date(now).toDateString() ? "today" : `${two(d.getMonth() + 1)}-${two(d.getDate())}`} ${two(d.getHours())}:${two(d.getMinutes())}`;
+}
+// Whether a branch's commits are on GitHub: its upstream must be origin's branch of the same name.
+function pushedText(git, branch) {
+  if (git.upstreamRef !== "origin/" + branch) return "not pushed";
+  return git.unpushed ? `${git.unpushed} not pushed` : "pushed";
+}
+
+/** The text of a failed launch (computeRow's `launch`), or "". */
+export function launchFailedText(launch) {
+  if (!launch?.failed) return "";
+  if (launch.skill === "split-off") return `Started Claude to split off PR ${launch.place} at ${clock(launch.at)}, but Orca did not see it start working.`;
+  return `Typed ${SKILL_LABEL[launch.skill] ?? launch.skill} at ${clock(launch.at)}, but the session did not start it.`;
+}
+
+/**
+ * What "Where it stands" says about the card's original PR while a sequence replaces it, as
+ * { number, url, text } with `text` following "PR <number>"; null with no original PR open.
+ */
+export function originalPrNote(sequence, originalPr) {
+  if (!originalPr) return null;
+  const started = sequence.prs.some(p => ["merged", "draft", "review"].includes(p.state));
+  const text = started
+    ? `on ${originalPr.headRefName} is still open, though PR 1 has opened; the one-at-a-time-pr-sequence skill should have closed it when PR 1 opened.`
+    : `holds the work not yet split off; it will close when PR ${sequence.current ?? 1} opens.`;
+  return { number: originalPr.number, url: originalPr.url, text };
+}
+
+/**
+ * What the row shows when the box of each place of a card's one-at-a-time PR sequence is selected:
+ * { [n]: view }, where a view holds the row's fields that change with the place (VIEW_KEYS, as
+ * computeRow names them) and `seqStands`, what "Where it stands" says about the place:
+ * { text, heading, at, button }. The page draws the card's row with the selected view over it.
+ *   sequence   sequenceOf's answer
+ *   card       the card's id
+ *   rows       the computed row of each open PR of the sequence, by place: { [n]: row }
+ *   merged     the card's merged PRs, as sequenceOf takes them, with additions and deletions
+ *   original   { path, branch } of the worktree on the original branch, or null
+ *   splitting  the place being split off: { row, git } with `row` computed for its worktree with no PR,
+ *              and `git` that worktree's git state (readGit), or null
+ *   activity   what the agents in the original branch's worktree are doing ({ working, asking, since, orcaOk })
+ *   launch     a Split off launched there and not yet seen working: { skill, place, at, failed }, or null
+ * A merged place shows all its steps done and when it merged; an open PR, its own row; the place
+ * being split off, its worktree's row, with Split off as the step in hand until preflight runs; the
+ * next place, Split off on offer with its button; a later place, what it waits for. The first place
+ * not split off while a PR is open also has the button, disabled with the reason.
+ */
+export function sequenceViews({ sequence, card, rows = {}, merged = [], original = null, splitting = null, activity = {}, launch = null }, now = Date.now()) {
+  const views = {};
+  const anyOpen = sequence.prs.some(p => p.state === "draft" || p.state === "review");
+  const firstLater = anyOpen ? sequence.prs.find(p => p.state === "not-split-off")?.n : undefined;
+  const starting = launch && !launch.failed && now - launch.at < 30_000;
+  for (const p of sequence.prs) {
+    const stands = { heading: p.heading, at: null, button: null };
+    if (rows[p.n]) { views[p.n] = { ...pick(rows[p.n]), seqStands: null }; continue; }
+    if (p.state === "merged") {
+      const m = merged.find(x => x.number === p.number) ?? null;
+      views[p.n] = { ...BLANK, pr: m?.url ?? null, prState: m ? "merged" : null, prAdditions: m?.additions ?? null, prDeletions: m?.deletions ?? null,
+        steps: seqSteps({ state: "done" }, "done"),
+        seqStands: { ...stands, at: m?.mergedAt ?? null, text: `PR ${p.n} of ${sequence.total} merged into ${m?.baseRefName || "master"}` + (m ? "" : "; its PR is older than the merged PRs the dashboard reads") } };
+      continue;
+    }
+    if (p.state === "splitting" && splitting) {
+      const r = splitting.row, g = splitting.git;
+      const code = r.steps.find(s => s.id === "code");
+      // Until a preflight run is recorded there, Split off is the step in hand and the rest wait.
+      const preflighted = r.state !== "code";
+      const commits = g ? (g.ahead ? plural(g.ahead, "commit") : "no commits yet") + ", " + pushedText(g, p.branch) : "git not read yet";
+      const note = g ? `${g.ahead ? plural(g.ahead, "commit") : "No commits yet"} on ${p.branch}, ${pushedText(g, p.branch)}${g.headTime && g.ahead ? "; last commit " + when(g.headTime, now) : ""}${g.uncommitted ? "; " + plural(g.uncommitted, "file") + " uncommitted" : ""}` : "";
+      const running = code.state === "running";
+      const split = { id: "split", label: "Split off", buttons: [], note, state: running ? "running" : preflighted ? "done" : "now",
+        since: code.since, runningNote: running ? (code.runningNote || "Agent working") : "" };
+      const steps = r.steps.map(s => s.id === "code" ? split : preflighted ? s : { ...s, state: "later", buttons: [], note: "", commits: null, labelButton: null });
+      views[p.n] = { ...pick(r), steps,
+        branchLine: { branch: p.branch, added: g?.added ?? null, removed: g?.removed ?? null },
+        seqStands: { ...stands, text: `PR ${p.n} of ${sequence.total} is being split off in ${r.worktree} (${p.branch}): ${commits}. ` + (r.state === "preflight-running" ? "Preflight is running there and will open it as a draft PR." : "Next, preflight will open it as a draft PR.") } };
+      continue;
+    }
+    if (p.state === "next" || p.n === firstLater) {
+      // The service runs the same rule on fresh facts before it acts.
+      const a = allowAction("split-off", { splitOff: splitOffCheck(sequence, p.n, original) },
+        { orcaOk: activity.orcaOk !== false, asking: !!activity.asking, working: !!activity.working || !!starting });
+      const button = { id: "split-off", label: `Split off PR ${p.n}`, enabled: a.ok, reason: a.reason || "", body: { action: "split-off", card, place: p.n } };
+      if (p.state === "next") {
+        const split = starting ? { state: "running", label: "Splitting off", since: launch.at, runningNote: "Starting…" }
+          : activity.working ? { state: "running", since: activity.since || 0, runningNote: "Agent working" } : { state: "now" };
+        views[p.n] = { ...BLANK, failed: launchFailedText(launch), steps: seqSteps(split, "later"),
+          seqStands: { ...stands, button, text: `PR ${p.n} of ${sequence.total} is next to split off from ${original?.branch ?? sequence.rest ?? "the card's original branch"}` } };
+        continue;
+      }
+      stands.button = button;
+    }
+    views[p.n] = { ...BLANK, steps: seqSteps({ state: "later" }, "later"),
+      seqStands: { ...stands, text: p.n > 1 ? `Not split off yet. Waits for PR ${p.n - 1} to merge.` : "Not split off yet." } };
+  }
+  return views;
+}
+
+/**
  * The group a row is listed under: "nopr" with no PR, "large" for a PR over LARGE_FILES files or
  * LARGE_LINES changed lines, "cleanup" for a card with no worktree and no PR that has not changed
  * in CLEANUP_DAYS, and otherwise "near".
@@ -208,6 +522,14 @@ const ORDER = ["code", "preflight", "review", "request", "peer"];
 // preflight when it is not ready.
 export const ANYWAY = ["request-peer-review"];
 export function allowAction(action, row, activity, anyway = false) {
+  // Split off PR n: `row.splitOff` is splitOffCheck's answer for that PR.
+  if (action === "split-off") {
+    if (!row.splitOff?.ok) return { ok: false, reason: row.splitOff?.reason || "Not a PR that can be split off now." };
+    if (!activity.orcaOk) return { ok: false, reason: "Orca is not answering, so nothing can be started there." };
+    if (activity.asking) return { ok: false, reason: "Claude is asking a question in that worktree; answer it first." };
+    if (activity.working) return { ok: false, reason: "Claude is working in that worktree; wait for it to finish." };
+    return { ok: true };
+  }
   if (action === "vscode") return row.worktree ? { ok: true } : { ok: false, reason: "This card has no worktree." };
   if (!activity.orcaOk) return { ok: false, reason: "Orca is not answering, so nothing can be opened or started there." };
   if (action === "create") return row.worktree ? { ok: false, reason: "The card already has a worktree." } : /^BL-\d+$/.test(row.card || "") ? { ok: true } : { ok: false, reason: "Only a single card can get a worktree." };
@@ -306,7 +628,7 @@ export function computeRow(input, now = Date.now()) {
     : deciders.length ? { kind: "you", text: "Needs your decision", url: deciders[0].url }
     : state === "decision" ? { kind: "you", text: "Needs your decision", url: pr?.report || null } : null;
   const reportOld = !!pr?.report && ["preflight-needed", "preflight-stopped", "code"].includes(state);
-  const failed = launch?.failed ? `Typed ${SKILL_LABEL[launch.skill] ?? launch.skill} at ${clock(launch.at)}, but the session did not start it.` : "";
+  const failed = launchFailedText(launch);
 
   // The teammates' comments in unresolved discussions, split by whose turn it is, which "Where it
   // stands" shows first. `parts` is its text in pieces, the comments to answer first.

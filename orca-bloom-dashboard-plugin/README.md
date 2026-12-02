@@ -78,6 +78,8 @@ flowchart TB
 | An agent is working, asks a question, was interrupted | Orca: the plugin pushes `agent.status.changed`, then one `orca worktree ps` | pushed | each change; every 5 min as a check; every 5 s while visible with no plugin connected |
 | HEAD, tree, uncommitted files, ahead and behind | git | file watch on the worktree's git folder; after a tool call in a session there | each change; every 60 s while visible |
 | Cards, PRs (draft, mergeable, CI, report), worktrees, PRs that ask the developer by name for a review (`review-requests.mjs`) | `gather.mjs --core` | polled | every 60 s while visible; at once on Refresh, on `tell.mjs`, on becoming visible |
+| A one-at-a-time PR sequence's plan, `SEQUENCE-PLAN.md` (`git.mjs`, `readSequencePlan`) | the worktree's files | read with the git state | with the git state |
+| The developer's last 50 merged PRs whose titles have a place in a one-at-a-time PR sequence (`gather.mjs`, `mergedSequencePrs`) | `gather.mjs --core` | polled | with the cards and PRs |
 | History, "Back with you for review", "Review up for grabs", worktrees of resolved cards | `gather.mjs` | polled | every 15 min while visible; Refresh |
 | The developer's review marks; comments waiting | GitHub and Reviewable, one request at a time | polled | every 60 s while visible for a PR whose step depends on it, otherwise every 5 min; at once when the window gains focus |
 | Prose | `claude -p` | computed | when the facts it describes have changed and stayed so for 2 min |
@@ -152,6 +154,50 @@ finished, leaves the card In Progress until Request Peer Review (`server/comment
 
 `allowAction` gives each button its enabled state, and the service runs it again
 on what Orca says at that moment before it acts, so a button and its action cannot disagree.
+
+## A one-at-a-time PR sequence
+
+A card split by the `one-at-a-time-pr-sequence` skill has one PR open at a time, each based on
+master, titled `<card-id> (<n>/<total>) <what it does>`, while the work not yet in a PR waits on the
+card's original branch. `sequenceOf` in `server/rows.mjs` works out where the sequence stands from
+the `(<n>/<total>)` in the titles of the card's open PRs and of the developer's merged ones: the PRs
+before the open one count as merged, the total comes from the latest PR split off, and the worktree
+branch that is the head of none of the PRs is the one that still holds the rest. A stack's
+`(<n>/<total> in stack)` has no place, and open PRs that target each other's branches are a stack,
+not a sequence. The row shows a numbered box for each PR (merged blue with a tick, the current one
+filled and ringed, the next to split off dashed orange, the rest dashed grey) and a line such as "PR 2 of
+4 in review; 1 merged; 3–4 not split off yet (still on BL-17178-insert-table)". Between a merge and the
+next split-off, with no PR open, the card's row shows the next PR as the current one.
+
+The sequence's plan, `SEQUENCE-PLAN.md`, adds to what the titles say. `readSequencePlan` in
+`server/git.mjs` looks for it in each folder under the worktree's `docs/`, then in `docs/` and the
+worktree's root, committed or not, and `parseSequencePlan` in `server/rows.mjs` reads its
+`## PR <n>: <what it adds>` headings. It is read with the rest of the worktree's git state, so an
+edit to an uncommitted plan shows after the next read (a tool call in a session there, or the 60 s
+timer), not at once: the file watch sees only the git folder. The plan of the first of the card's
+worktrees that holds one counts. With a plan and no PR split off yet, the card's rows show a box for
+each PR of the plan, PR 1 next to split off, and "Sequence planned: PR 1 of 4 is next to split off
+(docs/insert-table/SEQUENCE-PLAN.md)". With PRs too, the total is the plan's unless a PR's title says
+more, and each box's tooltip gives the plan's heading for that PR and the PR's title. The "Why?"
+panel names the plan's file and lists its PRs.
+
+The worktree that holds the plan is on the card's original branch (`originalBranch`). Another
+worktree of the card, on a branch that is the head of none of the card's PRs, is the next PR being
+split off (`splittingWorktree`): its box is filled orange. A card in a sequence has one row
+(`cardRows`): its current PR's, or else the original PR's while that is still open, or else one on
+the original branch's worktree. The original PR gets no row of its own; "Where it stands" says that it
+holds the work not yet split off and closes when PR 1 opens.
+
+Each box is a button. Selecting one switches the row's links, Process and "Where it stands" to that
+PR (`sequenceViews`); the selection starts on the current PR and is kept per card by each page,
+across redraws. A merged PR shows every step done and when it merged; an open PR, its own row; the
+PR being split off, its worktree's commits, push state and agent, with Split off as the step in hand
+until preflight runs there, when preflight's progress shows; the next PR, a **Split off PR n**
+button; a later PR, the PR it waits for. Split off PR n (`splitOffCheck`, then `allowAction`) is
+enabled only for the next PR, when every earlier PR has merged and none is open, with a worktree on
+the original branch and no agent working or asking there. The service then starts Claude in that
+worktree with `orca agent launch --prompt` (`launchClaude`) and the brief from `splitOffBrief`, and
+records the launch like a skill button's.
 
 ## A run's state
 
@@ -288,11 +334,12 @@ The Greenhouse worker, an Orca bot, follows these settings through the service
   week when that is less.
 - **Using the rest of the week.** Under the Allocation bar ("Also, starting …"), the developer can let the worker use the rest of
   every week from a weekday and time, even with 0% allocated, keeping a share of the week for themselves (2% unless they
-  change it). It stays on from week to week until they turn it off. The page saves both in the developer's standing settings on the Greenhouse
-  (`PUT /api/developers/<login>/settings`, with their `gh` token), so they can change it from any of
-  their machines and the workers on all of them follow it. Each service reads the Greenhouse's
-  `/api/dashboard` every 15 minutes once the developer has saved settings for its worker, so a change reaches a machine within
-  that time. `restWindow` works out each week's start: the last time that weekday and time come before
+  change it). It stays on from week to week until they turn it off. The page saves both in the settings of the developer's plan on the Greenhouse
+  (`PUT /api/plans/<login>/settings`, with their `gh` token), so they can change it from any of
+  their machines and the workers on all of them follow it. While the worker on a machine is on (it has a share of the week there, or the plan's
+  settings as last read let it use the rest of the week), its service asks the Greenhouse every 15 minutes what the worker holds and could take
+  (`GET /api/workers/<login>/<machine>`, a read of a few rows that brings the plan's settings and offer too), so a change reaches that machine
+  within that time. A machine whose worker is Off asks nothing on its own, and learns of a change when the Bloom Greenhouse window is next opened there. `restWindow` works out each week's start: the last time that weekday and time come before
   the week resets, in the worker machine's time zone (without a saved weekday, the day before the
   reset). From then until the reset, the gate lets the worker
   work outside its hours and use all of what is left of the week but the share kept; `greenhouse.mjs`
