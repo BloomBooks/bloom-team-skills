@@ -2,6 +2,13 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
 
 ---
 
+## 2026-12-02 — BloomLibrary2's install fails in a git worktree, and then every commit fails
+
+- **Cut:** BloomLibrary2's `postinstall` (`husky install && shx rm -rf .git/hooks && shx ln -s ../.husky .git/hooks`) fails in an Orca worktree, where `.git` is a file, not a folder (`ln: ENOENT ... .git/hooks`). pnpm then sees the install as unfinished, so `pnpm build`, `vp run build` and the lint-staged pre-commit hook each re-run the install and die the same way; no commit can be made. Workaround: `pnpm install --frozen-lockfile --ignore-scripts` (husky has already set `core.hooksPath=.husky`).
+- **Idea:** Drop the `.git/hooks` symlink from `postinstall` in BloomLibrary2 (husky's `core.hooksPath` already does the job), or make it skip when `.git` is not a directory.
+- **Context:** BloomLibrary2 PR #634 (branch sentry-release); Claude Opus 5.5 from Andrew Polk's machine during preflight.
+
+
 ## 2026-12-02 — devin-review's poll loop takes a `pending` job as finished
 
 - **Cut:** The sample loop in `devin-review` §2b treats any status other than `running` as terminal. A job for a new head sha can sit in `pending` with no `versions` at all, so the loop broke out at once, fetched `job-result/<id>/null` (`{"detail":"Version null not found"}`) and reported a finished review with no findings.
