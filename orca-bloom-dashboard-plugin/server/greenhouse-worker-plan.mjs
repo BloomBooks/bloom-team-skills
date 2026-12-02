@@ -302,12 +302,13 @@ export function restWindow(setting, weekResetsAt) {
 
 /**
  * From the Greenhouse's answer about this machine's worker (GET /api/workers/<login>/<machine>): when
- * the Greenhouse Supervisor runs on this machine's plan, { share }, the share of the week that the
- * plan's owner lets it use; otherwise null. A Greenhouse too old to say which plan the Supervisor
- * runs on answers no `supervisor`, so the window shows no Supervisor's part.
+ * the Greenhouse Supervisor runs on this machine's plan, { share, used }, the share of the week that
+ * the plan's owner lets it use and the share that its runs this week cost; otherwise null. A
+ * Greenhouse too old to say which plan the Supervisor runs on answers no `supervisor`, so the window
+ * shows no Supervisor's part.
  */
 export function supervisorOf(answer) {
-  return answer?.supervisor === true ? { share: between(answer.plan?.supervisor_share, 0, 1, 0.05) } : null;
+  return answer?.supervisor === true ? { share: between(answer.plan?.supervisor_share, 0, 1, 0.05), used: between(answer.supervisorUsed, 0, 1, 0) } : null;
 }
 
 /** The worker's share of the week, at most what the Greenhouse Supervisor's share (`supervisor`, from

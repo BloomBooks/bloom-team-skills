@@ -105,19 +105,19 @@ body.rail-beside .worker-head { position: fixed; left: 0; bottom: 0; width: var(
 .meter .you { background: var(--you-fill); }
 .meter .worker { background: var(--worker-fill); text-align: right; }
 .meter .supervisor { background: var(--supervisor-fill); }
-/* The Greenhouse Supervisor's share, under the Allocation bar, on the plan that it runs on. */
-#supervisor-share { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-#supervisor-share[hidden] { display: none; }
-#supervisor-share::before { content: ""; width: 10px; height: 10px; border-radius: 2px; background: var(--supervisor-fill); }
-#supervisor-share input { width: calc(2ch + 16px); padding: 0 6px; height: 30px; box-sizing: border-box; text-align: right; appearance: textfield; -moz-appearance: textfield; }
-#supervisor-share input::-webkit-inner-spin-button, #supervisor-share input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 .meter .unused { background: color-mix(in srgb, var(--grey) 14%, var(--surface)); color: var(--ink-2); text-align: center; }
-/* The slider lies over the allocation and runs right to left, so its value is the worker's share. */
-#share-slider { position: absolute; inset: -6px 0; width: 100%; height: 34px; margin: 0; direction: rtl; background: none; -webkit-appearance: none; appearance: none; cursor: ew-resize; }
-#share-slider::-webkit-slider-runnable-track { height: 34px; background: none; }
-#share-slider::-webkit-slider-thumb { -webkit-appearance: none; width: 8px; height: 34px; border-radius: 3px; background: var(--worker-fill); border: 2px solid var(--surface); box-shadow: 0 1px 3px rgb(0 0 0 / 0.35); }
-#share-slider:focus-visible { outline: none; }
-#share-slider:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* The sliders lie over the allocation and run right to left: the worker's slider's value is the
+   worker's share, and the Greenhouse Supervisor's slider's value is the worker's and the
+   Supervisor's shares together. The Supervisor's slider lies on top, and only its handle takes the
+   pointer, so a click elsewhere on the bar still moves the worker's handle. */
+.meter input[type=range] { position: absolute; inset: -6px 0; width: 100%; height: 34px; margin: 0; direction: rtl; background: none; -webkit-appearance: none; appearance: none; cursor: ew-resize; }
+.meter input[type=range][hidden] { display: none; }
+.meter input[type=range]::-webkit-slider-runnable-track { height: 34px; background: none; }
+.meter input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 8px; height: 34px; border-radius: 3px; background: var(--worker-fill); border: 2px solid var(--surface); box-shadow: 0 1px 3px rgb(0 0 0 / 0.35); }
+.meter input[type=range]:focus-visible { outline: none; }
+.meter input[type=range]:focus-visible::-webkit-slider-thumb { outline: 2px solid var(--accent); outline-offset: 1px; }
+#supervisor-slider { pointer-events: none; }
+#supervisor-slider::-webkit-slider-thumb { pointer-events: auto; background: var(--supervisor-fill); }
 
 /* The settings: a label, its control, and a line that says what it does. */
 .fields { display: grid; grid-template-columns: 200px 1fr; gap: 14px 16px; align-items: start; }
@@ -237,8 +237,8 @@ input:disabled { opacity: 0.5; }
           <span class="row-name">Allocation</span>
           <div class="meter" id="share-bar">
             <input type="range" name="weekShare" id="share-slider" min="0" max="100" step="1" aria-label="The worker's share of each week, in percent">
+            <input type="range" id="supervisor-slider" min="0" max="100" step="1" aria-label="The Greenhouse Supervisor's share of each week" hidden>
           </div>
-          <span></span><div id="supervisor-share" hidden></div>
           <span></span><div id="rest" hidden></div>
           <span class="row-name usage-start" id="week-name" hidden>This week so far</span>
           <div class="meter" id="week-bar" role="img" hidden></div>
@@ -398,7 +398,6 @@ function drawPlan() {
   const slider = $("share-slider");
   if (document.activeElement !== slider) slider.value = String(Math.round(state.settings.values.weekShare * 100));
   drawShare(draggedShare ?? state.settings.values.weekShare);
-  drawSupervisor();
   for (const id of ["rest", "week-name", "week-bar"]) $(id).hidden = !p;
   $("plan-hint").hidden = !!p;
   if (!p) {
@@ -437,34 +436,22 @@ function drawRest() {
   });
 }
 
-/** The Greenhouse Supervisor's share of the week, 0 when it does not run on this machine's plan. */
-const supervisorShare = () => state.supervisor?.share ?? 0;
-
-/** The row under the Allocation bar that sets the Greenhouse Supervisor's share of the week, shown
- * only on a machine of the plan that the Supervisor runs on. It is saved on the Greenhouse when the
- * field is left, so that typing does not write to the Greenhouse at every key. */
-function drawSupervisor() {
-  const row = $("supervisor-share");
-  row.hidden = !state.supervisor;
-  if (!state.supervisor || row.contains(document.activeElement)) return;
-  const tip = "The Greenhouse Supervisor runs on this plan, and stops for the week once its runs have used this share. It counts apart from the worker's share.";
-  row.innerHTML = `<label for="supervisor-percent">Greenhouse Supervisor:</label> <input type="number" id="supervisor-percent" min="0" max="100" step="1" value="${Math.round(supervisorShare() * 100)}" aria-label="The percent of each week that the Greenhouse Supervisor may use"> <span>% of each week${info(tip)}</span>`;
-  $("supervisor-percent").addEventListener("change", e => {
-    const share = Number(e.target.value) / 100;
-    if (e.target.value !== "" && share >= 0 && share <= 1) saveDeveloperSettings({ supervisorShare: share });
-  });
-}
+/** The Greenhouse Supervisor's share of the week: where its handle is being dragged to, until the
+ * drag's save comes back, or else as saved; 0 when it does not run on this machine's plan. */
+const supervisorShare = () => (state.supervisor ? draggedSupervisor ?? state.supervisor.share : 0);
 
 async function saveDeveloperSettings(changes) {
   $("saved").textContent = "";
   try {
     const answer = await ask("/greenhouse-worker/developer-settings", changes);
     state = answer;
-    if (document.activeElement && ["rest", "supervisor-share"].some(id => $(id).contains(document.activeElement))) document.activeElement.blur();
+    draggedSupervisor = null;
+    if (document.activeElement && $("rest").contains(document.activeElement)) document.activeElement.blur();
     drawAll();
     $("saved").textContent = answer.ok ? "Saved" : "Not saved: " + answer.error;
   } catch (e) {
     if (e.message !== "reloading") $("saved").textContent = "Not saved: " + e.message;
+    if (draggedSupervisor !== null) { draggedSupervisor = null; drawPlan(); }
   }
 }
 
@@ -476,30 +463,36 @@ const workerUsed = () => Math.min(state.plan.weekUsage, state.workerUsed ?? 0);
 const meterParts = parts => parts.filter(([, part]) => part > 0.0005)
   .map(([cls, part, name, label]) => `<i class="${cls}" style="width:${part * 100}%" title="${name}: ${pct(part)}"><b>${label}</b></i>`).join("");
 
-/** The allocation with the worker's share at `weekShare`: the Greenhouse Supervisor's part on the
- * left when it runs on this plan, then the developer's, and the worker's on the right, so that the
- * slider's handle stays between the developer's part and the worker's. The worker's part is at most
- * what the Supervisor's leaves, as the service saves it. A narrow part shows its percent without its
- * name. */
+/** The allocation with the worker's share at `weekShare`, left to right: the developer's part, the
+ * Greenhouse Supervisor's when it runs on this plan, and the worker's. The worker's handle sits
+ * between the worker's part and the one before it, and the Supervisor's handle between the
+ * developer's part and the Supervisor's. Each handle changes only its own share, so moving the
+ * worker's moves the Supervisor's part with it. The worker's part is at most what the Supervisor's
+ * leaves, as the service saves it. A narrow part shows its percent without its name. */
 function drawShare(weekShare) {
-  const bar = $("share-bar"), slider = $("share-slider");
+  const bar = $("share-bar"), slider = $("share-slider"), handle = $("supervisor-slider");
   const label = (name, part) => (part < 0.12 ? pct(part) : `${name} ${pct(part)}`);
   const supervisor = supervisorShare(), worker = Math.min(weekShare, 1 - supervisor);
   for (const part of [...bar.querySelectorAll("i")]) part.remove();
   slider.insertAdjacentHTML("beforebegin", meterParts([
-    ["supervisor", supervisor, "The Greenhouse Supervisor's share", label("Supervisor", supervisor)],
     ["you", 1 - supervisor - worker, "Your share", label("You", 1 - supervisor - worker)],
+    ["supervisor", supervisor, "The Greenhouse Supervisor's share", label("Supervisor", supervisor)],
     ["worker", worker, "The worker's share", label("Worker", worker)],
   ]));
+  handle.hidden = !state.supervisor;
+  if (document.activeElement !== handle) handle.value = String(Math.round((worker + supervisor) * 100));
+  handle.setAttribute("aria-valuetext", `${pct(supervisor)} for the Greenhouse Supervisor`);
 }
 
-/** What was used this week: by the developer from the left, by the worker from the right, and what
- * is not used yet between them. Without the Greenhouse's count of the worker's use, all of the use
- * is the developer's. */
+/** What was used this week, left to right: by the developer, by the Greenhouse Supervisor when it
+ * runs on this plan, what is not used yet, and by the worker. Without the Greenhouse's count of the
+ * worker's or the Supervisor's use, that use is the developer's. */
 function drawWeek() {
   const p = state.plan, byWorker = workerUsed();
+  const bySupervisor = Math.min(p.weekUsage - byWorker, state.supervisor?.used ?? 0);
   const parts = [
-    ["you", p.weekUsage - byWorker, "Used by you"],
+    ["you", p.weekUsage - byWorker - bySupervisor, "Used by you"],
+    ["supervisor", bySupervisor, "Used by the Greenhouse Supervisor"],
     ["unused", p.left, "Not used yet"],
     ["worker", byWorker, "Used by the worker"],
   ];
@@ -523,8 +516,10 @@ function drawAll() {
   drawPlan();
 }
 
-// The share that the slider is being dragged to, until the drag's save comes back.
+// The share that the worker's slider is being dragged to, until the drag's save comes back.
 let draggedShare = null;
+// The share that the Greenhouse Supervisor's handle is being dragged to, until its save comes back.
+let draggedSupervisor = null;
 async function save(settings) {
   try {
     state = await ask("/greenhouse-worker/settings", settings);
@@ -544,6 +539,15 @@ function saveSoon() {
 }
 
 form.addEventListener("input", e => {
+  if (e.target.id === "supervisor-slider") {
+    // The handle's value is the worker's and the Supervisor's shares together, so it stops at the
+    // worker's part. The plan's settings are saved on the Greenhouse when the handle is let go, below.
+    const worker = Math.round(Math.min(draggedShare ?? state.settings.values.weekShare, 1 - supervisorShare()) * 100);
+    if (Number(e.target.value) < worker) e.target.value = String(worker);
+    draggedSupervisor = (Number(e.target.value) - worker) / 100;
+    drawShare(draggedShare ?? state.settings.values.weekShare);
+    return;
+  }
   if (e.target.name === "weekShare") {
     // The handle stops where the Greenhouse Supervisor's part begins.
     const most = Math.round((1 - supervisorShare()) * 100);
@@ -560,6 +564,9 @@ form.addEventListener("change", e => {
   setTimeout(() => { if (state && !form.contains(document.activeElement)) { fillForm(state.settings); drawValues(); } }, 600);
 });
 form.addEventListener("submit", e => e.preventDefault());
+// Every save of the plan's settings writes to the Greenhouse, so the Supervisor's share is saved once,
+// when its handle is let go.
+$("supervisor-slider").addEventListener("change", () => { if (draggedSupervisor !== null) saveDeveloperSettings({ supervisorShare: draggedSupervisor }); });
 $("refresh").addEventListener("click", load);
 // Whether the machine's settings are open is remembered in this browser, where storage allows.
 try { $("machine").open = localStorage.getItem("machine-open") === "1"; } catch {}

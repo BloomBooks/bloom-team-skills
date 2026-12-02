@@ -354,13 +354,13 @@ test("the worker is started once, at the first check after its time to use the r
 });
 
 test("the window shows the Greenhouse Supervisor's share only when the Greenhouse says that it runs on this machine's plan", () => {
-  assert.deepEqual(supervisorOf({ supervisor: true, plan: { supervisor_share: 0.08 } }), { share: 0.08 });
+  assert.deepEqual(supervisorOf({ supervisor: true, plan: { supervisor_share: 0.08 }, supervisorUsed: 0.03 }), { share: 0.08, used: 0.03 });
   assert.equal(supervisorOf({ supervisor: false, plan: { supervisor_share: 0.08 } }), null);
   // A Greenhouse that does not say which plan the Supervisor runs on.
   assert.equal(supervisorOf({ plan: { supervisor_share: 0.08 } }), null);
   assert.equal(supervisorOf(null), null);
-  // A plan row without the setting gets the Greenhouse's default.
-  assert.deepEqual(supervisorOf({ supervisor: true, plan: {} }), { share: 0.05 });
+  // A plan row without the setting gets the Greenhouse's default, and a Greenhouse that sends no use counts none.
+  assert.deepEqual(supervisorOf({ supervisor: true, plan: {} }), { share: 0.05, used: 0 });
 });
 
 test("on the Greenhouse Supervisor's plan, the worker's share is at most what the Supervisor's share leaves", () => {
