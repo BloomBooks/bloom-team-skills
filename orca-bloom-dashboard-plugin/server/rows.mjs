@@ -542,6 +542,24 @@ export function allowAction(action, row, activity, anyway = false) {
   return { ok: true };
 }
 
+// The lines of "Back with you for review" whose next step is reviewing the PR, rather than moving
+// the card (reviewed.mjs, followUp).
+export const REVIEW_FOLLOW_UPS = ["responded", "new"];
+/**
+ * The line that offers the developer a review of `pr`, under "Review Requested", "Review up for
+ * grabs", or "Back with you for review" with a REVIEW_FOLLOW_UPS followUp, or null. Its Orca
+ * button opens the PR in a worktree (orca-worktrees.mjs, openPrWorktree), and the service acts only
+ * on a PR that one of these lists offers.
+ *   lists  { reviewRequests, upForGrabs, backForReview }, each a list of lines or null
+ */
+export function reviewLine(lists, pr) {
+  if (!pr) return null;
+  return (lists.reviewRequests || []).find(f => f.pr === pr)
+    ?? (lists.upForGrabs || []).find(f => f.pr === pr)
+    ?? (lists.backForReview || []).find(f => f.pr === pr && REVIEW_FOLLOW_UPS.includes(f.followUp))
+    ?? null;
+}
+
 /**
  * The whole row for one card, ready to draw. Besides stateOf's arguments:
  *   activity  { working, asking, question, since, orcaOk, orcaError } for the worktree

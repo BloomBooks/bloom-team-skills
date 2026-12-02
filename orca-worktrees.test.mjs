@@ -1,7 +1,11 @@
 // Tests for the parts of orca-worktrees.mjs that need no Orca. Run: node --test "*.test.mjs"
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { agentState, parsePr, pickAgentTerminal, quote, titleWords } from "./orca-worktrees.mjs";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { agentState, parsePr, pickAgentTerminal, prWorktree, quote, titleWords, updateToPr } from "./orca-worktrees.mjs";
 
 const term = (tabId, leafId, handle) => ({ tabId, leafId, handle });
 const agent = (paneKey, state) => ({ paneKey, state });
@@ -48,3 +52,64 @@ test("titleWords and parsePr", () => {
   assert.deepEqual(parsePr("https://github.com/BloomBooks/BloomDesktop/pull/8551"), { repo: "bloombooks/bloomdesktop", number: "8551" });
   assert.equal(parsePr("https://example.com/x"), null);
 });
+
+test("prWorktree finds the repo's worktree on the PR's branch, with or without Orca's prefix, the latest first", () => {
+  const w = (path, projectId, branch, extra = {}) => ({ path, projectId, branch: "refs/heads/" + branch, lastActivityAt: 1, ...extra });
+  const list = [
+    w("a", "github:bloombooks/bloomdesktop", "BL-1-other"),
+    w("b", "github:bloombooks/bloom-player", "BL-2-fix"),
+    w("c", "github:bloombooks/bloomdesktop", "BL-2-fix", { isArchived: true }),
+    w("d", "github:bloombooks/bloomdesktop", "JohnThomson/BL-2-fix", { lastActivityAt: 5 }),
+    w("e", "github:bloombooks/bloomdesktop", "BL-2-fix", { lastActivityAt: 3 }),
+    w("f", "github:bloombooks/bloomdesktop", "XBL-2-fix", { lastActivityAt: 9 }),
+  ];
+  assert.equal(prWorktree(list, "BloomBooks/BloomDesktop", "BL-2-fix").path, "d");
+  assert.equal(prWorktree(list.slice(0, 3), "bloombooks/bloomdesktop", "BL-2-fix"), null);
+});
+
+// A repo on GitHub (a bare repo here) with the PR's branch, and a clone of it on that branch.
+function prRepos() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pr-worktree-test-"));
+  const git = (cwd, ...a) => execFileSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { stdio: "pipe" }).toString().trim();
+  const origin = path.join(dir, "origin.git"), author = path.join(dir, "author"), wt = path.join(dir, "wt");
+  execFileSync("git", ["init", "--bare", "-b", "fix", origin], { stdio: "pipe" });
+  execFileSync("git", ["clone", origin, author], { stdio: "pipe" });
+  fs.writeFileSync(path.join(author, "f.txt"), "1");
+  git(author, "add", "."); git(author, "commit", "-m", "one"); git(author, "push", "origin", "HEAD:fix");
+  execFileSync("git", ["clone", "-b", "fix", origin, wt], { stdio: "pipe" });
+  const push = text => { fs.writeFileSync(path.join(author, "f.txt"), text); git(author, "commit", "-am", text); git(author, "push", "origin", "HEAD:fix"); };
+  return { dir, git, author, wt, push, head: () => git(wt, "rev-parse", "HEAD"), theirs: () => git(author, "rev-parse", "HEAD") };
+}
+const inPrRepos = fn => async () => { const r = prRepos(); try { await fn(r); } finally { fs.rmSync(r.dir, { recursive: true, force: true }); } };
+
+test("updateToPr: a worktree with the PR's latest commit stays as it is", inPrRepos(async r => {
+  assert.deepEqual(await updateToPr(r.wt, "fix"), { updated: false, fact: null });
+}));
+
+test("updateToPr: a worktree behind the PR moves up to its latest commit", inPrRepos(async r => {
+  r.push("2");
+  assert.deepEqual(await updateToPr(r.wt, "fix"), { updated: true, fact: null });
+  assert.equal(r.head(), r.theirs());
+}));
+
+test("updateToPr: changed tracked files keep a worktree that is behind where it is, and say so", inPrRepos(async r => {
+  r.push("2");
+  const before = r.head();
+  fs.writeFileSync(path.join(r.wt, "f.txt"), "mine");
+  const { updated, fact } = await updateToPr(r.wt, "fix");
+  assert.equal(updated, false);
+  assert.match(fact, /uncommitted changes/);
+  assert.equal(r.head(), before);
+  assert.equal(fs.readFileSync(path.join(r.wt, "f.txt"), "utf8"), "mine");
+}));
+
+test("updateToPr: a branch that has commits the PR lacks, and lacks some it has, stays as it is, and says so", inPrRepos(async r => {
+  r.push("2");
+  fs.writeFileSync(path.join(r.wt, "g.txt"), "local");
+  r.git(r.wt, "add", "."); r.git(r.wt, "commit", "-m", "local");
+  const before = r.head();
+  const { updated, fact } = await updateToPr(r.wt, "fix");
+  assert.equal(updated, false);
+  assert.match(fact, /has commits that the PR's branch on GitHub does not/);
+  assert.equal(r.head(), before);
+}));

@@ -52,7 +52,7 @@ import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { PORT, ORIGIN, serviceDir, dashboardDir, repoDir, dataDir, dataFile, serviceKey, readJsonFile, writeJsonFile, ownEnvironment, orcaRunning, log } from "./env.mjs";
 import { emptyState, applyHook, applyProgress, applyInterrupt, checkLiveness, openRun, latestRun, sessionsIn, prune, isOpen, SKILLS } from "./runs.mjs";
-import { computeRow, allowAction, orderOf, wantsRow, prSets, prRowTitle, sequenceOf, sequencePosition, sequenceViews, originalBranch, splittingWorktree, cardRows, splitOffCheck, splitOffBrief, originalPrNote, GROUPS, ROW_STATES, IN_REVIEW } from "./rows.mjs";
+import { computeRow, allowAction, orderOf, wantsRow, prSets, prRowTitle, sequenceOf, sequencePosition, sequenceViews, originalBranch, splittingWorktree, cardRows, splitOffCheck, splitOffBrief, originalPrNote, reviewLine, GROUPS, ROW_STATES, IN_REVIEW } from "./rows.mjs";
 import { readGit, gitWatcher, checkoutNow } from "./git.mjs";
 import { commentRunSteps, unchanged, WORKING } from "./comment-runs.mjs";
 import { callService } from "../../bloom-services/sources.mjs";
@@ -64,7 +64,7 @@ import { prComments } from "./pr-comments.mjs";
 import { STANDUP } from "./standup.mjs";
 import { changeTask, readTasks, TASK_ACTIONS } from "./tasks.mjs";
 import { unconfirmed } from "./stale-worktrees.mjs";
-import { orca, norm, setLog, bringOrcaToFront, openWorktree, createWorktree, runSkill, sendPrompt, openInVsCode, launchClaude } from "../../orca-worktrees.mjs";
+import { orca, norm, setLog, bringOrcaToFront, openWorktree, createWorktree, runSkill, sendPrompt, openInVsCode, launchClaude, openPrWorktree } from "../../orca-worktrees.mjs";
 import { developer } from "../../developer.mjs";
 import { openChange, openCommit } from "./open-change.mjs";
 import { workerState, workerSummary, workerGateNow, saveSettings, saveDeveloperSettings, recordHook, startRecording } from "./greenhouse-worker.mjs";
@@ -815,6 +815,7 @@ async function act(b) {
   if (action === "claim" || action === "unclaim") return claimReview(action, String(b.pr || ""));
   if (action === "set-board") { writeJsonFile(dataFile("board.json"), { board: String(b.board || "") }); remote = null; gather(true); return {}; }
   if (action === "split-off") return splitOff(String(b.card || ""), Number(b.place), b.front === true);
+  if (action === "review-pr") return openReviewPr(String(b.pr || ""), b.front === true);
   // Everything else acts on a card's worktree, by the rule that set the button's enabled state,
   // run again on what Orca says now.
   await readPs();
@@ -895,6 +896,21 @@ async function splitOff(card, n, front) {
   readPsSoon();
   recompute();
   return { message: `Started Claude to split off PR ${n}.` };
+}
+// The Orca button of a line that offers the developer a review (rows.mjs, reviewLine): opens the
+// PR in an Orca worktree with a new Claude in it, making the worktree on the PR's branch when there
+// is none, otherwise bringing it up to the PR's latest commit (orca-worktrees.mjs, openPrWorktree).
+async function openReviewPr(pr, front) {
+  const line = reviewLine({ reviewRequests: remote?.reviewRequests, upForGrabs: extras.upForGrabs, backForReview: extras.backForReview }, pr);
+  if (!line) throw new Error(`the dashboard does not list ${pr} as a PR for you to review; press Refresh`);
+  if (sources.orca.error) throw new Error("Orca is not answering, so nothing can be opened or started there.");
+  const card = /^BL-\d+$/.test(line.id || "") ? line.id : null;
+  const opened = await openPrWorktree({ pr, card, title: line.summary });
+  note(norm(opened.path), `review of ${pr}: ${opened.message}`);
+  if (front) await bringOrcaToFront().catch(e => log("front: " + e.message));
+  readPsSoon();
+  if (opened.created) gather(false);
+  return { message: opened.message };
 }
 // Claim: asks GitHub for the developer's own review of a PR that "Review up for grabs" lists, so
 // that it leaves everyone else's list and joins the developer's "Review Requested". Unclaim takes

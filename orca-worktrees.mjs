@@ -284,7 +284,8 @@ function firstMessage(facts, prompt) {
 // only one Orca can give a chat, so a brief must come this way. Returns also `launch`
 // (launchSummary).
 export async function createWorktree({ card, title, pr, words, repo = "bloombooks/bloomdesktop", prompt }) {
-  if (!/^BL-\d+$/.test(card || "")) throw new Error("bad card id " + card);
+  // A worktree for a PR needs no card: a PR that the developer reviews may name none.
+  if (!parsePr(pr) && !/^BL-\d+$/.test(card || "")) throw new Error("bad card id " + card);
   let prNumber = null;
   const parsed = parsePr(pr);
   if (parsed) { repo = parsed.repo; prNumber = parsed.number; }
@@ -328,8 +329,60 @@ export async function createWorktree({ card, title, pr, words, repo = "bloombook
   }
   if (prBase && prBase !== main) facts.push(branchFact(head, prBase, main));
   const launch = await launchClaude(wt, firstMessage(facts, prompt));
-  log("created " + wt + " on " + head + " for " + card);
+  log("created " + wt + " on " + head + " for " + (card || pr));
   return { path: wt, branch: head, base: prBase || main, launch };
+}
+
+// The Orca worktree (not archived) of `repo` ("owner/name") whose branch is `head`, a PR's branch,
+// after any "<prefix>/" that Orca adds; with several, the one that Orca saw activity in last. Null
+// when there is none. `worktrees` is `orca worktree list`'s.
+export function prWorktree(worktrees, repo, head) {
+  const branchOf = w => (w.branch || "").replace(/^refs\/heads\//, "");
+  return worktrees
+    .filter(w => !w.isArchived && (w.projectId || "").toLowerCase() === "github:" + repo.toLowerCase()
+      && (branchOf(w) === head || branchOf(w).endsWith("/" + head)))
+    .sort((a, b) => (b.lastActivityAt || 0) - (a.lastActivityAt || 0))[0] ?? null;
+}
+
+// Brings the checkout `wt`, which is on the PR's branch `head`, up to origin's copy of that branch,
+// when a fast-forward does it and no tracked file is changed. Returns { updated, fact }: `fact` is
+// null when the checkout now has the PR's latest commit, otherwise the reason it was left as it
+// was, for Claude to tell the developer.
+export async function updateToPr(wt, head) {
+  await execFileP("git", ["-C", wt, "fetch", "origin", head], { windowsHide: true });
+  const theirs = "origin/" + head;
+  if (await isAncestor(wt, theirs, "HEAD")) return { updated: false, fact: null };
+  if (!(await isAncestor(wt, "HEAD", theirs))) {
+    return { updated: false, fact: `This worktree's branch ${head} has commits that the PR's branch on GitHub does not, and lacks some that it has, so it was not updated to the PR's latest commit; change neither branch until the developer says how to reconcile them.` };
+  }
+  const changed = (await execFileP("git", ["-C", wt, "status", "--porcelain", "--untracked-files=no"], { windowsHide: true })).stdout.trim();
+  if (changed) return { updated: false, fact: `This worktree has uncommitted changes, so it was not updated to the PR's latest commit on ${head}.` };
+  await execFileP("git", ["-C", wt, "merge", "--ff-only", theirs], { windowsHide: true });
+  return { updated: true, fact: null };
+}
+
+// Opens a PR in an Orca worktree with a new Claude in it: makes the worktree on the PR's branch
+// when Orca has none (createWorktree), otherwise brings that worktree up to the PR's latest commit
+// (updateToPr) and starts another Claude there. `card` (the card that the PR names, or null) and
+// `title` go to createWorktree. Returns { path, created, message }, `message` saying in a few
+// words what it did.
+export async function openPrWorktree({ pr, card = null, title = "" }) {
+  const parsed = parsePr(pr);
+  if (!parsed) throw new Error("not a GitHub PR: " + pr);
+  const head = await prHeadBranch(parsed.repo, parsed.number);
+  const existing = prWorktree((await orca("worktree", "list")).worktrees, parsed.repo, head);
+  if (!existing) {
+    const made = await createWorktree({ card, title, pr });
+    return { path: made.path, created: true, message: "Made a worktree for the PR and started Claude in it." };
+  }
+  const { updated, fact } = await updateToPr(existing.path, head);
+  await launchClaude(existing.path, firstMessage(fact ? [fact] : [], ""));
+  log(`opened ${pr} in ${existing.path}${updated ? ", updated to the PR's latest commit" : ""}${fact ? "; " + fact : ""}`);
+  return {
+    path: existing.path, created: false,
+    message: fact ? "Started Claude; the worktree was not updated, and Claude says why."
+      : updated ? "Pulled the PR's latest commits and started Claude." : "Started Claude; the worktree already had the PR's latest commit.",
+  };
 }
 
 // Starts Claude in a worktree that exists, with `prompt` as its first message when given, as a

@@ -238,6 +238,16 @@ confirms it. When none arrives within 30 seconds, the row says "Typed Preflight 
 session did not start it" for ten minutes. A refused action shows its reason beside the page's top
 note; a disabled button's tooltip gives the same reason beforehand.
 
+Each line that offers the developer a review has an Orca button: every line under "Review
+Requested" and "Review up for grabs", and the lines under "Back with you for review" whose next step
+is the review ("Author responded", "New PR to review"). It posts `review-pr` with the PR. The service
+acts only on a PR that one of those lines offers (`reviewLine` in `server/rows.mjs`) and then runs
+`openPrWorktree` (`../../orca-worktrees.mjs`). When Orca has no worktree of the PR's repo on the
+PR's branch, it makes one there (`createWorktree`), with Claude in it. Otherwise it fetches the
+branch, fast-forwards the worktree to the PR's latest commit, and starts a new Claude there. A
+worktree with changed tracked files, or with commits that the PR lacks, stays as it is, and the new
+Claude's first message tells the developer why. A PR from a fork is refused, as for a card's PR.
+
 The board picker in the page's top bar lists each Kanban Board that holds one of the developer's
 unresolved cards, with the count, and "every board". A choice posts `set-board`, which the service
 writes to `board.json` and keeps until the next choice. With no `board.json` (a first run), the

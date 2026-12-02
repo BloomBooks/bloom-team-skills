@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { allowAction, cardRows, codeSince, computeRow, groupOf, originalBranch, originalPrNote, prRowTitle, parseSequencePlan, prSets, sequenceOf, sequencePosition, sequenceViews, splitOffBrief, splitOffCheck, splittingWorktree, stateOf, wantsRow } from "./rows.mjs";
+import { allowAction, cardRows, codeSince, computeRow, groupOf, originalBranch, originalPrNote, prRowTitle, parseSequencePlan, reviewLine, prSets, sequenceOf, sequencePosition, sequenceViews, splitOffBrief, splitOffCheck, splittingWorktree, stateOf, wantsRow } from "./rows.mjs";
 
 const card = { id: "BL-1", url: "u", summary: "A card", state: "In Progress", approvedPlan: false, updated: "2026-11-01" };
 const pr = { url: "https://github.com/BloomBooks/BloomDesktop/pull/9", isDraft: true, mergeable: "MERGEABLE", checks: "SUCCESS", changedFiles: 3, additions: 10, deletions: 2, report: "https://bloombooks.github.io/dev-process-artifacts/r.html", reportDecisions: 0 };
@@ -527,4 +527,20 @@ test("the original PR shows as replaced by the sequence, not as a PR to review",
   // Its own Process never shows: the row is drawn with the selected place's view, whose steps are the sequence's.
   const v = sequenceViews({ sequence: realSequence(), card: "BL-17178", original, splitting: { row: t1Row(), git: t1Git } })[1];
   assert.ok(!v.steps.some(s => /Your review \(/.test(s.label)), "no file count to review");
+});
+
+test("reviewLine: a PR that a review list offers, and only a Back line whose next step is the review", () => {
+  const pr = n => "https://github.com/BloomBooks/BloomDesktop/pull/" + n;
+  const lists = {
+    reviewRequests: [{ id: "BloomBooks/BloomDesktop#1", pr: pr(1) }],
+    upForGrabs: [{ id: "BL-2", pr: pr(2) }],
+    backForReview: [{ id: "BL-3", pr: pr(3), followUp: "responded" }, { id: "BL-4", pr: pr(4), followUp: "new" },
+      { id: "BL-5", pr: pr(5), followUp: "forgot" }, { id: "BL-6", pr: pr(6), followUp: "merged" }],
+  };
+  assert.deepEqual([1, 2, 3, 4].map(n => reviewLine(lists, pr(n))?.pr), [1, 2, 3, 4].map(pr));
+  assert.equal(reviewLine(lists, pr(5)), null, "waiting on the author");
+  assert.equal(reviewLine(lists, pr(6)), null, "already merged");
+  assert.equal(reviewLine(lists, pr(7)), null, "not listed");
+  assert.equal(reviewLine(lists, ""), null);
+  assert.equal(reviewLine({ reviewRequests: null, upForGrabs: null, backForReview: null }, pr(1)), null, "lists not read yet");
 });

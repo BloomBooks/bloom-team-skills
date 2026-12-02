@@ -326,6 +326,15 @@ function claimButton(pr, claim) {
     : ["Take back the review request you added for yourself on GitHub, so the PR is up for grabs again", "Unclaim"];
   return action("orca claim", title, text, () => act({ action: claim ? "claim" : "unclaim", pr }, `Couldn't ${text.toLowerCase()} the review`), "claim:" + pr);
 }
+// The Orca button at the end of a line that offers the developer a review: opens the PR in an Orca
+// worktree with a new Claude in it, making the worktree first when Orca has none.
+function reviewOrcaButton(pr) {
+  const title = "Open this PR in Orca with a new Claude: makes its worktree when there is none, otherwise brings the worktree up to the PR's latest commit";
+  const b = action("orca-icon", title, "", () => act({ action: "review-pr", pr, front: FRONT }, "Couldn't open the PR in Orca"), "review-pr:" + pr);
+  b.setAttribute("aria-label", title);
+  b.innerHTML = orcaIcon(false);
+  return b;
+}
 // The GitHub avatar of the person who opened a PR (a GitHub login), with their login as its tip. A
 // PR that a Greenhouse worker opened (byWorker) comes from its owner's account, so it shows the
 // worker's avatar, with the owner named in the tip.
@@ -337,7 +346,7 @@ function authorAvatar(login, byWorker) {
 // One line of a list: the card's title and State, its id (a PR that names no card links the PR
 // itself, a repo's line its commits), its PR at the far right, and, when given, a time. A line
 // with an author shows that person's avatar just before the PR, and a line with line counts shows
-// them after it. `end`, when given, goes last.
+// them after it. `end`, when given, goes last: an element or a list of them.
 function lineItem(f, time, timeTitle, end = null) {
   const isPr = f.pr && f.pr === f.url;
   // History's lines say prState; reviewed.mjs's lines for "Back with you for review" say merged.
@@ -353,7 +362,7 @@ function lineItem(f, time, timeTitle, end = null) {
     f.pr && !isPr ? el("span", { class: "id pr-by" }, f.author ? authorAvatar(f.author, f.byWorker) : null, REVIEW_NEXT.has(f.followUp) ? prLinks(f.pr, PR_TONE[prState]) : markMerged(toned(f.pr, "PR " + f.pr.split("/").pop(), PR_TONE[prState]), prState)) : null,
     prSize({ prAdditions: f.additions, prDeletions: f.deletions }),
     time ? el("span", { class: "when", title: timeTitle + " " + new Date(time).toLocaleString() }, localTime(time)) : null,
-    end);
+    ...[end].flat());
 }
 // Why each list could not be read in full, from the latest gather: { reviewRequests,
 // backForReview, upForGrabs, standup, staleWorktrees } (gather.mjs).
@@ -373,20 +382,20 @@ function renderRequests(items) {
   requestedPrs = new Set((items || []).map(f => f.pr));
   const ul = document.getElementById("requests-list");
   ul.replaceChildren(...(items || []).map(f => lineItem({ ...f, url: f.url === f.pr ? null : f.url, followUp: f.claimed ? "claimed" : "requested", summary: f.summary + (f.draft ? " (draft)" : "") },
-    f.openedAt, `Opened by ${f.author}`, f.claimed ? claimButton(f.pr, false) : null)));
+    f.openedAt, `Opened by ${f.author}`, [f.claimed ? claimButton(f.pr, false) : null, reviewOrcaButton(f.pr)])));
   document.getElementById("requests").hidden = !showUnreadable(ul, unavailable.reviewRequests) && !ul.childNodes.length;
 }
 // A PR that asks for the developer's review is listed only under "Review Requested".
 function renderBack(items) {
   const ul = document.getElementById("back-list");
-  ul.replaceChildren(...(items || []).filter(f => !requestedPrs.has(f.pr)).map(f => lineItem(f, f.commentedAt, "You last commented")));
+  ul.replaceChildren(...(items || []).filter(f => !requestedPrs.has(f.pr)).map(f => lineItem(f, f.commentedAt, "You last commented", REVIEW_NEXT.has(f.followUp) ? reviewOrcaButton(f.pr) : null)));
   document.getElementById("back").hidden = !showUnreadable(ul, unavailable.backForReview) && !ul.childNodes.length;
 }
 // The cards nobody reviews yet (up-for-grabs.mjs); one that asks for the developer's review is
 // listed only under "Review Requested".
 function renderGrabs(items) {
   const ul = document.getElementById("grabs-list");
-  ul.replaceChildren(...(items || []).filter(f => !requestedPrs.has(f.pr)).map(f => lineItem({ ...f, followUp: "grab" }, f.readyAt, `By ${f.author}; in Ready For Code Review since`, claimButton(f.pr, true))));
+  ul.replaceChildren(...(items || []).filter(f => !requestedPrs.has(f.pr)).map(f => lineItem({ ...f, followUp: "grab" }, f.readyAt, `By ${f.author}; in Ready For Code Review since`, [claimButton(f.pr, true), reviewOrcaButton(f.pr)])));
   document.getElementById("grabs").hidden = !showUnreadable(ul, unavailable.upForGrabs) && !ul.childNodes.length;
 }
 // A History day's heading: "Today", the weekday within the last week ("Friday"), or the weekday
