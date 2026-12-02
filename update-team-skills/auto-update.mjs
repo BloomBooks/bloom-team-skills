@@ -186,14 +186,19 @@ function installDashboard() {
 
 // A Greenhouse worker does what its SOUL.md and greenhouse-api skill say, and an order may ask for
 // what only newer ones describe. So on a machine where /update-team-skills set the worker up (it
-// cloned BloomBooks/greenhouse here), this pulls that clone and installs the worker again. The
-// installer never asks anything without a terminal: exit code 3 (no bot) and 4 (not authorized) are
-// left for /update-team-skills to take up with the developer.
+// cloned BloomBooks/greenhouse here), this moves that clone forward to the greenhouse's `deployed`
+// branch and installs the worker again. The greenhouse's Deploy workflow moves `deployed` only after
+// the server has the commit, so the worker never gets instructions that name a call the server
+// lacks. The installer never asks anything without a terminal: exit code 3 (no bot) and 4 (not
+// authorized) are left for /update-team-skills to take up with the developer.
 function installGreenhouseWorker() {
     const clone = path.join(claudeDir, "greenhouse-repo");
     if (!fs.existsSync(path.join(clone, ".git"))) return "";
-    const pulled = spawnSync("git", ["-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential", "-C", clone, "pull", "--ff-only"], { encoding: "utf8", timeout: 120_000, windowsHide: true });
-    if (pulled.error || pulled.status !== 0) return `greenhouse worker not updated: ${(pulled.error?.message || pulled.stderr || "").trim().split(/\r?\n/).at(-1)}`;
+    const git = (args) => spawnSync("git", ["-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential", "-C", clone, ...args], { encoding: "utf8", timeout: 120_000, windowsHide: true });
+    for (const args of [["fetch", "-q", "origin", "deployed"], ["merge", "--ff-only", "-q", "FETCH_HEAD"]]) {
+        const r = git(args);
+        if (r.error || r.status !== 0) return `greenhouse worker not updated: ${(r.error?.message || r.stderr || "").trim().split(/\r?\n/).at(-1)}`;
+    }
     const r = spawnSync(process.execPath, [path.join(clone, "bots", "install.mjs"), "greenhouse-worker"], { encoding: "utf8", timeout: 120_000, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
     if (r.error) return `greenhouse worker not updated: ${r.error.message}`;
     const lines = `${r.stdout || ""}${r.stderr || ""}`.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
