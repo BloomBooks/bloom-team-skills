@@ -4,6 +4,8 @@
 //   node progress.mjs start                    a new run: forgets the last run's steps
 //   node progress.mjs <step> <state> [note]    one step's state, with an optional short note
 //   node progress.mjs end                      the run is over
+//   node progress.mjs skip [reason]            the developer decided the code as it is needs no
+//                                              preflight run
 //
 // <step> is one of RUN_STEPS in row-facts.mjs; <state> is running, done, failed or skipped. The
 // run belongs to the git checkout of the current folder (or --worktree <path>). It writes
@@ -13,7 +15,9 @@
 // record: a service that is not running reads it when it starts. `start` records the Claude Code
 // session that runs the skill. `end` also records the commit the run ended on (`head`) and its
 // tree (`tree`), which tell the dashboard whether the code has changed since, and leaves a run
-// that already ended alone. It never fails the caller: a problem
+// that already ended alone. `skip` writes a run that starts and ends at once, on the commit and tree
+// as they are, with the reason in `skipped`: the dashboard then treats that code as covered, as it
+// would after a finished run, until the code changes. It never fails the caller: a problem
 // prints a warning and exits 0. The one exception is `walkaround done`, which exits 1 unless the
 // walkaround skill's record.mjs has recorded the working copy exactly as it stands now, with
 // /simplify recorded as `ran` or `not-needed`. With no note, the step takes the summary from that
@@ -44,6 +48,13 @@ try {
       const [head, tree] = execFileSync("git", ["-C", worktree, "log", "-1", "--format=%H %T"], { encoding: "utf8" }).trim().split(" ");
       Object.assign(run, { head, tree });
     } catch {}
+  }
+  else if (step === "skip") {
+    const [head, tree] = execFileSync("git", ["-C", worktree, "log", "-1", "--format=%H %T"], { encoding: "utf8" }).trim().split(" ");
+    const reason = [state, ...noteWords].filter(Boolean).join(" ");
+    run = { worktree: key, session: process.env.CLAUDE_CODE_SESSION_ID || null, startedAt: now, endedAt: now, head, tree, skipped: reason || "the developer decided it needs none", steps: {} };
+    const changed = execFileSync("git", ["-C", worktree, "status", "--porcelain", "--untracked-files=no"], { encoding: "utf8" }).trim();
+    if (changed) console.warn("progress.mjs: tracked files have uncommitted changes, so the dashboard will still ask for preflight until they are committed and skipped again");
   }
   else if (RUN_STEPS.includes(step) && RUN_STATES.includes(state)) {
     if (step === "walkaround" && state === "done") {

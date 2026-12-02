@@ -70,6 +70,28 @@ test("progress end finishes the run with the commit and tree it ended on", () =>
   assert.equal(latestRun(s, WT, "preflight").state, "finished");
 });
 
+test("a skip record finishes at once on its commit and tree, with the reason, while a session works there", () => {
+  const s = emptyState();
+  hook(s, "SessionStart", {}, 500);
+  hook(s, "UserPromptSubmit", { prompt: "no preflight needed for this merge" }, 1000);
+  assert.equal(latestRun(s, WT, "preflight"), null, "no preflight run should exist before the skip");
+  const at = new Date(2000).toISOString();
+  applyProgress(s, { worktree: WT, session: "s1", startedAt: at, endedAt: at, head: "h1", tree: "t1", skipped: "only a merge from master", steps: {} }, { now: 2000 });
+  const run = latestRun(s, WT, "preflight");
+  assert.equal(run.state, "finished");
+  assert.deepEqual({ head: run.result.head, tree: run.result.tree, skipped: run.result.skipped }, { head: "h1", tree: "t1", skipped: "only a merge from master" });
+  // The end of the session's turn leaves it finished.
+  hook(s, "Stop", { background_tasks: [] }, 3000);
+  assert.equal(latestRun(s, WT, "preflight").state, "finished");
+});
+
+test("a run that ends normally records no skip", () => {
+  const s = emptyState();
+  preflightTyped(s);
+  applyProgress(s, { worktree: WT, startedAt: new Date(1500).toISOString(), steps: {}, endedAt: new Date(5000).toISOString(), head: "abc", tree: "def" }, { now: 5000 });
+  assert.equal(latestRun(s, WT, "preflight").result.skipped, null);
+});
+
 test("a session that ends takes its unfinished run with it", () => {
   const s = emptyState();
   preflightTyped(s);

@@ -496,6 +496,10 @@ Run each one as the change happens and go on at once: it is quick and never fail
   as its note), so that the dashboard never shows a step as not yet started on a finished run.
 - The note is a few words that a glance at the dashboard needs: `bots running "round 2 of 4"`,
   `tests failed "2 C# tests fail"`, `ci running "3 of 5 checks"`.
+- `progress skip [reason]` is for when no run happens: the developer decided that the code as it
+  stands needs no preflight. It records the current commit and tree as covered, so the dashboard
+  moves on to the developer's review until the code changes. Commit first; a skip with uncommitted
+  changes to tracked files covers nothing.
 
 ## Phase 0 — Discover
 

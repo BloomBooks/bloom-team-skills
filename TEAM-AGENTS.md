@@ -119,6 +119,14 @@ later, rename it (`git branch -m <old> <new>`) while that's still free — befor
 before a PR or an Orca worktree is pointing at the old name. The 1–3 words are for humans; don't
 paste the card's whole summary in.
 
+## A skipped preflight is recorded for the dashboard
+
+The developer's dashboard moves a card past Preflight only when a preflight run covers the code
+as it stands. So when the developer decides that their code needs no preflight run (a test-only
+change, a merge from the base branch that they have checked), commit, then record the decision
+from the worktree: `node "$HOME/.claude/skills/preflight/progress.mjs" skip "<their reason>"`.
+The card then shows their review as the next step, until the code changes again.
+
 ## Splitting a PR into a stack retires the original
 
 When you split one PR into a stack of PRs, close the original PR and repoint every link to it on

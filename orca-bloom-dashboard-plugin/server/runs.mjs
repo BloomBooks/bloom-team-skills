@@ -156,9 +156,11 @@ export function applyHook(state, p, { worktree = null, pid = null, now = Date.no
 
 /**
  * Applies a preflight progress record (the file that progress.mjs writes for a worktree):
- * { worktree, session?, startedAt, updatedAt, steps, endedAt?, head?, tree? }. The first record of
- * a run opens it when no hook did. `end` finishes a run that is still open; a run whose session
- * has gone stays ended, since nothing shows that the work it left was completed.
+ * { worktree, session?, startedAt, updatedAt, steps, endedAt?, head?, tree?, skipped? }. The first
+ * record of a run opens it when no hook did. `end` finishes a run that is still open; a run whose
+ * session has gone stays ended, since nothing shows that the work it left was completed. A record
+ * with `skipped` (the developer's reason for running no preflight) arrives already ended, and its
+ * run finishes with the reason in `result.skipped`.
  */
 export function applyProgress(state, file, { now = Date.now() } = {}) {
   if (!file?.worktree || !file.startedAt) return [];
@@ -185,7 +187,7 @@ export function applyProgress(state, file, { now = Date.now() } = {}) {
   }
   if (JSON.stringify(run.phases) !== JSON.stringify(file.steps || {})) { run.phases = file.steps || {}; run.updatedAt = now; changes.push(`preflight in ${worktree}: phases updated`); }
   if (file.endedAt && run.state !== "finished" && (isOpen(run) || created)) {
-    run.result = { head: file.head || null, tree: file.tree || null, endedAt: file.endedAt };
+    run.result = { head: file.head || null, tree: file.tree || null, endedAt: file.endedAt, skipped: file.skipped || null };
     run.endedAt = Date.parse(file.endedAt) || now;
     const c = move(run, "finished", now, "");
     if (c) changes.push(c);
