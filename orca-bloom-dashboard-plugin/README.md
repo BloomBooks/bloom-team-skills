@@ -342,6 +342,13 @@ The Greenhouse worker, an Orca bot, follows these settings through the service
   state. When the gate says yes, `greenhouse.mjs` sets the developer's offer in the Greenhouse to the
   worker's share of the week (`weekShare`), or to what the worker has used plus what is left of the
   week when that is less.
+- **The Greenhouse Supervisor's share.** On a machine whose worker uses the plan that the Greenhouse
+  Supervisor runs on (the Greenhouse's read of the worker answers `supervisor: true`), the Allocation
+  bar starts with the Supervisor's part, and a field under it sets that share of each week (5% unless
+  changed). It is saved in the plan's settings on the Greenhouse (`supervisorShare`, through
+  `PUT /api/plans/<login>/settings`), and the Greenhouse starts no Supervisor run once the
+  Supervisor's runs this week have used it. The worker's share is at most what the Supervisor's leaves.
+  On every other machine the window has no Supervisor's part.
 - **Using the rest of the week.** Under the Allocation bar ("Also, starting …"), the developer can let the worker use the rest of
   every week from a weekday and time, even with 0% allocated, keeping a share of the week for themselves (2% unless they
   change it). It stays on from week to week until they turn it off. The page saves both in the settings of the developer's plan on the Greenhouse

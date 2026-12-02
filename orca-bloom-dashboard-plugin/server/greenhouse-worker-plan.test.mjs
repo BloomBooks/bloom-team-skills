@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cleanSettings, cleanValues, plan, shutDownReason, hoursBegan, restBegan, restWindow, restNow, workerGate, mayWorkBeforeUsage, workToTake, startDecision, startsInFlight, slept, DEFAULTS, VALUE_DEFAULTS } from "./greenhouse-worker-plan.mjs";
+import { cleanSettings, cleanValues, plan, shutDownReason, hoursBegan, restBegan, restWindow, restNow, supervisorOf, workerShareBeside, workerGate, mayWorkBeforeUsage, workToTake, startDecision, startsInFlight, slept, DEFAULTS, VALUE_DEFAULTS } from "./greenhouse-worker-plan.mjs";
 
 // November 2026: the 19th and the 26th are Thursdays. Times are local, as the plan's are.
 const at = (day, hour, minute = 0) => new Date(2026, 10, day, hour, minute);
@@ -351,4 +351,21 @@ test("the worker is started once, at the first check after its time to use the r
   assert.equal(restBegan(gated({ weekShare: 0 }), w, { now: at(25, 17, 1), since: ms(at(25, 17)) - 60_000 }), true);
   assert.equal(shutDownReason(shutting(), { event: "workerStopped", now: at(25, 19), rest: w }), null);
   assert.equal(shutDownReason(shutting(), { event: "tick", now: at(25, 21, 1), since: ms(at(25, 20, 59)), rest: w }), null);
+});
+
+test("the window shows the Greenhouse Supervisor's share only when the Greenhouse says that it runs on this machine's plan", () => {
+  assert.deepEqual(supervisorOf({ supervisor: true, plan: { supervisor_share: 0.08 } }), { share: 0.08 });
+  assert.equal(supervisorOf({ supervisor: false, plan: { supervisor_share: 0.08 } }), null);
+  // A Greenhouse that does not say which plan the Supervisor runs on.
+  assert.equal(supervisorOf({ plan: { supervisor_share: 0.08 } }), null);
+  assert.equal(supervisorOf(null), null);
+  // A plan row without the setting gets the Greenhouse's default.
+  assert.deepEqual(supervisorOf({ supervisor: true, plan: {} }), { share: 0.05 });
+});
+
+test("on the Greenhouse Supervisor's plan, the worker's share is at most what the Supervisor's share leaves", () => {
+  near(workerShareBeside(0.97, { share: 0.05 }), 0.95);
+  near(workerShareBeside(0.3, { share: 0.05 }), 0.3);
+  near(workerShareBeside(0.97, null), 0.97);
+  near(workerShareBeside(0.5, { share: 1 }), 0);
 });

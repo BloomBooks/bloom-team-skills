@@ -18,7 +18,7 @@ import { pathToFileURL, fileURLToPath } from "node:url";
 import { dataFile, readJsonFile, writeJsonFile, log } from "./env.mjs";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { cleanSettings, withValues, plan, shutDownReason, hoursBegan, restBegan, restWindow, restNow, workerGate, mayWorkBeforeUsage, workToTake, startDecision, startsInFlight, slept } from "./greenhouse-worker-plan.mjs";
+import { cleanSettings, withValues, plan, shutDownReason, hoursBegan, restBegan, restWindow, restNow, supervisorOf, workerShareBeside, workerGate, mayWorkBeforeUsage, workToTake, startDecision, startsInFlight, slept } from "./greenhouse-worker-plan.mjs";
 
 const settingsFile = () => dataFile("greenhouse-worker.json");
 const historyFile = () => dataFile("greenhouse-history.jsonl");
@@ -46,11 +46,12 @@ async function greenhouseUrl() {
 
 // What the Greenhouse last said about this machine's worker, and when it was read: the settings of
 // its plan (`plan`), the plan's offer for the current week (`offer`), the work items that the worker
-// holds (`holding`), and the first ready work items that it could take (`ready`). The Greenhouse
-// answers this from a few rows (its GET /api/workers/<login>/<machine>). Every read of the
-// Greenhouse counts against its database's daily limit, so a read within a minute of the last one is
-// not made. `ok` is false while the latest read failed.
-const board = { at: 0, plan: null, offer: null, holding: [], ready: [], ok: false };
+// holds (`holding`), the first ready work items that it could take (`ready`), and the Greenhouse
+// Supervisor's share of the week when it runs on this machine's plan (`supervisor`, from
+// supervisorOf()). The Greenhouse answers this from a few rows (its GET /api/workers/<login>/<machine>).
+// Every read of the Greenhouse counts against its database's daily limit, so a read within a minute
+// of the last one is not made. `ok` is false while the latest read failed.
+const board = { at: 0, plan: null, offer: null, holding: [], ready: [], supervisor: null, ok: false };
 const BOARD_MS = 60_000;
 // While the worker on this machine is on, the service reads the Greenhouse this often, so that it
 // learns of work that became ready and of what the developer set from another machine. A machine
@@ -72,7 +73,7 @@ async function readBoard() {
     const response = await fetch(`${url}/api/workers/${encodeURIComponent(login)}/${encodeURIComponent(os.hostname())}${week}`, { signal: AbortSignal.timeout(30_000) });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const answer = await response.json();
-    Object.assign(board, { plan: answer.plan ?? null, offer: answer.offer ?? null, holding: answer.holding ?? [], ready: answer.ready ?? [], at: Date.now(), ok: true });
+    Object.assign(board, { plan: answer.plan ?? null, offer: answer.offer ?? null, holding: answer.holding ?? [], ready: answer.ready ?? [], supervisor: supervisorOf(answer), at: Date.now(), ok: true });
   } catch (error) {
     board.ok = false;
     log(`greenhouse: could not read the Greenhouse: ${error.message}`);
@@ -103,8 +104,9 @@ const weekResetsAt = () => last.usage?.weekResetsAt ?? ownOffer()?.week_resets_a
 /** restNow() for the developer's standing settings and the current week. */
 const restAt = now => restNow(ownSettings(), weekResetsAt(), now);
 
-/** Saves `changes` ({ useRest?, useRestAt?, restKept? }) to the developer's standing settings on the
- * Greenhouse, so that the worker on any of the developer's machines follows them. Throws with the
+/** Saves `changes` ({ useRest?, useRestDay?, useRestAt?, restKept?, supervisorShare? }) to the
+ * developer's standing settings on the Greenhouse, so that the worker on any of the developer's
+ * machines, and the Greenhouse Supervisor when it runs on their plan, follow them. Throws with the
  * Greenhouse's reason when it refuses. */
 export async function saveDeveloperSettings(changes) {
   const url = await greenhouseUrl();
@@ -151,6 +153,8 @@ const SETTLE_MS = 5_000;
 let settleTimer = null;
 export function saveSettings(input) {
   const settings = cleanSettings(input);
+  // On the plan that the Greenhouse Supervisor runs on, the worker gets at most what its share leaves.
+  settings.values.weekShare = workerShareBeside(settings.values.weekShare, board.supervisor);
   writeJsonFile(settingsFile(), settings);
   clearTimeout(settleTimer);
   // A worker that was Off has read nothing for a while, so the Greenhouse is read before the start.
@@ -550,6 +554,9 @@ function current() {
  * answer for a minute); without, the last read is used when there is one. */
 export async function workerState({ read = true } = {}) {
   if (read || !last.usage) await readUsage();
+  // Without the plan's usage, workerUsed() below does not read the Greenhouse, and the window would
+  // not learn whether the Greenhouse Supervisor runs on this plan.
+  if (read) await readBoard();
   const { saved, settings } = current();
   return {
     settings,
@@ -566,6 +573,8 @@ export async function workerState({ read = true } = {}) {
     // null when they have saved none or the Greenhouse cannot be read, and when this week's use of
     // the rest of the week begins.
     developerSettings: ownSettings(),
+    // { share } when the Greenhouse Supervisor runs on this machine's plan, or null.
+    supervisor: board.supervisor,
     restFrom: restWindow(ownSettings(), last.usage?.weekResetsAt)?.from.toISOString() ?? null,
   };
 }

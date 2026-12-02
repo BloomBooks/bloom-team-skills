@@ -20,7 +20,7 @@
   --ink: #2b2618; --ink-2: #57503c; --link: #5b49a8;
   --green: #4f7e4a; --green-ink: #fff; --amber: #d9a94e; --grey: #9a917b; --warning: #d99a14;
   --bg: var(--page); --surface: #fffcf4; --fg: var(--ink); --muted: #6f6852; --line: var(--frame);
-  --you-fill: #4f7e4a; --worker-fill: #6553b8;
+  --you-fill: #4f7e4a; --worker-fill: #6553b8; --supervisor-fill: #a8781f;
   --accent: var(--link); --you: var(--amber); --you-bg: color-mix(in srgb, var(--warning) 14%, var(--surface)); --agent: var(--green);
   --display: "Bricolage Grotesque", "Segoe UI", system-ui, sans-serif;
   --font-body: "Source Sans 3", "Segoe UI", system-ui, sans-serif;
@@ -32,7 +32,7 @@
   --ink: #f2ead8; --ink-2: #cbc1a8; --link: #b8a6f0;
   --green: #6fa36a; --green-ink: #10200f; --amber: #d9b26a; --grey: #6b665a; --warning: #e3a82a;
   --surface: #2a2925; --muted: #9b927d;
-  --you-fill: #4f7e4a; --worker-fill: #6c5cc2;
+  --you-fill: #4f7e4a; --worker-fill: #6c5cc2; --supervisor-fill: #a8781f;
 }
 body { font-size: 15px; }
 h2, h3 { font-family: var(--display); }
@@ -104,6 +104,13 @@ body.rail-beside .worker-head { position: fixed; left: 0; bottom: 0; width: var(
 .meter > i b { display: inline-block; margin: 0 8px; font-weight: inherit; }
 .meter .you { background: var(--you-fill); }
 .meter .worker { background: var(--worker-fill); text-align: right; }
+.meter .supervisor { background: var(--supervisor-fill); }
+/* The Greenhouse Supervisor's share, under the Allocation bar, on the plan that it runs on. */
+#supervisor-share { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#supervisor-share[hidden] { display: none; }
+#supervisor-share::before { content: ""; width: 10px; height: 10px; border-radius: 2px; background: var(--supervisor-fill); }
+#supervisor-share input { width: calc(2ch + 16px); padding: 0 6px; height: 30px; box-sizing: border-box; text-align: right; appearance: textfield; -moz-appearance: textfield; }
+#supervisor-share input::-webkit-inner-spin-button, #supervisor-share input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 .meter .unused { background: color-mix(in srgb, var(--grey) 14%, var(--surface)); color: var(--ink-2); text-align: center; }
 /* The slider lies over the allocation and runs right to left, so its value is the worker's share. */
 #share-slider { position: absolute; inset: -6px 0; width: 100%; height: 34px; margin: 0; direction: rtl; background: none; -webkit-appearance: none; appearance: none; cursor: ew-resize; }
@@ -231,6 +238,7 @@ input:disabled { opacity: 0.5; }
           <div class="meter" id="share-bar">
             <input type="range" name="weekShare" id="share-slider" min="0" max="100" step="1" aria-label="The worker's share of each week, in percent">
           </div>
+          <span></span><div id="supervisor-share" hidden></div>
           <span></span><div id="rest" hidden></div>
           <span class="row-name usage-start" id="week-name" hidden>This week so far</span>
           <div class="meter" id="week-bar" role="img" hidden></div>
@@ -390,6 +398,7 @@ function drawPlan() {
   const slider = $("share-slider");
   if (document.activeElement !== slider) slider.value = String(Math.round(state.settings.values.weekShare * 100));
   drawShare(draggedShare ?? state.settings.values.weekShare);
+  drawSupervisor();
   for (const id of ["rest", "week-name", "week-bar"]) $(id).hidden = !p;
   $("plan-hint").hidden = !!p;
   if (!p) {
@@ -428,12 +437,30 @@ function drawRest() {
   });
 }
 
+/** The Greenhouse Supervisor's share of the week, 0 when it does not run on this machine's plan. */
+const supervisorShare = () => state.supervisor?.share ?? 0;
+
+/** The row under the Allocation bar that sets the Greenhouse Supervisor's share of the week, shown
+ * only on a machine of the plan that the Supervisor runs on. It is saved on the Greenhouse when the
+ * field is left, so that typing does not write to the Greenhouse at every key. */
+function drawSupervisor() {
+  const row = $("supervisor-share");
+  row.hidden = !state.supervisor;
+  if (!state.supervisor || row.contains(document.activeElement)) return;
+  const tip = "The Greenhouse Supervisor runs on this plan, and stops for the week once its runs have used this share. It counts apart from the worker's share.";
+  row.innerHTML = `<label for="supervisor-percent">Greenhouse Supervisor:</label> <input type="number" id="supervisor-percent" min="0" max="100" step="1" value="${Math.round(supervisorShare() * 100)}" aria-label="The percent of each week that the Greenhouse Supervisor may use"> <span>% of each week${info(tip)}</span>`;
+  $("supervisor-percent").addEventListener("change", e => {
+    const share = Number(e.target.value) / 100;
+    if (e.target.value !== "" && share >= 0 && share <= 1) saveDeveloperSettings({ supervisorShare: share });
+  });
+}
+
 async function saveDeveloperSettings(changes) {
   $("saved").textContent = "";
   try {
     const answer = await ask("/greenhouse-worker/developer-settings", changes);
     state = answer;
-    if (document.activeElement && $("rest").contains(document.activeElement)) document.activeElement.blur();
+    if (document.activeElement && ["rest", "supervisor-share"].some(id => $(id).contains(document.activeElement))) document.activeElement.blur();
     drawAll();
     $("saved").textContent = answer.ok ? "Saved" : "Not saved: " + answer.error;
   } catch (e) {
@@ -449,15 +476,20 @@ const workerUsed = () => Math.min(state.plan.weekUsage, state.workerUsed ?? 0);
 const meterParts = parts => parts.filter(([, part]) => part > 0.0005)
   .map(([cls, part, name, label]) => `<i class="${cls}" style="width:${part * 100}%" title="${name}: ${pct(part)}"><b>${label}</b></i>`).join("");
 
-/** The allocation with the worker's share at `weekShare`: the developer's part on the left, the
- * worker's on the right. A narrow part shows its percent without its name. */
+/** The allocation with the worker's share at `weekShare`: the Greenhouse Supervisor's part on the
+ * left when it runs on this plan, then the developer's, and the worker's on the right, so that the
+ * slider's handle stays between the developer's part and the worker's. The worker's part is at most
+ * what the Supervisor's leaves, as the service saves it. A narrow part shows its percent without its
+ * name. */
 function drawShare(weekShare) {
   const bar = $("share-bar"), slider = $("share-slider");
   const label = (name, part) => (part < 0.12 ? pct(part) : `${name} ${pct(part)}`);
+  const supervisor = supervisorShare(), worker = Math.min(weekShare, 1 - supervisor);
   for (const part of [...bar.querySelectorAll("i")]) part.remove();
   slider.insertAdjacentHTML("beforebegin", meterParts([
-    ["you", 1 - weekShare, "Your share", label("You", 1 - weekShare)],
-    ["worker", weekShare, "The worker's share", label("Worker", weekShare)],
+    ["supervisor", supervisor, "The Greenhouse Supervisor's share", label("Supervisor", supervisor)],
+    ["you", 1 - supervisor - worker, "Your share", label("You", 1 - supervisor - worker)],
+    ["worker", worker, "The worker's share", label("Worker", worker)],
   ]));
 }
 
@@ -513,6 +545,9 @@ function saveSoon() {
 
 form.addEventListener("input", e => {
   if (e.target.name === "weekShare") {
+    // The handle stops where the Greenhouse Supervisor's part begins.
+    const most = Math.round((1 - supervisorShare()) * 100);
+    if (Number(e.target.value) > most) e.target.value = String(most);
     draggedShare = Number(e.target.value) / 100;
     drawShare(draggedShare);
   }
