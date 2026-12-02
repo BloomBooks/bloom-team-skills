@@ -36,13 +36,31 @@ web service* — PR titles/bodies, YouTrack comments, GitHub review replies, Mar
 ordinary `[text](url)` Markdown is correct and preferred, because GitHub and YouTrack render it
 as a real link.
 
-## Write each event in the tense of when it happens
+## Write each paragraph for a reader who starts there
 
-A thing that is still to come takes "will": "PR 8661 will close when PR 1 opens." A thing that
-has happened takes the past tense: "the build failed", "Devin found two bugs". The present tense
-is for what is true now or always, such as how code behaves ("`ownMatches` returns the box's own
-sentences") or a constraint stated in a comment. An event written in the present tense leaves the
-reader unable to tell whether it has happened yet.
+You read a document whole and take each word in light of everything before it. A person jumps to
+the paragraph, bullet or table row that they care about and reads only that. So write each one
+so that it makes sense on its own. The small words that place a sentence in time and connect it
+to its neighbors carry no new facts, and they are what lets a person read it in isolation. Keep
+them.
+
+- **Say which state the text describes.** A PR description, commit message, report or tracker
+  comment describes a change. For each behavior that changed, say in that paragraph what the
+  code did before and what it does now: "On master, CKEditor rebuilds a table when it loads the
+  box, so the text typed in the cells is lost. With this PR, CKEditor will see an empty
+  placeholder in the table's place." A behavior that the change adds says that it is new.
+- **Write each event in the tense of when it happens.** Something still to come takes "will":
+  "PR 8661 will close when PR 1 opens." Something that has happened takes the past tense: "the
+  build failed". The present tense is for what is true now or always, such as how code behaves
+  ("`ownMatches` returns the box's own sentences") or a constraint stated in a comment. An event
+  in the present tense leaves the reader unable to tell whether it has happened yet.
+- **Mark each turn and each link with a connective**, such as "however", "therefore",
+  "because", "so" or "instead". Without one, the reader has to work out whether the second of
+  two sentences contrasts with the first, follows from it, or explains it.
+- **Keep the relative pronoun**: "a change that no undo step claimed", "a file that history can
+  reach". The "that" tells the reader where the clause starts.
+- **Name what you refer to**: "the undo-key check in BloomField", where a pointer back such as
+  "the check above" or "this" sends the reader looking for what it means.
 
 This holds wherever a developer reads the text: chat replies, PR descriptions, tracker comments,
 and strings that you write into code, such as dashboard rows, UI labels, and log or error
