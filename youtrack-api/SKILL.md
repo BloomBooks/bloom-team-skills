@@ -19,7 +19,7 @@ If you only need to *read* one issue, the REST calls below are all you need.
 
 ## This skill is Bloom's "tracker skill"
 
-`preflight` (and `add-test-ideas`, which it calls) never name a tracker: they use whichever tracker
+`preflight` (and `add-human-test-ideas`, which it calls) never name a tracker: they use whichever tracker
 skill the project's `AGENTS.md`/`CLAUDE.md` declares, and ask it for five operations. This skill is
 that implementation for Bloom repos — the mapping is:
 

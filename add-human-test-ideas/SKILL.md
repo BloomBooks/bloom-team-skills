@@ -1,14 +1,19 @@
 ---
-name: add-test-ideas
-description: Write manual test ideas / a QA test plan for a feature or change, aimed at a product-savvy but semi-technical tester. Use when asked to "add test ideas", "write manual testing ideas", "make a test plan for QA", or to put testing notes on a tracker card. Leads with a plain-language explanation of how the feature works, then testing ideas, then the risky parts to watch.
+name: add-human-test-ideas
+description: Write the test ideas that need a human tester for a feature or change, aimed at a product-savvy but semi-technical tester, and post them on the tracker card. Only what an automated test cannot check goes in. Use when asked to "add test ideas", "write manual testing ideas", "make a test plan for QA", or to put testing notes on a tracker card. Leads with a plain-language explanation of how the feature works, then what the tester should try, then the risky parts to watch.
 argument-hint: "optional: a ticket id or PR/branch to base the test ideas on — defaults to the current branch's change"
 ---
 
-# Writing manual test ideas
+# Writing test ideas for a human tester
 
 Use this when someone asks for manual **test ideas**, a **test plan**, or **QA notes** for a
 feature or change — often to post as a comment on the tracker card. The goal is a document a
 human tester can actually follow.
+
+**This is only about what a person has to check.** Anything an automated test can check belongs
+in an automated test in the PR (`TEAM-AGENTS.md`, "A PR comes with a test of every behavior that
+a test can check"), never in these notes. The notes are not a list of tests still to be written,
+and they are not where a missing test gets recorded.
 
 The single most important thing: **start by explaining how the feature works**, in plain
 language, before you list anything to test. A tester who understands what the feature is *for*
@@ -137,11 +142,11 @@ is an action the tester performs; keep plain prose for the explanatory parts (th
 lead-in, and the reasoning inside "watch these especially"), where a checkbox would make no sense.
 Don't force everything into checkboxes — they're for the do-this items, not for narrative.
 
-### Who checks each item: a test, an agent, or a person
+### Only what needs a person
 
 A person's testing time is the scarcest thing in the team's process, so an item goes to the tester
-only when it needs a person. An automated test checks every other item. An item needs a person
-when it is one of these:
+only when it needs a person. An automated test in the PR checks every other item. An item needs a
+person when it is one of these:
 
 - **Judgment.** Whether something looks right, reads clearly, or feels fast enough.
 - **Out of the automated suites' reach.** Code that only runs on a real device or a deployed
@@ -155,33 +160,31 @@ when it is one of these:
   decide that something is out of reach.
 
   When nothing reaches the code yet and something could (a test hook, a fixture, a procedure
-  that an agent can follow, such as opening the book in an installed older Bloom), the item is
-  waiting for an automated test, and the way to reach it is work to do. It goes to a person only
-  when no test and no agent can reach it.
+  that an agent can follow, such as opening the book in an installed older Bloom), the PR builds
+  what the test needs, or the agent does the procedure. It goes to a person only when no test and
+  no agent can reach it.
 - **A real keyboard, pointer or window focus.** Switching to another program with Alt+Tab; keys
   that must pass through the operating system to show the bug.
 - **Exploration of a new feature.** One item that asks the tester to use the riskiest part of
   the feature freely for a stated time, such as ten minutes. A bug fix gets no such item.
 
-For an item that a test should check, choose the lowest kind of test that can fail for the reason
-the item names: a unit or component test when the logic can be reached without the running app, an
-end-to-end test when the failure would be in how the UI and the code behind it are connected.
-Variations of one behavior (the same steps with a different tool, page type or click target) are
-parameters of one test.
+A behavior that a test could check but that the developer decided to leave without one (the
+PR description's `Test of the change:` line names each such decision) is checked by a person, so it
+goes to the tester like any other item that needs a person.
 
-Then put every item in one of three places:
+Then put every item in one of two places:
 
 1. **For the tester.** The items that need a person, as checkboxes, in the sections above.
-2. **Waiting for an automated test.** Items that a test should check and that no test checks yet,
-   as checkboxes under a `### Waiting for an automated test` heading, placed after the tester's
-   sections and before "Watch these especially". Open the section with one line saying that a
-   person does these until the tests exist. Tell the caller which items are in it: `preflight`
-   makes them a decision for the developer (its "The test decision").
-3. **Already checked.** Items that a passing test checks, and items of the second or third kind
+2. **Already checked.** Items that a passing test checks, and items of the second or third kind
    above that an agent did in a running app, as plain bullets with no checkboxes under a
    `### Already checked: nothing for you to do` heading at the very end of the comment. Each
    bullet says what was checked and ends with `(automated test)` or `(an AI agent did this in a
    running Bloom)`. Nothing else goes on the line: no test names and no commit.
+
+**An item that a test could check, that no test checks, and that the developer has not decided
+to leave untested goes in neither place.** It is a test missing from the PR. Do not post it to the
+card. Tell the caller which items these are: `preflight` writes the tests (its "Tests come with
+the change"). Run on your own, tell the developer that the PR lacks those tests.
 
 A judgment item stays with the tester even when an agent did its steps: the agent saw that it
 works, and the tester decides whether it is good.
@@ -198,7 +201,7 @@ An item is "already checked" only when the check covers it in full:
   counts; reading the code or calling an API does not. When the code that the item exercises has
   changed since that commit, the item goes back to the tester.
 
-"Watch these especially" covers only the tester's items and the ones waiting for a test.
+"Watch these especially" covers only the tester's items.
 
 ### When there's nothing for a tester to do
 
@@ -324,7 +327,7 @@ caption them, and how to attach them to a card, is in `screenshots.md` at the ro
   authentication and the request mechanics. For a body with headings/quotes, avoid quoting hell by
   writing the Markdown to a file and JSON-encoding it (`jq -Rs '{text: .}' body.md > body.json`).
 - **Prefix the comment** with the team attribution tag (`TEAM-AGENTS.md`, "Attribution"):
-  `[<model name> from <developer-name>'s machine during add-test-ideas]`, or naming the calling
+  `[<model name> from <developer-name>'s machine during add-human-test-ideas]`, or naming the calling
   skill (e.g. `preflight`) when one drove it.
 - If it's wanted somewhere else (a doc, a PR comment, a message), same content, same voice.
 
@@ -399,9 +402,11 @@ comment when you can name what would be lost by overwriting.
   "can't-really-break" confirmations (especially "it's just a normal X now" items) — they dilute
   the tester's attention.
 - Is there a clear **"watch these especially"** for the risky/just-fixed/data-affecting parts?
-- Does every checkbox for the tester need a person, for one of the four reasons in "Who checks
-  each item"? Is every other item either waiting for an automated test or already checked, and
-  is each "already checked" bullet covered in full and still current?
+- Does every checkbox for the tester need a person, for one of the four reasons in "Only what
+  needs a person", or because the developer decided to leave it without a test? Is every other
+  item already checked, and is each "already checked" bullet covered in full and still current?
+  Did you tell the caller about every item that is a test missing from the PR, instead of posting
+  it?
 - Does it name the **known, deliberate limits** a tester will run into, so they don't file a
   settled decision as a new bug?
 - Did you prompt them to try the relevant **conditions** (online/offline, different computers,

@@ -42,7 +42,9 @@ You will be given a card id starting with `BL-`, or its URL
       developer to paste the brief into the new Claude themselves.
    3. Tell the developer which worktree and branch took the card, and stop here.
 3. **Plan.** Read the code as needed and write a short plan. Ask the user for anything you need
-   clarified, then present the plan and ask whether to proceed. List in it the existing tests
+   clarified, then present the plan and ask whether to proceed. List in it the tests the change
+   will add, one for each behavior it adds or changes that a test can check (see "A PR comes with
+   a test of every behavior that a test can check" in `TEAM-AGENTS.md`). List also the existing tests
    whose expectations the change will alter because the card asks for that behavior to change,
    and why. Only those tests change with the code (see "Never change a test to make your product
    change pass" in `TEAM-AGENTS.md`).

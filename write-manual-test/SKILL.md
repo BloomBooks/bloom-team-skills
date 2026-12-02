@@ -1,11 +1,11 @@
 ---
 name: write-manual-test
-description: Write or rewrite a manual test case in Notion — exact steps a tester follows, "Verify" checkboxes, and a screenshot for every verification. Use when asked to write, fix, or flesh out a manual test / test case / test card in Notion. Not for tracker-card test ideas (that is add-test-ideas).
+description: Write or rewrite a manual test case in Notion — exact steps a tester follows, "Verify" checkboxes, and a screenshot for every verification. Use when asked to write, fix, or flesh out a manual test / test case / test card in Notion. Not for tracker-card test ideas (that is add-human-test-ideas).
 argument-hint: "the Notion test card URL, or the feature the new card should cover"
 ---
 # Writing a manual test case in Notion
 
-A test case is not a test plan. `add-test-ideas` writes prose about what a tester *might*
+A test case is not a test plan. `add-human-test-ideas` writes prose about what a tester *might*
 poke at, and it goes on a YouTrack card. This skill writes the other thing: a **script** in
 **Notion** that one tester follows top to bottom and either passes or fails, with no judgement
 calls left to them.
@@ -32,7 +32,7 @@ time" and "you may also want to".
 
 4. If the feature is behind a subscription tier, learn what a person **without** that
  subscription can do with books that used it, and write those rules down too. The
- `add-test-ideas` skill ("Subscription / tier behavior") lists exactly what a derivative made
+ `add-human-test-ideas` skill ("Subscription / tier behavior") lists exactly what a derivative made
  below the tier must still allow and what must be frozen; the card tests each of those. What is
  expected is a product decision: ask the developer rather than reading it off the code.
 

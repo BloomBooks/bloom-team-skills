@@ -87,7 +87,7 @@ preflight), Step 2 (squash), and Step 3 (make the card accurate).
   the PR beneath it.
 - Never merge with failing CI, unanswered bot comments, without Devin having run, without a
   finished walkaround of the code as it stands (`record.mjs --check`), or without the
-  test decision — bounce to preflight instead. No exceptions except an explicit user override
+  tests that came with the change — bounce to preflight instead. No exceptions except an explicit user override
   ("skip the checks, merge anyway"), which must be noted in the report and in the PR comment.
 - Anything posted under the user's account (the tracker or GitHub) starts with an identifier of
   which model you are.

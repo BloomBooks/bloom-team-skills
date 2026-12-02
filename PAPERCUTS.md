@@ -80,9 +80,9 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
 - **Idea:** Add to the `windows-agent-gotchas` list in TEAM-AGENTS.md: run wrangler with `--cwd <folder outside the repo>` or `--config <file>`, and run `git status` afterwards.
 - **Context:** lameta, Claude Opus 5.5 while writing the `share-lameta-alpha` skill.
 
-## 2026-10-12 — add-test-ideas' "test-ideas" substring search can pick a human-facing reply
+## 2026-10-12 — add-human-test-ideas' "test-ideas" substring search can pick a human-facing reply
 
-- **Cut:** `add-test-ideas` finds its comment by the substring `test-ideas` and updates the most recent match. On BL-16741 a later reply ("I rewrote the test-ideas comment above") matched too, so the most recent match was that reply, not the test-ideas comment. Caught only because the anchored edits failed.
+- **Cut:** `add-human-test-ideas` finds its comment by the substring `test-ideas` and updates the most recent match. On BL-16741 a later reply ("I rewrote the test-ideas comment above") matched too, so the most recent match was that reply, not the test-ideas comment. Caught only because the anchored edits failed.
 - **Idea:** Match comments whose body starts with the marker line (`<!-- test-ideas -->` or the older `<!-- bloom-test-ideas -->`), not any comment containing the word.
 - **Context:** BloomDesktop PR 8463, Claude Opus 5.5 during preflight.
 

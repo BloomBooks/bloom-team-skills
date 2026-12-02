@@ -54,7 +54,7 @@ preflight), Step 2 (squash), and Step 3 (make the card accurate).
 
 - Never hand off with failing CI, unanswered bot comments, without Devin having run, without a
   finished walkaround of the code as it stands (`record.mjs --check`), or without
-  the test decision —
+  the tests that came with the change —
   bounce to preflight instead. No exceptions except an explicit user override ("skip the
   checks, hand it off anyway"), which must be noted in the report.
 - Never request a teammate's review; un-drafting the PR is the handoff.

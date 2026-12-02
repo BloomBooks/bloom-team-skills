@@ -30,11 +30,11 @@ Check all of the following. **Any failure → go no further** (see "Not clean" b
   it stands (a base merge that git made with no hand edits does not count as a change), or the
   record does not say that `/simplify` ran or was not needed. Never go on
   without it, and never run the walkaround here.
-- **The test decision was made** (preflight's "The test decision"). Read the `Test of the
-  change:` line in the Automated Tests section, or in a PR comment for a human-written
-  description. Pass when it names a test, says `test-only change` (and the diff
-  touches no product code), or gives a `developer's decision`. Bounce when it says
-  `awaiting` or there is no such line. Never supply a reason yourself.
+- **The tests came with the change** (preflight's "Tests come with the change"). Read the `Test
+  of the change:` line in the Automated Tests section, or in a PR comment for a human-written
+  description. Pass when it names the tests, or says `test-only change` (and the diff touches no
+  product code), and any behavior it leaves untested says `untested by developer's decision`.
+  Bounce when it says `awaiting` or there is no such line. Never supply a reason yourself.
 - **The developer has reviewed every file.** Run `node <bloom-team-skills clone>/orca-bloom-dashboard-plugin/server/own-review.mjs <PR URL>`.
   It counts a file as reviewed when the developer marked it Viewed on GitHub's Files changed page,
   or reviewed in Reviewable, for the file's current content. When `left` lists files, name them,
@@ -178,7 +178,7 @@ operations every tracker skill provides). Moving the card afterwards is each ski
    Fix text in place, the same way as the testing notes below: current truth, nothing
    historical. A comment posted under a human's account can't be edited; name it in the report.
 5. **Make the testing notes accurate and succinct.** Moving the card is when a tester starts
-   reading the test-ideas comment (`add-test-ideas`), and by now it has usually been rewritten
+   reading the test-ideas comment (`add-human-test-ideas`), and by now it has usually been rewritten
    over several preflight runs. Re-read it against `git diff origin/<base>...HEAD` and fix it in
    place:
    - **Accurate:** every "do this → expect that" matches what the code does now, and, where
@@ -187,8 +187,8 @@ operations every tracker skill provides). Moving the card afterwards is each ski
      write the corrected behavior, not the old one.
    - **Current truth, nothing historical:** describe the change as it stands. No "earlier this
      did X", no "round 2", no correction notes stacked under the original; replace the text.
-   - **Each item in the right place** (`add-test-ideas`, "Who checks each item"): the tester's
-     checkboxes hold only items that need a person, and an item you add or reword is "already
+   - **Each item in the right place** (`add-human-test-ideas`, "Only what needs a person"): the tester's
+     checkboxes hold only items that need a person, there is no list of tests still to write, and an item you add or reword is "already
      checked" only when a test or an agent's run covers the new wording in full.
    - **Succinct:** scale it to the change. A small change gets two or three sentences and a
      handful of checkboxes. Cut any item this diff has no plausible way of breaking, and any

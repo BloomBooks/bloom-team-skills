@@ -114,6 +114,27 @@ the card **in the same step**. Otherwise a reviewer who follows an old card link
 PR nobody is updating. The procedure is in `youtrack-api`, "Guide a reviewer through a stack of
 PRs".
 
+## A PR comes with a test of every behavior that a test can check
+
+Every behavior that a PR adds or changes gets an automated test in that same PR, wherever a test
+can check it. Behavior means what the code works out or does, and never what it simply declares
+(see "Test what the code does, not what it shows" below). Writing these tests is part of doing the work, like writing the code. Do not ask the
+developer whether to write them, and do not leave them for later.
+
+- **Use the lowest kind of test that can fail for the right reason:** a unit or component test
+  when the logic can be reached without the running app, and an end-to-end test when the failure
+  would be in how the UI and the code behind it are connected. Variations of one behavior (the
+  same steps with a different tool, page type or click target) are parameters of one test.
+- **If no test can reach it yet but one could** with a fixture, a test hook or a new test helper,
+  build that in the PR. If an agent can check it by following a procedure, such as opening the
+  book in an installed older version, the agent does that and the PR description records it.
+- **Leaving a behavior without a test, when a test could check it, takes the developer's
+  decision.** Ask, giving the behavior and the reason you would skip it. Never decide it yourself.
+- **A human tester gets only what needs a person:** judgment of how something looks or reads,
+  hardware and environments that no suite can drive, and free exploration of a new feature. The
+  `add-human-test-ideas` skill writes those notes. Never use a tester's notes, or a tracker card,
+  to hold tests that are still to be written.
+
 ## Never change a test to make your product change pass
 
 A test that fails after you changed product code is usually reporting a real problem, and editing
@@ -150,8 +171,12 @@ declares. Such a test restates the code it tests, so it can only fail when someo
 code on purpose. And there is no end to them: covering a page's static facts would take a test for
 every line length, every margin, every background color.
 
-The reasoning to catch in yourself is "every change gets a test that fails without it". A change
-to how something looks has nothing to fail but the declaration itself. Check it by looking at it,
+The reasoning to catch in yourself is "every change gets a test that fails without it". The rule
+above asks for a test of every behavior, not of every changed line. When code decides what shows
+(which language's text, which state's style, whether a button is enabled), that decision is
+behavior and gets a test, because the logic can get it wrong. The text, color or size that the
+code declares is not behavior. A change to how something looks has nothing to fail but the
+declaration itself. Check it by looking at it,
 and show the developer a screenshot.
 
 ## A required quality step that cannot run stops the work

@@ -135,18 +135,15 @@ description — one problem at a time").
    until `harvester-production` carries it. Trace the path before writing the line; "it's only
    content" is the reasoning that missed this on BL-17088.
 4. **Automated Tests** — the unit, component and end-to-end tests this PR adds or changes, each in
-   a few words, then one line that records the test decision (see "The test decision"):
-   `Test of the change: <which test(s)>`, `Test of the change: none — test-only change: <which
-   tests>`, `Test of the change: none — developer's decision: <reason>`, or `Test of the change: none — awaiting the developer's decision`. Never put a
-   reason of your own here. Phase 3 writes the section before that check has run: keep a
-   `developer's decision` line an earlier run wrote; otherwise write `awaiting`.
+   a few words, then the `Test of the change:` line (see "Tests come with the change"). Never put
+   a reason of your own for leaving a behavior untested here; only the developer's.
 5. **E2E Coverage** — which end-to-end tests cover the change, grouped by what they cover, and
    what the change does that they do not cover and why. If end-to-end tests are not relevant to
    this change (a build-script fix, a C#-only refactor with unit tests), say why in one line.
    End it with the **live checks**: each thing an agent did in a running Bloom while working on
    this PR and saw work, one line each, with the short commit sha it ran on. Keep the lines an
    earlier run recorded, and drop one when the code it exercised has changed since its commit.
-   These are what lets `add-test-ideas` take an item off the tester's list as already checked.
+   These are what lets `add-human-test-ideas` take an item off the tester's list as already checked.
 6. **Notion Test Suite** — the cards this PR added to or changed in the team's Notion test
    inventory, each with its Test Case ID, title, URL and Automation state, or "None." Read the
    inventory to answer this; don't guess from memory of the session.
@@ -393,7 +390,7 @@ own business — a token, an MCP server, an already-authenticated CLI, anything:
 declaration gave. No id there means this branch has no card: skip the card steps, note it once in
 the report, and move on. That is a normal outcome, not a problem to solve, and **not** a reason to
 go hunting through the PR or the commit log.
-3. **List a card's comments** — both the PR-link step and `add-test-ideas` dedup against these.
+3. **List a card's comments** — both the PR-link step and `add-human-test-ideas` dedup against these.
 4. **Post or update a comment** on a card.
 5. **Read a card's title and description** — the problem statement the PR narrative starts from (Phase 0). A card that says nothing useful is a normal outcome; fall back to the diff.
 
@@ -420,40 +417,54 @@ A failing check is handled like a failing suite: fix what is within the autonomy
 again; anything else goes to the decision report. So does a check that needs something this
 machine lacks, saying what was missing.
 
-## The test decision — tests, or the developer says why not
+## Tests come with the change
 
-Every PR either comes with an automated test of what it changes, changes only test code, or the
-developer has said that it doesn't need one. Apart from the test-only case, preflight never makes
-that call itself. It checks in Phase 5, once the code has
-settled, by looking for added or changed tests, in any stack, in `git diff origin/<base>...HEAD`:
+Every behavior that the PR adds or changes gets an automated test in the PR, wherever a test can
+check it (`TEAM-AGENTS.md`, "A PR comes with a test of every behavior that a test can check").
+Preflight writes the missing tests itself, as part of the work. It never asks the developer
+whether to write a test. The only question it may bring to the developer is whether a behavior
+that a test could check may go without one, and it never answers that question itself.
 
-- **At least one of them checks the changed behavior** → `Test of the change: <which>`. Nothing
-  to decide. A renamed test or a tweaked fixture is not a test of the change.
-- **The PR changes only test code** (tests, test helpers, fixtures, test infrastructure, and
-  docs about them) → `Test of the change: none — test-only change: <the tests it fixes or adds,
-  which are their own check>`. Nothing to decide: the tests it touches must run and pass, and
-  that is the check. Any change to product code rules this out, even one made only so a test can
-  use it (a test endpoint, a milestone, a hook); such a PR goes through the cases below.
-- **None does, and an earlier run recorded the developer's decision** → keep it, unless the PR
-  has changed since so that the reason no longer fits; then ask again.
-- **None does, and no decision yet** → `Test of the change: none — awaiting the developer's
-  decision`, and a decision item in the report. Put the recommended option first, as usual:
-  either the test you would write (what it checks and where it goes, concretely enough to write
-  on a yes), or "no test needed" with the reason you would suggest (a docs-only change, a look only
-  a person can judge, existing tests already cover it, tested in PR n/m of this stack). On this
-  item `Leave as is` means the line stays `awaiting` and the PR can't be promoted yet.
+**When:** in Phase 1, before the local review, so the new tests are reviewed with the code, pass
+the fast gate, and run with the related tests in Phase 4. Phase 5 checks again, against the code
+as it finally stands.
 
-One test of the change settles that line and no more. `add-test-ideas` decides, item by item,
-which of the things worth checking need a person and which a test should check ("Who checks each
-item"), and it reports the items that a test should check and none does. When it reports any, add
-one decision item to the report that lists them, with "write these tests" first: for each, the
-test you would write and where it goes. On `Leave as is` they stay on the card under "Waiting for
-an automated test", where a person does them. This item does not hold the PR back.
+**How:**
+
+1. List the behaviors that the diff adds or changes: what a user does and what they then see,
+   item by item, the way `add-human-test-ideas` lists them.
+2. Set aside the ones that need a person (`add-human-test-ideas`, "Only what needs a person").
+3. For each of the rest, find the test that checks it in full at HEAD. A test of the same area,
+   or of part of the behavior, does not count, and neither does a renamed test or a tweaked
+   fixture.
+4. Write each missing test, at the lowest kind of test that can fail for the right reason.
+   Build any fixture, test hook or helper the test needs. Where an agent can check a behavior by
+   following a procedure (opening the book in an installed older version), do it and record it
+   as a live check in the E2E Coverage section.
+
+The Automated Tests section's `Test of the change:` line records the outcome:
+
+- `Test of the change: <the tests>` when every behavior that a test can check has one.
+- `Test of the change: none — test-only change: <the tests it fixes or adds, which are their
+  own check>` when the PR changes only test code (tests, test helpers, fixtures, test
+  infrastructure, and docs about them). Any change to product code rules this out, even one made
+  only so a test can use it (a test endpoint, a milestone, a hook).
+- When the developer decided that a behavior needs no test, the line names the tests and then,
+  for each such behavior, `untested by developer's decision: <behavior>: <their reason>`. Keep a
+  decision that an earlier run recorded, unless the PR has changed so that the reason no longer
+  fits; then ask again.
+- `awaiting the developer's decision: <behavior>` while you are asking to leave a behavior
+  untested. Ask only when you think a test would cost more than it is worth, with that reason, as a
+  decision item in the report whose recommended option says what you recommend. On this item
+  `Leave as is` means the line stays `awaiting` and the PR can't be promoted yet. Never use this
+  for a test you simply have not written: write it.
 
 When the PR description is human-written (no preflight markers), the `Test of the change:` line
-goes in a PR comment instead, starting with the attribution tag. A trunk-only review slice (see below) has no test decision: its code is already merged.
+goes in a PR comment instead, starting with the attribution tag. A trunk-only review slice (see
+below) has no such line: its code is already merged.
 
-`request-peer-review` and `merge-without-peer-review` will not go on with a PR whose decision is still `awaiting` or missing.
+`request-peer-review` and `merge-without-peer-review` will not go on with a PR whose
+`Test of the change:` line says `awaiting` or is missing.
 
 ## When the code is already on the trunk (no branch, no PR)
 
@@ -536,6 +547,11 @@ overlapped with the bot wait — see Phase 4 step 4. No stack's whole suite runs
 `tail`'s status, not the tool's. Capture the status directly (`cmd > out.txt; st=$?`), use
 `set -o pipefail`, or grep the output for the tool's own error format; a backgrounded pipeline's
 exit code has the same problem.
+
+**Write the missing tests first, at every level.** Before the local review, find each behavior
+that the diff adds or changes and that a test can check but none does, and write that test (see
+"Tests come with the change"). The fast gate then runs them, and the review reads them with the
+code. A test-only branch skips this step.
 
 The local review runs at one of three levels — the full `/code-review` + fix loop chews up a
 lot of tokens, so it is opt-in:
@@ -827,15 +843,18 @@ waiting on a decision to change an existing test), every reviewer terminal
 (complete or recorded timeout — the terminal-state rule), all **bot** comments resolved (fixed
 or replied), branch mergeable, and only human-decision items (if any) remain.
 
-- **Make the test decision check** (see "The test decision") before settling the narrative, since
-the Automated Tests section reports its outcome.
+- **Check that the tests came with the change** (see "Tests come with the change"), against the
+code as it now stands, before settling the narrative, since the Automated Tests section reports
+the outcome. A behavior that a test could check and that has neither a test nor the developer's
+decision is a test still to write: write it, as a fix, and go back through the fast gate and the
+related tests before reporting.
 - **Settle the PR narrative — everything else in this phase quotes it.** Re-derive
 the narrative from the full diff at HEAD, folding in anything worth taking from Devin's
 Overview (see "The PR narrative"). Then write that one text into both homes: the PR description
 (Phase 3's marker rules — and leave a human-written description alone) and the top of the
 report. Do this before the test-ideas refresh, which is grounded in the same understanding.
 - **Refresh the QA test-ideas comment (idempotent).** If a ticket id was found in Phase 0 and the tracker is  
- reachable, invoke the **`add-test-ideas`** skill against this branch's change  
+ reachable, invoke the **`add-human-test-ideas`** skill against this branch's change  
 and post the result to the card. This runs on **every** preflight, so rely on that skill's  
 **update-in-place** default (it finds its own marked comment via `test-ideas` and rewrites  
 it) — do **not** let it stack a fresh comment each run just because preflight ran again. (The  
@@ -845,9 +864,9 @@ duplication is not.) The write is authorized by this skill invocation like the o
 writes. Base the write-up on the final diff for the current HEAD (this is why it lives here,  
 after the code has settled). Give it the tests that its "already checked" items may come from: the tests you saw pass
 at HEAD (in Phase 4, a repo check, or CI) that are in the Automated Tests section or check the
-changed behavior, each with what it checks. It tells you which items are waiting for an automated
-test; each run that leaves any is a decision for the developer (see "The test decision"). Post it **even when the change has nothing user-testable** (a pure  
-refactor, tooling, docs) — in that case the comment is `add-test-ideas`'s short "nothing for a  
+changed behavior, each with what it checks. Give it the `Test of the change:` line too, so it knows which behaviors the developer decided to
+leave untested. If it reports a test missing from the PR, write that test, as above. Post it **even when the change has nothing user-testable** (a pure  
+refactor, tooling, docs) — in that case the comment is `add-human-test-ideas`'s short "nothing for a  
 tester to do, because …" note; never skip the comment just because there's nothing to test. The  
 **only** reason to skip is a genuinely missing prerequisite — no ticket id or an unreachable  
 tracker — and then note it in the report. This is independent of whether decision items remain —  
@@ -932,9 +951,9 @@ repo** near the relevant code (this is what that checkbox means — a durable re
 source, not a PR comment; the PR-thread reply above happens regardless of the checkbox).
 Commit it with the normal conventions.
 - `**Other:` text or notes** → follow them; if they amount to a fix, treat as a chosen fix.
-- **The test decision** → a test chosen: write it, as a chosen fix. No test needed: record the
-reason the developer picked or wrote, verbatim, as `Test of the change: none — developer's
-decision: <reason>` in the Automated Tests section (or in the PR comment, for a human-written
+- **Leaving a behavior untested** → a test chosen: write it, as a chosen fix. No test: record the
+reason the developer picked or wrote, verbatim, as `untested by developer's decision: <behavior>:
+<reason>` on the `Test of the change:` line (or in the PR comment, for a human-written
 description).
 
 **Then park the decision where it belongs, and stop carrying it.** Once an item is settled it
@@ -948,15 +967,15 @@ would otherwise be invisible to the next person reading that code;
 opening reflects it;
 - the **test-ideas comment** on the card, when it changed what a tester should do — including a
 deliberate non-fix, so the tester doesn't file the known behavior as a new bug. Ask
-`add-test-ideas` to refresh it.
+`add-human-test-ideas` to refresh it.
 
 The next run's report then says nothing about the decision at all: the record is in those
 places, where the person who needs it is already looking.
 
 **And take out every word that says it is still open.** A run that sends an item to the
 developer usually also writes it into the PR description as pending: a "Known gap, waiting on a
-decision" line in Risk Evaluation, a `Test of the change: none — awaiting the developer's
-decision` line, an "open" note in the Ecosystem Impact section. Those lines stay true only until
+decision" line in Risk Evaluation, an `awaiting the developer's decision` on the `Test of the
+change:` line, an "open" note in the Ecosystem Impact section. Those lines stay true only until
 the answer comes back, and nothing else rewrites them unless the developer re-runs preflight. So
 in the same step that records the decision, search the preflight-written part of the PR
 description for each decided item (its thread link, "waiting", "awaiting", "decision") and
