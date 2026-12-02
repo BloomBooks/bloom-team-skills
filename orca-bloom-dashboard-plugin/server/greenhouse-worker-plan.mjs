@@ -193,24 +193,22 @@ export const QUIET_CLAIM_MS = 60 * 60_000;
 export const OLD_WORKER_QUIET_MS = 10 * 60_000;
 
 /**
- * How many work items a new session of the worker on this machine could take, from the Greenhouse's
- * last dashboard answer `board` ({ at, queue, orders, active }), read at `board.at`: the ready work
- * items of open orders, and the work items that `login`'s worker holds on `machine` that are paused or
- * quiet for QUIET_CLAIM_MS and that no session at work holds (`heldAtWork`), less `pendingStarts`,
- * the sessions started that the answer cannot know of yet. After the last claim that found nothing
- * (`miss`, { at, queueIds }, with the ready work items listed when the service learned of it), only
- * a ready work item that is new since then counts, until MISS_WAIT_MS has passed; an answer older
- * than the miss counts nothing.
+ * How many work items a new session of the worker on this machine could take, from what the
+ * Greenhouse last said about this worker, `board` ({ at, ready, holding }), read at `board.at`: the
+ * ready work items that it could take (`ready`), and the work items that it holds (`holding`) that
+ * are paused or quiet for QUIET_CLAIM_MS and that no session at work holds (`heldAtWork`), less
+ * `pendingStarts`, the sessions started that the answer cannot know of yet. After the last claim
+ * that found nothing (`miss`, { at, queueIds }, with the ready work items listed when the service
+ * learned of it), only a ready work item that is new since then counts, until MISS_WAIT_MS has
+ * passed; an answer older than the miss counts nothing.
  */
-export function workToTake({ board, login, machine, heldAtWork = [], miss = null, now, pendingStarts = 0 }) {
+export function workToTake({ board, heldAtWork = [], miss = null, now, pendingStarts = 0 }) {
   const t = now.getTime();
   if (miss && miss.at >= board.at) return 0;
   const recentMiss = miss && t - miss.at < MISS_WAIT_MS ? new Set(miss.queueIds ?? []) : null;
-  const open = new Set((board.orders ?? []).filter(o => o.status === "open").map(o => o.id));
-  const ready = (board.queue ?? []).filter(w => open.has(w.order_id) && !recentMiss?.has(w.id)).length;
+  const ready = (board.ready ?? []).filter(w => !recentMiss?.has(w.id)).length;
   const held = new Set(heldAtWork);
-  const resumable = recentMiss ? 0 : (board.active ?? []).filter(w =>
-    String(w.claimed_by ?? "").toLowerCase() === login && w.machine === machine && !held.has(w.id) &&
+  const resumable = recentMiss ? 0 : (board.holding ?? []).filter(w => !held.has(w.id) &&
     (w.paused_at || !w.reported_at || t - Date.parse(w.reported_at) >= QUIET_CLAIM_MS)).length;
   return Math.max(0, ready + resumable - pendingStarts);
 }

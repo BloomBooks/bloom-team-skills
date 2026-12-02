@@ -183,26 +183,24 @@ test("without the plan's usage the worker may not work", () => {
   assert.equal(workerGate(gated(), null, { now: at(19, 19), ...away }).mayWork, false);
 });
 
-// What the Greenhouse's dashboard last said: two ready work items in open order 1, one in paused
-// order 2, and work items held by this developer: 20 paused on this machine, 21 on this machine by a
-// session at work, 22 quiet for two hours on this machine, 23 reported on a minute ago (just
-// finished, as far as this answer knows), 24 on another machine.
+// What the Greenhouse last said about this machine's worker: two ready work items that it could
+// take, and the work items that it holds: 20 paused, 21 by a session at work, 22 quiet for two
+// hours, 23 reported on a minute ago (just finished, as far as this answer knows). The Greenhouse
+// leaves out the ready work of orders that are not open and what the plan's other workers hold.
 const board = (changes = {}) => ({
   at: ms(at(19, 19)),
-  orders: [{ id: 1, status: "open" }, { id: 2, status: "paused" }],
-  queue: [{ id: 10, order_id: 1 }, { id: 11, order_id: 1 }, { id: 12, order_id: 2 }],
-  active: [
-    { id: 20, claimed_by: "Hatton", machine: "desk", reported_at: at(19, 18).toISOString(), paused_at: at(19, 18).toISOString() },
-    { id: 21, claimed_by: "hatton", machine: "desk", reported_at: at(19, 10).toISOString(), paused_at: null },
-    { id: 22, claimed_by: "hatton", machine: "desk", reported_at: at(19, 17).toISOString(), paused_at: null },
-    { id: 23, claimed_by: "hatton", machine: "desk", reported_at: at(19, 19, 59).toISOString(), paused_at: null },
-    { id: 24, claimed_by: "hatton", machine: "laptop", reported_at: at(19, 10).toISOString(), paused_at: at(19, 10).toISOString() },
+  ready: [{ id: 10, order_id: 1 }, { id: 11, order_id: 1 }],
+  holding: [
+    { id: 20, reported_at: at(19, 18).toISOString(), paused_at: at(19, 18).toISOString() },
+    { id: 21, reported_at: at(19, 10).toISOString(), paused_at: null },
+    { id: 22, reported_at: at(19, 17).toISOString(), paused_at: null },
+    { id: 23, reported_at: at(19, 19, 59).toISOString(), paused_at: null },
   ],
   ...changes,
 });
-const take = (changes = {}) => workToTake({ board: board(), login: "hatton", machine: "desk", heldAtWork: [21], now: at(19, 20), ...changes });
+const take = (changes = {}) => workToTake({ board: board(), heldAtWork: [21], now: at(19, 20), ...changes });
 
-test("a new session can take the ready work items of open orders, and what this machine holds that is paused or quiet and no session is at", () => {
+test("a new session can take the ready work items, and what this machine's worker holds that is paused or quiet and no session is at", () => {
   // 10 and 11, then 20 (paused) and 22 (quiet for two hours).
   assert.equal(take(), 4);
   assert.equal(take({ pendingStarts: 3 }), 1);
@@ -215,7 +213,7 @@ test("after a claim found nothing, only a work item that was not ready before co
   assert.equal(take({ miss }), 0);
   const later = board({ at: ms(at(19, 19, 45)) });
   assert.equal(take({ miss, board: later }), 0);
-  assert.equal(take({ miss, board: board({ at: ms(at(19, 19, 45)), queue: [{ id: 10, order_id: 1 }, { id: 13, order_id: 1 }] }) }), 1);
+  assert.equal(take({ miss, board: board({ at: ms(at(19, 19, 45)), ready: [{ id: 10, order_id: 1 }, { id: 13, order_id: 1 }] }) }), 1);
   assert.equal(take({ miss, board: later, now: at(19, 20, 31) }), 4);
 });
 

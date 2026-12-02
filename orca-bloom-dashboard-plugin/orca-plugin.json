@@ -51,8 +51,7 @@
       },
       {
         "id": "greenhouse-worker",
-        "text": "Bloom Greenhouse",
-        "icon": "bot",
+        "text": "🐝 Bloom Greenhouse",
         "tooltip": "The Greenhouse worker's settings, and the Greenhouse's status",
         "command": "greenhouseWorker.show"
       }

@@ -44,19 +44,20 @@ async function greenhouseUrl() {
   return greenhouseAddress;
 }
 
-// The Greenhouse's last dashboard answer, its ETag and when it was read. Every read of the Greenhouse
-// counts against its database's daily limit, so a read within a minute of the last one is not made,
-// and the ETag lets an unchanged answer come back as 304. `ok` is false while the latest read failed.
-// `queue`, `orders` and `active` say what a new session of the worker could take.
-const board = { at: 0, etag: null, offers: [], developerSettings: [], queue: [], orders: [], active: [], ok: false };
+// What the Greenhouse last said about this machine's worker, and when it was read: the settings of
+// its plan (`plan`), the plan's offer for the current week (`offer`), the work items that the worker
+// holds (`holding`), and the first ready work items that it could take (`ready`). The Greenhouse
+// answers this from a few rows (its GET /api/workers/<login>/<machine>). Every read of the
+// Greenhouse counts against its database's daily limit, so a read within a minute of the last one is
+// not made. `ok` is false while the latest read failed.
+const board = { at: 0, plan: null, offer: null, holding: [], ready: [], ok: false };
 const BOARD_MS = 60_000;
-// While the worker is not Off, the service reads the Greenhouse this often, so that what the developer
-// set from another machine (their standing settings, such as letting the worker use the rest of
-// each week) reaches this one.
-// An unchanged answer is a 304 that reads two rows.
+// While the worker on this machine is on, the service reads the Greenhouse this often, so that it
+// learns of work that became ready and of what the developer set from another machine. A machine
+// whose worker is Off reads only when the developer opens the Bloom Greenhouse window.
 const BOARD_EVERY_MS = 15 * 60_000;
 let login = null;
-/** Reads the Greenhouse's dashboard, unless it was read within BOARD_MS. */
+/** Reads what the Greenhouse has for this machine's worker, unless it was read within BOARD_MS. */
 async function readBoard() {
   try {
     if (Date.now() - board.at <= BOARD_MS) return;
@@ -66,40 +67,37 @@ async function readBoard() {
       const { developer } = await import("../../developer.mjs");
       login = (await developer()).github?.toLowerCase() ?? null;
     }
-    const response = await fetch(url + "/api/dashboard", { headers: board.etag ? { "If-None-Match": board.etag } : {}, signal: AbortSignal.timeout(30_000) });
-    if (response.status === 200) {
-      const answer = await response.json();
-      Object.assign(board, {
-        etag: response.headers.get("etag"), offers: answer.offers ?? [], developerSettings: answer.developerSettings ?? [],
-        queue: (answer.queue ?? []).map(w => ({ id: w.id, order_id: w.order_id })),
-        orders: (answer.orders ?? []).map(o => ({ id: o.id, status: o.status })),
-        active: (answer.active ?? []).map(w => ({ id: w.id, claimed_by: w.claimed_by, machine: w.machine, reported_at: w.reported_at, paused_at: w.paused_at })),
-      });
-    }
-    else if (response.status !== 304) throw new Error(`HTTP ${response.status}`);
-    Object.assign(board, { at: Date.now(), ok: true });
+    if (!login) throw new Error("this machine's GitHub login is not known");
+    const week = last.usage?.weekResetsAt ? "?weekResetsAt=" + encodeURIComponent(last.usage.weekResetsAt) : "";
+    const response = await fetch(`${url}/api/workers/${encodeURIComponent(login)}/${encodeURIComponent(os.hostname())}${week}`, { signal: AbortSignal.timeout(30_000) });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const answer = await response.json();
+    Object.assign(board, { plan: answer.plan ?? null, offer: answer.offer ?? null, holding: answer.holding ?? [], ready: answer.ready ?? [], at: Date.now(), ok: true });
   } catch (error) {
     board.ok = false;
     log(`greenhouse: could not read the Greenhouse: ${error.message}`);
   }
 }
-/** The developer's offer on the Greenhouse, as last read, for the week that resets at `weekResetsAt`,
- * or for the week that has not reset yet when that is not given. */
+/** The offer of this machine's plan on the Greenhouse, as last read, when it is for the week that
+ * resets at `weekResetsAt`, or for a week that has not reset yet when that is not given. */
 function ownOffer(weekResetsAt = null) {
-  const now = Date.now();
-  return board.offers.find(o => o.developer.toLowerCase() === login &&
-    (weekResetsAt ? Date.parse(o.week_resets_at) === Date.parse(weekResetsAt) : Date.parse(o.week_resets_at) > now)) ?? null;
+  const o = board.offer;
+  if (!o) return null;
+  return (weekResetsAt ? Date.parse(o.week_resets_at) === Date.parse(weekResetsAt) : Date.parse(o.week_resets_at) > Date.now()) ? o : null;
 }
-/** The share of the week that the developer's worker has used, from the developer's offer on the
+/** The share of the week that the plan's workers have used, from the plan's offer on the
  * Greenhouse for the week that resets at `weekResetsAt`. 0 when there is no offer, null when the
  * Greenhouse cannot be read. */
 async function workerUsed(weekResetsAt) {
+  // An offer read for another week says nothing about this one.
+  if (board.offer && Date.parse(board.offer.week_resets_at) !== Date.parse(weekResetsAt)) board.at = 0;
   await readBoard();
   return board.ok ? ownOffer(weekResetsAt)?.used ?? 0 : null;
 }
 
-/** The developer's standing settings on the Greenhouse, as last read, or null. */
-const ownSettings = () => board.developerSettings.find(d => d.developer.toLowerCase() === login) ?? null;
+/** The settings of this machine's plan on the Greenhouse, as last read, or null when the developer
+ * has saved none. */
+const ownSettings = () => (board.plan?.updated_at ? board.plan : null);
 /** When the current week resets: from the plan's usage, or else from the developer's offer. */
 const weekResetsAt = () => last.usage?.weekResetsAt ?? ownOffer()?.week_resets_at ?? null;
 /** restNow() for the developer's standing settings and the current week. */
@@ -114,7 +112,7 @@ export async function saveDeveloperSettings(changes) {
   if (!login) await readBoard();
   if (!login) throw new Error("this machine's GitHub login is not known");
   const token = (await execFileP("gh", ["auth", "token"], { windowsHide: true })).stdout.trim();
-  const response = await fetch(`${url}/api/developers/${encodeURIComponent(login)}/settings`, {
+  const response = await fetch(`${url}/api/plans/${encodeURIComponent(login)}/settings?machine=${encodeURIComponent(os.hostname())}`, {
     method: "PUT",
     headers: { Authorization: `Bearer ${token}`, "content-type": "application/json" },
     body: JSON.stringify(changes),
@@ -155,7 +153,8 @@ export function saveSettings(input) {
   const settings = cleanSettings(input);
   writeJsonFile(settingsFile(), settings);
   clearTimeout(settleTimer);
-  settleTimer = setTimeout(() => startIfMayWork("its settings changed"), SETTLE_MS);
+  // A worker that was Off has read nothing for a while, so the Greenhouse is read before the start.
+  settleTimer = setTimeout(async () => { board.at = 0; await readBoard(); startIfMayWork("its settings changed"); }, SETTLE_MS);
   return settings;
 }
 
@@ -396,7 +395,7 @@ async function decideStart(now, { orca = false } = {}) {
   starts = starts.filter(t => now.getTime() - t < 2 * 60 * 60_000);
   const noted = readJsonFile(CLAIM_MISS_FILE(), null);
   const missAt = noted?.at ? Date.parse(noted.at) : 0;
-  if (missAt && missAt !== miss?.at && board.ok) miss = { at: missAt, queueIds: board.queue.map(w => w.id) };
+  if (missAt && missAt !== miss?.at && board.ok) miss = { at: missAt, queueIds: board.ready.map(w => w.id) };
   const claiming = claimingSessions(now.getTime() - AT_WORK_MS);
   const flight = startsInFlight({ starts, claims: claimTimes(), now, boardAt: board.at });
   const known = claiming.length + flight.unclaimed;
@@ -408,7 +407,7 @@ async function decideStart(now, { orca = false } = {}) {
       parallelSessions: current().settings.values.parallelSessions,
       newEnough: workerNewEnough(),
       atWork,
-      work: workToTake({ board, login, machine: os.hostname(), heldAtWork: claiming.map(([, s]) => s.claimed), miss, now, pendingStarts: flight.pending }),
+      work: workToTake({ board, heldAtWork: claiming.map(([, s]) => s.claimed), miss, now, pendingStarts: flight.pending }),
       offerUsedUp: offerUsedUp(now),
       lastStartAt, wokeAt, lastMissAt: missAt, lastClaimAt: Math.max(0, ...claimTimes()), lastGateNoAt: gateNoAt(), lastWorkerAt,
     }),
@@ -515,15 +514,24 @@ function readUsage() {
   return reading;
 }
 
-/** Drops old history once a day, reads the Greenhouse on a machine where the developer saved
- * settings for the worker, and checks once a minute whether to start the worker or shut the machine
- * down. The read goes on while the worker's share is 0, since the developer may turn on the use of
- * the rest of the week from another machine. */
+/** Whether the worker on this machine is on: the developer gave it a share of the week here, or the
+ * plan's settings, as last read, let its workers use the rest of the week. */
+const workerOn = () => {
+  const saved = savedSettings();
+  return !!saved && (saved.values.weekShare > 0 || !!ownSettings()?.use_rest);
+};
+
+/** Drops old history once a day, reads the Greenhouse while the worker on this machine is on, and
+ * checks once a minute whether to start the worker or shut the machine down. A machine whose worker
+ * is Off asks the Greenhouse nothing on its own: it learns that the developer turned on the use of
+ * the rest of the week from another machine when the Bloom Greenhouse window is next opened here. */
 export function startRecording() {
   prune();
   const readIfWorking = () => {
     if (!savedSettings()) return;
-    readBoard();
+    // The first read after the service starts is made wherever settings are saved, since only it
+    // says whether the plan's settings turn the worker on.
+    if (board.at === 0 || workerOn()) readBoard();
     updateTeamSkills();
   };
   readIfWorking();
@@ -565,7 +573,7 @@ export async function workerState({ read = true } = {}) {
 /** The status bar button's text. Never waits: it shows the last read, and starts a new read in
  * the background when that one is old and the developer allocates anything. */
 export function workerSummary() {
-  const LABEL = "Bloom Greenhouse";
+  const LABEL = "🐝 Bloom Greenhouse";
   const { saved, settings } = current();
   if (!saved) return { text: LABEL };
   if (settings.values.weekShare <= 0 && !ownSettings()?.use_rest) return { text: `${LABEL} · worker off` };

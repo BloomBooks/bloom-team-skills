@@ -60,6 +60,10 @@ const defaultConfig = {
     // but no asFound flag would split the cards chosen to stay there from the rest.
     // An "anyBoard" column holds the cards in its state on every board, and the cards with no
     // board. Its cards keep their board until the developer moves them to another column.
+    // A column with an "assignee" (a YouTrack login) holds only the cards assigned to that login,
+    // and a card moved there is assigned to it; a card moved from it to a column without one is
+    // left unassigned. Assigning a card to Greenhouse_Worker in Incoming or Ready For Work hands it
+    // to the Greenhouse's "Normal Cards" order, whose workers fix it.
     columns: [
         { key: "incoming|found", label: "Incoming (any board)", board: null, state: "Incoming", anyBoard: true, asFound: true },
         // Not a board: a parking place for cards John can't decide yet. Applying leaves them as they are.
@@ -156,6 +160,7 @@ function pageCard(c, work, analysis) {
         state: field(c, "State"),
         type: field(c, "Type"),
         assignee: field(c, "Assignee"),
+        assigneeLogin: c.customFields.find((x) => x.name === "Assignee")?.value?.login ?? null,
         board: field(c, "Kanban Board"),
         tags: c.tags.map(tagOf),
         created: c.created,

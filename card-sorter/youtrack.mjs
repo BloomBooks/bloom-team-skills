@@ -98,19 +98,22 @@ export function tagOf(t) {
 }
 
 /**
- * Sets the card's Kanban Board and State; either one left undefined is left as it is, and a board
- * of null takes the card off every board. Throws when YouTrack ends up with something else.
+ * Sets the card's Kanban Board, State and Assignee (a login); one left undefined is left as it is,
+ * a board of null takes the card off every board, and an assignee of null leaves it unassigned.
+ * Throws when YouTrack ends up with something else.
  */
-export async function move(id, { board, state }) {
+export async function move(id, { board, state, assignee }) {
     const customFields = [];
     if (board !== undefined) customFields.push({ name: "Kanban Board", $type: "SingleVersionIssueCustomField", value: board == null ? null : { name: board } });
     if (state !== undefined) customFields.push({ name: "State", $type: "StateIssueCustomField", value: { name: state } });
+    if (assignee !== undefined) customFields.push({ name: "Assignee", $type: "SingleUserIssueCustomField", value: assignee == null ? null : { login: assignee } });
     if (!customFields.length) return;
-    const r = await yt("POST", `/issues/${id}?fields=customFields(name,value(name))`, { customFields });
+    const r = await yt("POST", `/issues/${id}?fields=customFields(name,value(name,login))`, { customFields });
     const nowBoard = fieldValue(r, "Kanban Board");
     const nowState = fieldValue(r, "State");
-    if ((board !== undefined && nowBoard !== board) || (state !== undefined && nowState !== state)) {
-        throw new Error(`YouTrack now says ${nowBoard ?? "no board"} / ${nowState}`);
+    const nowAssignee = r.customFields.find((f) => f.name === "Assignee")?.value?.login ?? null;
+    if ((board !== undefined && nowBoard !== board) || (state !== undefined && nowState !== state) || (assignee !== undefined && nowAssignee !== assignee)) {
+        throw new Error(`YouTrack now says ${nowBoard ?? "no board"} / ${nowState} / ${nowAssignee ?? "unassigned"}`);
     }
 }
 

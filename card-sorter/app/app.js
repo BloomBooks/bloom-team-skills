@@ -53,8 +53,11 @@ function originalColumn(c) {
     }
     // A column of the card's own board comes before an anyBoard column, so a card that has been put
     // on a board shows there even while its State still matches the anyBoard column (Incoming).
-    const fits = (col) => !col.close && !col.later && (col.anyBoard || col.board === c.board) && (col.state == null || col.state === c.state);
-    let i = columns.findIndex((col) => !col.anyBoard && col.asFound && fits(col));
+    // A column that names an assignee comes first of all, and holds only that assignee's cards.
+    const fits = (col) => !col.close && !col.later && (col.anyBoard || col.board === c.board) && (col.state == null || col.state === c.state)
+        && (col.assignee == null || col.assignee === c.assigneeLogin);
+    let i = columns.findIndex((col) => col.assignee && fits(col));
+    if (i < 0) i = columns.findIndex((col) => !col.anyBoard && col.asFound && fits(col));
     if (i < 0) i = columns.findIndex((col) => !col.anyBoard && fits(col));
     if (i < 0) i = columns.findIndex(fits);
     return i < 0 ? 0 : i;
@@ -81,14 +84,14 @@ function proposedColumn(c) {
     const p = c.analysis?.proposal;
     if (!p) return -1;
     const direct = columns.findIndex((col) => col.key === p);
-    if (direct >= 0 && columns[direct].board == null) return direct;
+    if (direct >= 0) return direct;
     const board = data.config.proposalBoards?.[p];
     if (!board) return -1;
     const onBoard = columns.map((col, i) => ({ col, i })).filter((x) => x.col.board === board && !x.col.asFound);
     const sameState = onBoard.find((x) => x.col.state === c.state) ?? onBoard.find((x) => x.col.state == null) ?? onBoard[0];
     return sameState ? sameState.i : -1;
 }
-const proposalShort = { "6.6": "6.6", "6.7": "6.7", "live-with": "Live with", future: "Future", close: "Close" };
+const proposalShort = { "6.6": "6.6", "6.7": "6.7", "live-with": "Live with", future: "Future", close: "Close", greenhouse: "Greenhouse", later: "Later" };
 function proposalLabel(c) {
     const i = proposedColumn(c);
     if (i >= 0) return columns[i].label;
@@ -547,11 +550,16 @@ async function moveCards(cards, colFor) {
     render();
 }
 
-/** What a card's board and state become in YouTrack when it goes to `col`. */
-function fieldsFor(col) {
-    if (col.anyBoard) return { state: col.state };
-    const state = col.state ?? col.newState;
-    return state ? { board: col.board, state } : { board: col.board };
+/**
+ * What a card's board, state and assignee become in YouTrack when it goes to `col`. A column with an
+ * assignee assigns the card; leaving such a column for one without leaves the card unassigned.
+ */
+function fieldsFor(col, c) {
+    const state = col.anyBoard ? col.state : col.state ?? col.newState;
+    const fields = col.anyBoard ? { state } : state ? { board: col.board, state } : { board: col.board };
+    if (col.assignee) fields.assignee = col.assignee;
+    else if (c.assigneeLogin && columns.some((x) => x.assignee === c.assigneeLogin)) fields.assignee = null;
+    return fields;
 }
 
 /**
@@ -568,9 +576,10 @@ async function placeCard(c, to) {
     }
     if (wasLater) setLater(c.id, false);
     if (to === c.originalCol) return wasLater ? { id: c.id, undo: async () => setLater(c.id, true) } : null;
-    const before = { board: c.board, state: c.state };
+    const fields = fieldsFor(col, c);
+    const before = { board: c.board, state: c.state, ...("assignee" in fields ? { assignee: c.assigneeLogin } : {}) };
     preview.set(c.id, to);
-    const ok = await change(c, { kind: "move", ...fieldsFor(col) });
+    const ok = await change(c, { kind: "move", ...fields });
     preview.delete(c.id);
     if (!ok) {
         if (wasLater) setLater(c.id, true);

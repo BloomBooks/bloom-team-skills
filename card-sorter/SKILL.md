@@ -20,6 +20,8 @@ them and closes them, and each change goes to YouTrack at once.
 - `app/`: the page.
 - `analysis-brief.md`: a model brief for the analysis agents, with placeholders for the board's
   facts and the rules that judged the 6.6 split.
+- `incoming-brief.md`: a model brief for triaging the cards in Incoming (most of them filed by
+  Greenhouse workers), whose proposals include handing a card to the Greenhouse to fix.
 
 ## Reopen a board
 
@@ -36,16 +38,23 @@ in step 3 below; it opens the tab.
    Close / done, Come back later). Each column names a Kanban Board value and a State. A column
    with `anyBoard: true` names only a State and holds every card of `pull.project` in that state,
    on any board or none; keep it whenever you write your own columns, so the developer sees what
-   is still waiting in Incoming.
-3. **Start the server** in the background with the PowerShell tool (the Bash sandbox refuses
-   listening sockets): `node <this folder>/server.mjs <dataDir>`. It opens the page in a tab of the
-   default browser by itself, so do not leave that to the developer. Press Refresh, or ask the
+   is still waiting in Incoming. A column with `assignee` (a YouTrack login) also assigns the card:
+   `{ "key": "greenhouse", "board": "Bloom 6.6", "state": "Ready For Work", "assignee":
+   "Greenhouse_Worker" }` hands a card to the Greenhouse's "Normal Cards" order, whose query is
+   `Assignee: Greenhouse_Worker State: Incoming, {Ready For Work}`. A column's `key` that equals an
+   analysis `proposal` is that proposal's column.
+3. **Start the server** in a process of its own, with the PowerShell tool (the Bash sandbox refuses
+   listening sockets): `Start-Process node -ArgumentList '<this folder>/server.mjs','<dataDir>'
+   -WindowStyle Hidden`. A command run with the tool's `run_in_background` is stopped at its time
+   limit (30 minutes unless you pass a longer one), which ends the server while the developer is
+   still sorting. It opens the page in a tab of the default browser by itself, so do not leave that
+   to the developer. Press Refresh, or ask the
    developer to, to pull the cards in.
 4. **Add the context** the analysis reads, in `raw/`: `prs-<repo>.json` from
    `gh pr list --repo BloomBooks/<repo> --state all --limit 300 --json number,title,headRefName,state,isDraft,url,updatedAt`
    and `branches-<repo>.txt` from `git ls-remote --heads`, for the repos the cards touch.
-5. **Analyze the cards.** Write a brief for this board from `analysis-brief.md`, with the
-   developer's own rules for judging cards. Split the cards into batches of about 30 and give each
+5. **Analyze the cards.** Write a brief for this board from `analysis-brief.md` (or
+   `incoming-brief.md` for Incoming), with the developer's own rules for judging cards. Split the cards into batches of about 30 and give each
    batch to a subagent that writes `analysis/part-<n>.json`. The page reloads as each part lands.
    Every card has an analysis when you are done.
 

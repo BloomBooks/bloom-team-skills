@@ -13,11 +13,11 @@ card.>
 
 ## Inputs (read-only; never query YouTrack or change any card)
 
-- `<dataDir>awyoutrack.json`: `cards[]`, each with description, custom fields (State, Type,
+- `<dataDir>/raw/youtrack.json`: `cards[]`, each with description, custom fields (State, Type,
   Assignee, ...), tags, links to other cards, attachments, and comments.
-- `<dataDir>awprs-<repo>.json`: recent PRs of each repo (title, headRefName, state, url). A PR
+- `<dataDir>/raw/prs-<repo>.json`: recent PRs of each repo (title, headRefName, state, url). A PR
   or branch belongs to a card when its title or branch name contains the card id.
-- `<dataDir>awranches-<repo>.txt`: remote branch names.
+- `<dataDir>/raw/branches-<repo>.txt`: remote branch names.
 - <The roadmap rows for <release> and <next release>, if saved to a file.>
 - The code: `<worktree>` is BloomDesktop on the branch where <release> is built. Read it to
   judge size, risk, and whether a bug is already fixed (`git -C <worktree> log --oneline
