@@ -484,7 +484,8 @@ function renderStandup(days, tasks) {
     const before = met ? part(day, true) : [];
     return el("div", { class: "day" },
       el("h3", {}, dayName(day.date)),
-      !after.length && !before.length ? el("p", { class: "nothing" }, "Nothing recorded.") : null,
+      // A day the gather could not read is not known to be empty.
+      !after.length && !before.length && !unavailable.standup ? el("p", { class: "nothing" }, "Nothing recorded.") : null,
       ...after,
       before.length ? el("div", { class: "standup-line" }, el("span", {}, meetingLabel)) : null,
       before.length ? el("div", { class: "before-standup" }, ...before) : null);
