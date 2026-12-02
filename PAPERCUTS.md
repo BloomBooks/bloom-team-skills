@@ -8,6 +8,12 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
 - **Idea:** Wait for `completed` (or an explicit failure status), not for "not running", and treat a job with no `versions` as still pending.
 - **Context:** bloom-table PR #11, Claude Opus 5.5 from John Thomson's machine during preflight.
 
+## 2026-12-02 — Preflight's PR-link dedup check matches any PR link on the card
+
+- **Cut:** Phase 3 says to check `grep -i "github.com.*pull"` against the card's comments before posting `PR: <url>`. On BL-17169 an earlier comment mentioned a different PR (#8637) in passing, so the check said "already linked" and the new PR would never have been linked on the card. Posting it by hand then put the link on twice: a comment POST without `fields=` returns no `text`, so a `grep -c text` on the response looked like a failure and was retried.
+- **Idea:** Have the check match the PR's own URL (`pull/<n>`), and note in `youtrack-api` that a comment POST should ask for `fields=id` so the response shows whether it worked.
+- **Context:** BloomDesktop BL-17169, PR #8927; Claude Opus 5.5 from Steve McConnel's machine during preflight.
+
 ## 2026-12-02 — `record.mjs --check` fails after the squash that `request-peer-review` itself makes
 
 - **Cut:** On a branch with master merged in, `record.mjs --check` passed in Step 1, then failed ("no walkaround has read this code") right after Step 2's squash, although `git diff <old> HEAD` was empty. The check excuses a base merge only when it sees the merge commit, and the squash (`reset --soft` to the merge base) removes that commit, so master's changes look like unreviewed edits. Every squashed branch that had master merged in will hit this.
