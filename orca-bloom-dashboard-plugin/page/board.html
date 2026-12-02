@@ -310,9 +310,13 @@ function claimButton(pr, claim) {
     : ["Take back the review request you added for yourself on GitHub, so the PR is up for grabs again", "Unclaim"];
   return action("orca claim", title, text, () => act({ action: claim ? "claim" : "unclaim", pr }, `Couldn't ${text.toLowerCase()} the review`), "claim:" + pr);
 }
-// The GitHub avatar of the person who opened a PR (a GitHub login), with their login as its tip.
-function authorAvatar(login) {
-  return el("img", { class: "avatar", src: `https://github.com/${encodeURIComponent(login)}.png?size=40`, alt: "", title: "PR by " + login, width: "20", height: "20" });
+// The GitHub avatar of the person who opened a PR (a GitHub login), with their login as its tip. A
+// PR that a Greenhouse worker opened (byWorker) comes from its owner's account, so it shows the
+// worker's avatar, with the owner named in the tip.
+function authorAvatar(login, byWorker) {
+  return byWorker
+    ? el("img", { class: "avatar worker", src: "icons/greenhouse-worker.svg", alt: "", title: `PR by a Greenhouse worker on ${login}'s machine`, width: "20", height: "20" })
+    : el("img", { class: "avatar", src: `https://github.com/${encodeURIComponent(login)}.png?size=40`, alt: "", title: "PR by " + login, width: "20", height: "20" });
 }
 // One line of a list: the card's title and State, its id (a PR that names no card links the PR
 // itself, a repo's line its commits), its PR at the far right, and, when given, a time. A line
@@ -330,7 +334,7 @@ function lineItem(f, time, timeTitle, end = null) {
     el("span", { class: "title", title: f.summary }, f.summary),
     el("span", { class: "id" }, stateIcon(f.state), !f.url ? f.id : isPr ? markMerged(toned(f.url, f.id, PR_TONE[prState]), prState) : toned(f.url, f.id, CARD_TONE[f.state])),
     // A PR back with you to review carries Reviewable's rabbit too.
-    f.pr && !isPr ? el("span", { class: "id pr-by" }, f.author ? authorAvatar(f.author) : null, REVIEW_NEXT.has(f.followUp) ? prLinks(f.pr, PR_TONE[prState]) : markMerged(toned(f.pr, "PR " + f.pr.split("/").pop(), PR_TONE[prState]), prState)) : null,
+    f.pr && !isPr ? el("span", { class: "id pr-by" }, f.author ? authorAvatar(f.author, f.byWorker) : null, REVIEW_NEXT.has(f.followUp) ? prLinks(f.pr, PR_TONE[prState]) : markMerged(toned(f.pr, "PR " + f.pr.split("/").pop(), PR_TONE[prState]), prState)) : null,
     prSize({ prAdditions: f.additions, prDeletions: f.deletions }),
     time ? el("span", { class: "when", title: timeTitle + " " + new Date(time).toLocaleString() }, localTime(time)) : null,
     end);

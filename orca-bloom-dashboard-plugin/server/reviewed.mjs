@@ -36,6 +36,10 @@ const READY_FOR_REVIEW = "Ready For Code Review";
 // The attribution line an agent puts at the start of what it posts as the developer.
 const AGENT_POST = /^\s*\[Claude\b[^\]]*\]/;
 const login = u => (u?.login || "").toLowerCase();
+/** Whether a Greenhouse worker opened the PR with this title. A worker opens its PRs from its
+ * owner's GitHub account, so the PR's author is a person; the bots/greenhouse-worker/SOUL.md of the
+ * greenhouse repository has it start every PR title with "🐝 ". */
+export const byGreenhouseWorker = title => (title || "").startsWith("🐝");
 
 function gh(args) {
   try {
@@ -86,7 +90,7 @@ export function prFacts(pr, me) {
   return {
     url: pr.url, repo: pr.repository?.name || "", number: pr.number, title: pr.title,
     cards: [...new Set((pr.title.match(CARDS) || pr.headRefName.match(CARDS) || []).map(c => c.toUpperCase()))],
-    author, draft: !!pr.isDraft, merged: !!pr.merged, closed: !!pr.closed,
+    author, byWorker: byGreenhouseWorker(pr.title), draft: !!pr.isDraft, merged: !!pr.merged, closed: !!pr.closed,
     mergedAt: pr.mergedAt || "", mergedBy: login(pr.mergedBy), openedAt: pr.createdAt || "",
     requested: (pr.reviewRequests?.nodes || []).map(n => login(n.requestedReviewer)).filter(Boolean),
     people, mine: people[me]?.at || [], authorAt: theirs.at(-1) || "",
@@ -147,10 +151,21 @@ export function cardPrs(ids, me) {
 }
 
 // Runs GraphQL queries that are each "alias: field { ... }", 25 to a request, and returns
-// { alias: result }.
-export function graphqlBatches(parts) {
+// { alias: result }. GitHub answers 502 or 504 when a request takes it too long, which 25 card
+// searches with their PRs' comments and reviews can, so such a request is asked again in halves.
+export function graphqlBatches(parts, ask = query => gh(["api", "graphql", "-f", "query=" + query])) {
   const data = {};
-  for (let k = 0; k < parts.length; k += 25) Object.assign(data, gh(["api", "graphql", "-f", "query={" + parts.slice(k, k + 25).join("\n") + "}"]).data || {});
+  const run = batch => {
+    try {
+      Object.assign(data, ask("{" + batch.join("\n") + "}").data || {});
+    } catch (e) {
+      if (batch.length === 1 || !/HTTP 50[24]/.test(e.message)) throw e;
+      const half = Math.ceil(batch.length / 2);
+      run(batch.slice(0, half));
+      run(batch.slice(half));
+    }
+  };
+  for (let k = 0; k < parts.length; k += 25) run(parts.slice(k, k + 25));
   return data;
 }
 
@@ -236,7 +251,7 @@ export function backForReview(reviewed, githubLogin) {
     const prs = found.filter(p => p.cards.includes(id));
     const commentedAt = prs.flatMap(p => p.mine).sort().at(-1) || card.commentedAt;
     for (const f of cardFollowUps(prs, me)) {
-      out.push({ id, url: card.url, summary: card.summary, state: card.state, pr: f.pr.url, author: f.pr.author, additions: f.pr.additions, deletions: f.pr.deletions, merged: f.pr.merged, commentedAt, followUp: f.followUp });
+      out.push({ id, url: card.url, summary: card.summary, state: card.state, pr: f.pr.url, author: f.pr.author, byWorker: f.pr.byWorker, additions: f.pr.additions, deletions: f.pr.deletions, merged: f.pr.merged, commentedAt, followUp: f.followUp });
     }
   });
   const rank = { responded: 0, new: 1, forgot: 2, merged: 2 };

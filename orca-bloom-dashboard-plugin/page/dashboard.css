@@ -225,6 +225,7 @@ ul.lines button.claim { flex: none; font-size: 12px; }
 ul.lines li.fu-claimed .fu { color: var(--accent); }
 ul.lines .pr-by { display: inline-flex; align-items: center; gap: 5px; }
 ul.lines .avatar { flex: none; width: 20px; height: 20px; border-radius: 50%; background: var(--line); }
+ul.lines .avatar.worker { border-radius: 0; background: none; }
 /* Card and PR link colours, everywhere on the page: green is work for the developer to do, blue
    is ready for review, purple is presumed done; a card or PR in any other state is plain. */
 a.st-plain { color: var(--fg); }

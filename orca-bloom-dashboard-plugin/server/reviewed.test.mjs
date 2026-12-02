@@ -1,7 +1,7 @@
 // Tests for the rules of "Back with you for review" in reviewed.mjs. Run: node --test "orca-bloom-dashboard-plugin/**/*.test.mjs"
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cardFollowUps, cardReviewers, isAssignee, prFacts } from "./reviewed.mjs";
+import { cardFollowUps, cardReviewers, graphqlBatches, isAssignee, prFacts } from "./reviewed.mjs";
 import { grabbable } from "./up-for-grabs.mjs";
 
 const ME = "johnthomson";
@@ -67,6 +67,15 @@ test("prFacts: the developer's own comments without an agent's, the author's lat
   assert.equal(f.authorAt, "2026-10-12T12:00:00.000Z");
   assert.equal(f.mergedBy, "stephenmcconnel");
   assert.deepEqual(f.requested, [ME]);
+  assert.equal(f.byWorker, false);
+});
+
+test("prFacts: a PR whose title starts with a bee was opened by a Greenhouse worker", () => {
+  const none = { nodes: [] };
+  const f = prFacts({ url: "u", number: 8, title: "🐝 BL-17001 Fix it", headRefName: "BL-17001-fix", author: { login: "hatton" },
+    comments: none, reviews: none, commits: none }, ME);
+  assert.equal(f.byWorker, true);
+  assert.equal(f.author, "hatton");
 });
 
 // The rule both lists share: who a card's reviewers are.
@@ -127,4 +136,20 @@ test("grabbable: not the developer's own card, nor a draft, nor a PR that asks s
   assert.deepEqual(grabs([pr(1, { people: {}, draft: true })]), []);
   assert.deepEqual(grabs([pr(1, { people: {}, requested: ["stephenmcconnel"] })]), []);
   assert.deepEqual(grabs([pr(1, { people: {}, requested: [ME] })]), [1]);
+});
+
+test("graphqlBatches asks again in halves when GitHub times out, and gives up on any other error", () => {
+  const parts = Array.from({ length: 30 }, (_, k) => `a${k}: x`);
+  const sizes = [];
+  // GitHub times out on more than 10 parts in one request.
+  const ask = query => {
+    const aliases = query.match(/a\d+/g);
+    sizes.push(aliases.length);
+    if (aliases.length > 10) throw new Error("gh api graphql failed: gh: HTTP 502");
+    return { data: Object.fromEntries(aliases.map(a => [a, a])) };
+  };
+  const data = graphqlBatches(parts, ask);
+  assert.equal(Object.keys(data).length, 30);
+  assert.deepEqual(sizes, [25, 13, 7, 6, 12, 6, 6, 5]);
+  assert.throws(() => graphqlBatches(parts, () => { throw new Error("gh api graphql failed: gh: HTTP 401"); }), /401/);
 });
