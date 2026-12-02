@@ -64,12 +64,9 @@ overwrites an existing link or touches skills that aren't part of this repo.
    `~/.claude/greenhouse-repo`, which nobody edits. Reach it through the developer's `gh` login,
    since plain `git` may have no GitHub credentials:
    - When that folder is missing, `gh repo clone BloomBooks/greenhouse ~/.claude/greenhouse-repo`;
-     then, and every other time, `git -c credential.helper= -c "credential.helper=!gh auth
-     git-credential" -C ~/.claude/greenhouse-repo fetch origin deployed` and `git -C
-     ~/.claude/greenhouse-repo merge --ff-only FETCH_HEAD`. The worker installs from the
-     `deployed` branch, which moves only after the Greenhouse server has that commit, never from
-     master. When `gh` is not logged in, tell the developer to run `gh auth login` and skip the
-     rest of this step.
+     otherwise `git -c credential.helper= -c "credential.helper=!gh auth git-credential" -C
+     ~/.claude/greenhouse-repo pull --ff-only`. When `gh` is not logged in, tell the developer to
+     run `gh auth login` and skip the rest of this step.
    - Run `node ~/.claude/greenhouse-repo/bots/install.mjs greenhouse-worker` and act on its exit code:
      - **0**: installed. Pass on each line of its output that starts with `Next:`, with any path in
        it in full. On the first install there are two: set the bot's avatar in Orca's bot settings
