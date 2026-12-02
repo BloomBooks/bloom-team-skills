@@ -2,6 +2,12 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
 
 ---
 
+## 2026-12-02 — devin-review's poll loop takes a `pending` job as finished
+
+- **Cut:** The sample loop in `devin-review` §2b treats any status other than `running` as terminal. A job for a new head sha can sit in `pending` with no `versions` at all, so the loop broke out at once, fetched `job-result/<id>/null` (`{"detail":"Version null not found"}`) and reported a finished review with no findings.
+- **Idea:** Wait for `completed` (or an explicit failure status), not for "not running", and treat a job with no `versions` as still pending.
+- **Context:** bloom-table PR #11, Claude Opus 5.5 from John Thomson's machine during preflight.
+
 ## 2026-12-02 — `record.mjs --check` fails after the squash that `request-peer-review` itself makes
 
 - **Cut:** On a branch with master merged in, `record.mjs --check` passed in Step 1, then failed ("no walkaround has read this code") right after Step 2's squash, although `git diff <old> HEAD` was empty. The check excuses a base merge only when it sees the merge commit, and the squash (`reset --soft` to the merge base) removes that commit, so master's changes look like unreviewed edits. Every squashed branch that had master merged in will hit this.
