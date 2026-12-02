@@ -36,6 +36,18 @@ web service* — PR titles/bodies, YouTrack comments, GitHub review replies, Mar
 ordinary `[text](url)` Markdown is correct and preferred, because GitHub and YouTrack render it
 as a real link.
 
+## Write each event in the tense of when it happens
+
+A thing that is still to come takes "will": "PR 8661 will close when PR 1 opens." A thing that
+has happened takes the past tense: "the build failed", "Devin found two bugs". The present tense
+is for what is true now or always, such as how code behaves ("`ownMatches` returns the box's own
+sentences") or a constraint stated in a comment. An event written in the present tense leaves the
+reader unable to tell whether it has happened yet.
+
+This holds wherever a developer reads the text: chat replies, PR descriptions, tracker comments,
+and strings that you write into code, such as dashboard rows, UI labels, and log or error
+messages.
+
 ## Attribution — tag anything you post under a developer's identity
 
 Whenever you post or send something that appears under a developer's identity — a GitHub PR
