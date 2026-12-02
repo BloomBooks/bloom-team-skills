@@ -252,6 +252,7 @@ a.reviewable svg, .rv-icon svg { width: 15px; height: 15px; fill: none; stroke: 
 .day { margin-bottom: 14px; }
 .day h3 { margin: 0 0 6px; font-size: 14px; font-weight: 600; color: var(--fg); }
 .day p.nothing { margin: 0; font-size: 13px; color: var(--muted); }
+p.unreadable { margin: 4px 0 8px; font-size: 13px; color: var(--you); }
 .day h4 { margin: 8px 0 4px; font-size: 12px; font-weight: 600; letter-spacing: 0.03em; text-transform: uppercase; color: var(--muted); }
 /* History's to-do items: a box for a new one, then each item with a checkbox and a delete button. */
 .task-form { display: flex; gap: 8px; margin: 0 0 14px; width: 100%; max-width: 520px; justify-self: end; }

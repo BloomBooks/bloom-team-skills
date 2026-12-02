@@ -79,7 +79,9 @@ function gh(args) {
   } catch (e) {
     // GraphQL with a PR it cannot see exits non-zero but still prints the data it found.
     const text = String(e.stdout || "");
-    if (text.includes("{")) return JSON.parse(text);
+    // Anything else it prints, such as GitHub's refusal of a search, is the error, not the result.
+    const partial = text.includes("{") ? JSON.parse(text) : null;
+    if (partial?.data) return partial;
     throw new Error(`gh ${args.slice(0, 2).join(" ")} failed: ` + String(e.stderr || e.message).split("\n")[0]);
   }
 }

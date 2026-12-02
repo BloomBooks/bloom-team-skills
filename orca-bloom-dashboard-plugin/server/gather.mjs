@@ -31,6 +31,15 @@ function run(cmd, args, { raw = false, ...opts } = {}) {
     return null;
   }
 }
+/**
+ * Why a list could not be read, in words for the dashboard's reader: GitHub's limit on how fast
+ * this machine may search is named, since it clears by itself within minutes; anything else is
+ * the error's first line.
+ */
+export function unreadableReason(e) {
+  const text = String(e?.stderr || e?.message || e);
+  return /rate limit/i.test(text) ? "GitHub is limiting how fast this machine may search; that usually clears within a few minutes" : text.split("\n")[0];
+}
 // The server logs the line that starts "Error:" when a gather fails, so the message says what to check.
 async function orca(...args) {
   try {
@@ -143,7 +152,7 @@ export async function gatherCard(id, repos) {
 
 /**
  * Gathers the facts and returns them: { gatheredAt, core, board, boardActivity, boards, cards, worktrees,
- * prs, reviewRequests, standup, backForReview, upForGrabs, staleWorktrees }. `board` as on the command line;
+ * prs, reviewRequests, standup, backForReview, upForGrabs, staleWorktrees, unavailable }. `board` as on the command line;
  * `core` leaves out the last four and each worktree's git state, which makes it one YouTrack
  * query, one `orca worktree list`, one `gh pr list` per repo and one GitHub search. Throws when Orca, YouTrack or GitHub cannot
  * be read: a failed read is an error, never an empty list.
@@ -230,9 +239,13 @@ export async function gather({ board: boardArg = null, core = false } = {}) {
 
   // The open PRs that ask the developer for a review, from every board and repo
   // (review-requests.mjs). null when GitHub would not give them, so the page keeps no stale list.
+  // unavailable says, for each list that could not be read in full, why, so that the page says so
+  // instead of looking empty: { reviewRequests, backForReview, upForGrabs, standup, staleWorktrees }.
+  const unavailable = {};
+  const cannot = (key, what, e) => { unavailable[key] = unreadableReason(e); console.warn(`could not ${what}: ${unavailable[key]}`); };
   let reviewRequests = null;
   try { reviewRequests = requestsFor(dev.github); }
-  catch (e) { console.warn("could not list the review requests: " + String(e.stderr || e.message).split("\n")[0]); }
+  catch (e) { cannot("reviewRequests", "list the review requests", e); }
 
   // board is null when every board was kept; boardActivity is set only when the board was chosen
   // by currentVersionBoard.
@@ -241,31 +254,32 @@ export async function gather({ board: boardArg = null, core = false } = {}) {
   // PRs: backForReview. null when GitHub or YouTrack would not give them, so the page keeps no stale
   // list and the rest of the gather still counts.
   let reviewed = null;
+  // History's Reviewed lines come from the same list, so without it History is not whole either.
   if (!core) try { reviewed = await reviewedCards(yt, dev.github, dev.youtrack.login); }
-  catch (e) { console.warn("could not list reviewed cards: " + e.message); }
+  catch (e) { cannot("backForReview", "list reviewed cards", e); unavailable.standup = unavailable.backForReview; }
   let backForReview = null;
   if (reviewed) {
     try { backForReview = cardsBackForReview(reviewed, dev.github); }
-    catch (e) { console.warn("could not judge the reviewed cards' PRs: " + e.message); }
+    catch (e) { cannot("backForReview", "judge the reviewed cards' PRs", e); }
   }
   // The cards in Ready For Code Review on the board that nobody reviews yet (up-for-grabs.mjs);
   // null in the same way.
   let upForGrabs = null;
   if (!core) try { upForGrabs = await grabsOnBoard(yt, board, dev.github, dev.youtrack.login); }
-  catch (e) { console.warn("could not list the cards up for grabs: " + e.message); }
+  catch (e) { cannot("upForGrabs", "list the cards up for grabs", e); }
   // What the developer did on their most recent working days, from every board (standup.mjs);
   // null in the same way.
   let standup = null;
   if (!core) try {
     standup = await standupDays({ yt, githubLogin: dev.github, youtrackLogin: dev.youtrack.login, gitName: dev.git, worktrees, repos: teamRepos((await orca("repo", "list")).repos), reviewed: reviewed || [] });
-  } catch (e) { console.warn("could not list the standup days: " + e.message); }
+  } catch (e) { cannot("standup", "list the standup days", e); }
 
   // The worktrees whose card is resolved, from every board, with the signs of work left in each
   // (stale-worktrees.mjs); the page's last section offers to remove them. null when GitHub would not
   // say, so the page offers none on facts it could not check.
   let staleWorktrees = null;
   if (!core) try { staleWorktrees = await listStaleWorktrees(); }
-  catch (e) { console.warn("could not list the worktrees of resolved cards: " + e.message); }
+  catch (e) { cannot("staleWorktrees", "list the worktrees of resolved cards", e); }
 
   async function listStaleWorktrees() {
     const execFileP = promisify(execFile);
@@ -302,7 +316,7 @@ export async function gather({ board: boardArg = null, core = false } = {}) {
     return list.sort((a, b) => a.warnings.length - b.warnings.length || a.card.localeCompare(b.card, undefined, { numeric: true }));
   }
 
-return { gatheredAt: new Date().toISOString(), core, board, boardActivity, boards, cards: kept, reviewRequests, standup, backForReview, upForGrabs, staleWorktrees, worktrees: worktrees.filter(w => onBoard(w.card)), prs: prs.filter(p => onBoard(p.card)) };
+return { gatheredAt: new Date().toISOString(), core, board, boardActivity, boards, cards: kept, reviewRequests, standup, backForReview, upForGrabs, staleWorktrees, unavailable, worktrees: worktrees.filter(w => onBoard(w.card)), prs: prs.filter(p => onBoard(p.card)) };
 }
 
 if (isMain(import.meta.url)) {

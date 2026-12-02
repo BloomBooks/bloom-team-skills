@@ -222,6 +222,7 @@ function show(state) {
   checkedAt = state.checkedAt; gathering = state.gathering;
   showChecked();
   renderDeciders(state.deciders);
+  unavailable = state.unavailable || {};
   renderRequests(state.reviewRequests);
   render(state.rows);
   renderInReview(state.inReview);
@@ -339,6 +340,17 @@ function lineItem(f, time, timeTitle, end = null) {
     time ? el("span", { class: "when", title: timeTitle + " " + new Date(time).toLocaleString() }, localTime(time)) : null,
     end);
 }
+// Why each list could not be read in full, from the latest gather: { reviewRequests,
+// backForReview, upForGrabs, standup, staleWorktrees } (gather.mjs).
+let unavailable = {};
+// Puts the reason a list could not be read in full just above `list`, or takes an old one away,
+// and returns whether it did, so that a section with such a note shows even with no lines.
+function showUnreadable(list, reason) {
+  const old = list.previousElementSibling;
+  if (old?.classList.contains("unreadable")) old.remove();
+  if (reason) list.before(el("p", { class: "unreadable", role: "status" }, `Couldn't read all of this list: ${reason}. The next refresh will try again.`));
+  return !!reason;
+}
 // The PRs that ask for the developer's review (review-requests.mjs). A PR that names no card shows
 // its repo and number as plain text, so that its PR link carries Reviewable's rabbit like the rest.
 let requestedPrs = new Set();
@@ -347,20 +359,20 @@ function renderRequests(items) {
   const ul = document.getElementById("requests-list");
   ul.replaceChildren(...(items || []).map(f => lineItem({ ...f, url: f.url === f.pr ? null : f.url, followUp: f.claimed ? "claimed" : "requested", summary: f.summary + (f.draft ? " (draft)" : "") },
     f.openedAt, `Opened by ${f.author}`, f.claimed ? claimButton(f.pr, false) : null)));
-  document.getElementById("requests").hidden = !ul.childNodes.length;
+  document.getElementById("requests").hidden = !showUnreadable(ul, unavailable.reviewRequests) && !ul.childNodes.length;
 }
 // A PR that asks for the developer's review is listed only under "Review Requested".
 function renderBack(items) {
   const ul = document.getElementById("back-list");
   ul.replaceChildren(...(items || []).filter(f => !requestedPrs.has(f.pr)).map(f => lineItem(f, f.commentedAt, "You last commented")));
-  document.getElementById("back").hidden = !ul.childNodes.length;
+  document.getElementById("back").hidden = !showUnreadable(ul, unavailable.backForReview) && !ul.childNodes.length;
 }
 // The cards nobody reviews yet (up-for-grabs.mjs); one that asks for the developer's review is
 // listed only under "Review Requested".
 function renderGrabs(items) {
   const ul = document.getElementById("grabs-list");
   ul.replaceChildren(...(items || []).filter(f => !requestedPrs.has(f.pr)).map(f => lineItem({ ...f, followUp: "grab" }, f.readyAt, `By ${f.author}; in Ready For Code Review since`, claimButton(f.pr, true))));
-  document.getElementById("grabs").hidden = !ul.childNodes.length;
+  document.getElementById("grabs").hidden = !showUnreadable(ul, unavailable.upForGrabs) && !ul.childNodes.length;
 }
 // A History day's heading: "Today", the weekday within the last week ("Friday"), or the weekday
 // and date before that ("Thursday, Oct 29").
@@ -464,6 +476,7 @@ function renderStandup(days, tasks) {
   };
   const meetingLabel = "stand-up " + meeting.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   const box = document.getElementById("standup-days");
+  showUnreadable(box, unavailable.standup);
   box.replaceChildren(...shown.map(day => {
     // Today's stand-up has not happened yet: everything so far goes in the report.
     const met = day.date !== today || !early(now);
@@ -486,7 +499,8 @@ document.getElementById("task-form").addEventListener("submit", async e => {
 
 // The worktrees of resolved cards (stale-worktrees.mjs): each card's State, id and title, the
 // worktree's folder (opens in VS Code), its merged PR, a Remove button, and under them in amber
-// any signs that work is left there. null (the gather could not check GitHub) hides the section.
+// any signs that work is left there. null (the gather could not check GitHub) shows only the
+// reason, under the heading.
 // The service redraws the list every few seconds, so the warnings expanded and the worktrees
 // being removed are kept here, by path.
 let lastStale = null;
@@ -507,7 +521,7 @@ function renderStale(items) {
         remove),
       w.warnings.length ? el("ul", { class: "warnings" }, ...w.warnings.map(x => warningItem(w, x))) : null);
   }));
-  document.getElementById("stale").hidden = !ul.childNodes.length;
+  document.getElementById("stale").hidden = !showUnreadable(ul, unavailable.staleWorktrees) && !ul.childNodes.length;
 }
 // One warning: its text (a link when it is about a PR), a Show in Orca button when the worktree's
 // use in Orca is the worry, and its details (files or commits, each opening in VS Code) in a list
