@@ -2,6 +2,12 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
 
 ---
 
+## 2026-12-02 — `yt` paths with `&` are split by a shell, so `$top` never arrives
+
+- **Cut:** In `node ~/.claude/skills/bloom-services/tools.mjs youtrack "/agiles/89-5/sprints?fields=id,name,archived&\=200"`, everything after the `&` is run as a separate command (`'' is not recognized as an internal or external command`, also with `%24top`). Without `\` YouTrack returns only the first 42 sprints, so a current board such as "Bloom 6.6" looks absent. `youtrack-api` and `youtrack-create-issue` both show paths like that one. Writing `^&` instead of `&` (cmd's escape) works.
+- **Idea:** Have the youtrack command pass the path to its HTTP call without going through a shell (or escape it), and until then note `^&` in `youtrack-api`'s Access section.
+- **Context:** BloomDesktop BL-17215, creating follow-up card BL-17281; Claude Opus 5.5 from Steve McConnel's machine during youtrack-create-issue.
+
 ## 2026-12-01 — The report-chip patch's `clone` + `commit -am` can commit case-collided files
 
 - **Cut:** `before-merge-or-peer-review.md`'s "Correcting the published preflight report's PR-state chip" clones `dev-process-artifacts` and runs `git commit -am`. On Windows the clone warns that `deciders/BloomDesktop-BL-16741-…` / `bloomdesktop-BL-16741-…` (and the BL-16822 pair) collided, and one of each pair shows as modified, so `-a` can commit one file's content over the other. This time the commit held only the report (checked afterwards), but nothing in the procedure guards it. `dev-process-artifacts.md` already says to use the contents API for exactly this case.
