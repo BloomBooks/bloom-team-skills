@@ -115,6 +115,9 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
   usual reservations, or have the test script check the excluded ranges first. Meanwhile, a
   temporary config that copies the browser project with `api: { port: 63360 }` runs them.
 - **Context:** BL-17020 undo, the whole-suite run before adding commits to PR 8484.
+- seen again 2026-12-02 (merging master into PR 8609, BL-17110): the excluded range is now
+  63301-63400, which still holds 63315. Adding `api: { port: 51735 }` to the browser block of
+  `vite.config.mts` for the one run, then reverting it, ran them.
 
 ## 2026-11-10 — The reviewable CLI hangs from an agent's Bash call unless stdin is closed
 
