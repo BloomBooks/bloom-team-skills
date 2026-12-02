@@ -2,6 +2,12 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
 
 ---
 
+## 2026-12-02 — `record.mjs --check` fails after the squash that `request-peer-review` itself makes
+
+- **Cut:** On a branch with master merged in, `record.mjs --check` passed in Step 1, then failed ("no walkaround has read this code") right after Step 2's squash, although `git diff <old> HEAD` was empty. The check excuses a base merge only when it sees the merge commit, and the squash (`reset --soft` to the merge base) removes that commit, so master's changes look like unreviewed edits. Every squashed branch that had master merged in will hit this.
+- **Idea:** Have `--check` compare trees, not history: pass when the recorded tree, merged with the current base, gives the current tree (or when HEAD's tree equals a tree that passed). Until then, `before-merge-or-peer-review.md` could say the check is run before Step 2 only.
+- **Context:** BloomDesktop BL-17215, PR #8903; Claude Opus 5.5 from Steve McConnel's machine during request-peer-review.
+
 ## 2026-12-02 — `yt` paths with `&` are split by a shell, so `$top` never arrives
 
 - **Cut:** In `node ~/.claude/skills/bloom-services/tools.mjs youtrack "/agiles/89-5/sprints?fields=id,name,archived&$top=200"`, everything after the `&` is run as a separate command (`'$top' is not recognized as an internal or external command`, also with `%24top`). Without `$top` YouTrack returns only the first 42 sprints, so a current board such as "Bloom 6.6" looks absent. `youtrack-api` and `youtrack-create-issue` both show paths like that one. Writing `^&` instead of `&` (cmd's escape) works.
