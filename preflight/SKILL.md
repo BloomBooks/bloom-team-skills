@@ -661,7 +661,9 @@ Everything is already committed in Phase 2; this phase only pushes and opens the
   above it to the base branch and the chain can no longer be walked, so a number already in a
   title is the record: keep it, and change only `<total>` if the stack has grown. When this run
   creates or renumbers a PR, check the other PRs in the stack and fix any whose number or total
-  is now wrong (`gh pr edit <n> --title`). A PR that is not stacked gets no number.
+  is now wrong (`gh pr edit <n> --title`). A PR in a one-at-a-time sequence keeps the
+  `(<n>/<total>)` that `one-at-a-time-pr-sequence` gave it, exactly in that form. Any other PR that
+  is not stacked gets no number.
 - **In a stack, look for an open PR the stack replaced.** List the ticket's open PRs
   (`gh pr list --search "<TICKET>" --state open`). Any that is not in the stack is probably the
   single PR the work was split from, and a reviewer following an old card link will review it
