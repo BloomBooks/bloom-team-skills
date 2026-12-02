@@ -58,6 +58,13 @@ bullets, one per coherent *group* of changes — "the path is now normalized at 
 every caller passes through", not "edited ProjectContext.cs". A PR that is both (a feature that
 also fixes a bug it ran into) leads with its main purpose and mentions the fix as one bullet.
 
+**Each bullet of the last part says what the base branch does and what the PR will do**, in one
+sentence each: "On master, page load moves the cells' text boxes out of the table. With this PR,
+page load will reorder only the group's own text boxes." A bullet for something new says that it
+is new. A reviewer jumps to one bullet and reads only that one, so its "before" belongs in the
+bullet even when the Problem or Purpose above already gives it (see "Write each paragraph for a
+reader who starts there" in `TEAM-AGENTS.md`).
+
 **A PR that fixes several separate problems** (or adds several separate things, each with its own
 purpose) tells each one's story in full before starting the next: that problem, its cause, its fix.
 It does not gather all the problems into one Problem section and all the causes into one Cause
@@ -67,7 +74,7 @@ each could have been its own ticket: different symptoms with different causes. O
 several symptoms, or a fix that took several changes, is still one problem.
 
 **Keep it short, and keep it in behavior terms.** The parts together should fit on one screen —
-roughly 150–250 words, or about 100–150 words per problem when there are several. Someone who knows nothing about the branch should finish it knowing what
+roughly 200–400 words, or about 150–250 words per problem when there are several. Someone who knows nothing about the branch should finish it knowing what
 the PR is for and what it does. Say "opening a collection whose name ends in a period", not
 "`GetRealSettingsPath` now calls `GetPathAsOnDisk`". Name symbols only where a reviewer needs
 them to find the code.
@@ -76,8 +83,9 @@ them to find the code.
 narrative from the **current full diff** (`git diff origin/<base>...HEAD`) and the problem
 statement, and update it to describe the PR **as it now stands**. This run's fixes get folded
 into the fix summary where they changed what the PR does; they are not appended as a running
-log. If a later commit reversed what an earlier one did, the narrative says only what is true
-now. The narrative is the one part of the report that is cumulative — everything else is a
+log. The narrative compares the base branch with the branch as it stands, never one commit with
+another: if a later commit reversed or replaced what an earlier one did, the narrative gives only
+the result. The narrative is the one part of the report that is cumulative — everything else is a
 snapshot.
 
 **Where to get it**, cheapest first: the ticket/card (the problem), the PR description an
