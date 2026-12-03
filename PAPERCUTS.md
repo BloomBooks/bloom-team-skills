@@ -52,6 +52,7 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
 - **Cut:** On a decider report built by `build-form.mjs`, the chip sits in JSON-escaped page data (`data-pr-state=\"draft\"`). `patch-report-chip.mjs` matches only `data-pr-state="[a-z]+"`, so it rewrote the label to "Ready for review" and left the attribute at `draft`, while printing `patched`.
 - **Idea:** Match an optional backslash before each quote (`data-pr-state=\\?"[a-z]+\\?"`) and keep it in the replacement; have the script fail when the attribute it expected to change is unchanged.
 - **Context:** request-peer-review on BloomDesktop BL-17118, PR #8887; Claude Opus 5.5 from John Thomson's machine during request-peer-review.
+- **Seen again 2026-12-03:** request-peer-review on BloomDesktop BL-17156, PR #8977 (Steve McConnel's machine); fixed the attribute by hand between the pr-state markers.
 
 ## 2026-11-30 — A short (8.3) path makes FullName-based relative paths garbage, and a backup script deleted its backup
 
