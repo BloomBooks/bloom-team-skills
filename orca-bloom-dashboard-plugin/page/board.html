@@ -29,19 +29,20 @@
 <div class="layout">
 <nav class="rail" aria-label="What the page shows">
   <div class="rail-group">
-    <button type="button" class="rail-item" data-view="issues">My Issues <span class="rail-count" id="issues-count" hidden></span></button>
-    <button type="button" class="rail-item" data-view="todos">My TODOs/History <span class="rail-count" id="todos-count" hidden></span></button>
-    <button type="button" class="rail-item" data-view="prs">PRs <span class="rail-count" id="prs-count" hidden></span></button>
+    <a class="rail-item" href="#work" data-view="work">My Work <span class="rail-count" id="work-count" hidden></span></a>
+    <a class="rail-item" href="#todos" data-view="todos">My TODOs/History <span class="rail-count" id="todos-count" hidden></span></a>
+    <a class="rail-item" href="#prs" data-view="prs">PRs <span class="rail-count" id="prs-count" hidden></span></a>
+    <a class="rail-item" href="#tools" data-view="tools">Tools</a>
   </div>
   <hr class="rail-divider">
   <div class="rail-group rail-bottom">
     <h2 class="rail-heading"><img class="rail-icon" src="icons/greenhouse-status.svg" alt="" width="16" height="16">Greenhouse</h2>
-    <button type="button" class="rail-item" data-view="worker" id="view-worker">My Worker <span class="rail-week" id="worker-left" role="img" hidden></span></button>
-    <button type="button" class="rail-item" data-view="status-page" >Status</button>
-    <button type="button" class="rail-item" data-view="needs" id="view-needs">Needs Help <span class="rail-count" id="needs-count" hidden></span></button>
-    <button type="button" class="rail-item" data-view="orders">Orders</button>
-    <button type="button" class="rail-item" data-view="data">Data</button>
-    <button type="button" class="rail-item" data-view="how">How Greenhouse Works</button>
+    <a class="rail-item" href="#worker" data-view="worker" id="view-worker">My Worker <span class="rail-week" id="worker-left" role="img" hidden></span></a>
+    <a class="rail-item" href="#status" data-view="status">Status</a>
+    <a class="rail-item" href="#needs" data-view="needs" id="view-needs">Needs Help <span class="rail-count" id="needs-count" hidden></span></a>
+    <a class="rail-item" href="#orders" data-view="orders">Orders</a>
+    <a class="rail-item" href="#data" data-view="data">Data</a>
+    <a class="rail-item" href="#how" data-view="how">How Greenhouse Works</a>
   </div>
 </nav>
 
@@ -52,7 +53,7 @@
   </header>
 </div>
 
-<div class="wrap view" data-view="issues">
+<div class="wrap view" data-view="work">
   <section class="group" id="deciders" hidden>
     <h2>Waiting for your answers</h2>
     <ul class="lines" id="decider-list"></ul>
@@ -61,8 +62,13 @@
   <div id="groups"></div>
 
   <section class="group" id="ready" hidden>
-    <h2>Ready for work <span class="info" tabindex="0" role="button" aria-label="About this list" aria-describedby="ready-tip"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg><span class="tip" role="tooltip" id="ready-tip">Cards on this board that are assigned to you and in Ready For Work, the oldest card first. "Work on it" runs work-on-youtrack: it moves the card to In Progress, so the card joins your work above, and opens the card's Orca worktree with Claude in it, creating the worktree when there is none. A card that already has a worktree shows the worktree's folder, which opens in VS Code. Read every minute while this window shows.</span></span></h2>
+    <h2>Yours to start <span class="info" tabindex="0" role="button" aria-label="About this list" aria-describedby="ready-tip"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg><span class="tip" role="tooltip" id="ready-tip">Cards on this board that are assigned to you and in Ready For Work, in the board's order. "Work on it" runs work-on-youtrack: it moves the card to In Progress, so the card joins your work above, and opens the card's Orca worktree with Claude in it, creating the worktree when there is none. A card that already has a worktree shows the worktree's folder, which opens in VS Code. Read every minute while this window shows.</span></span></h2>
     <ul class="lines" id="ready-list"></ul>
+  </section>
+
+  <section class="group" id="work-grabs" hidden>
+    <h2>Work up for grabs <span class="info" tabindex="0" role="button" aria-label="About this list" aria-describedby="work-grabs-tip"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg><span class="tip" role="tooltip" id="work-grabs-tip">Cards in this board's Ready For Work column that nobody is assigned to, in the board's order, leaving out cards tagged Needs Design. "Work on it" runs work-on-youtrack: it assigns the card to you and moves it to In Progress, so it leaves everyone's list and joins your work above, and opens the card's Orca worktree with Claude in it. Read every minute while this window shows.</span></span></h2>
+    <ul class="lines" id="work-grabs-list"></ul>
   </section>
 
   <section class="group" id="in-review" hidden>
@@ -102,6 +108,18 @@
   </section>
 
   <p class="view-empty" id="prs-empty" hidden>No PRs wait for you.</p>
+</div>
+
+<div class="wrap view" data-view="tools" id="tab-tools" hidden>
+  <section class="group tool" id="harvester">
+    <h2>Update harvester <span class="info" tabindex="0" role="button" aria-label="About this tool" aria-describedby="harvester-tip"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg><span class="tip" role="tooltip" id="harvester-tip">The harvester runs Bloom Desktop built from BloomDesktop's harvester-development or harvester-production branch. Each is updated by merging master or a VersionX.Y branch into it, never the other harvester branch: the one that its history last took (for example "Merge master into harvester-development"). Check finds that branch and lists the commits it would bring. Merge then merges, on GitHub, exactly the commit that the check read, and checks again.</span></span></h2>
+    <div class="tool-rows" id="harvester-targets"></div>
+  </section>
+
+  <section class="group tool" id="readiness">
+    <h2>Release readiness <span class="info" tabindex="0" role="button" aria-label="About this tool" aria-describedby="readiness-tip"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg><span class="tip" role="tooltip" id="readiness-tip">Check runs the release-readiness skill's script for that product: the changes waiting for its next publish, and which of the cards they name are not resolved yet, so they hold the publish up. Bloom Desktop's beta and release publish from TeamCity. Bloom Library and bloom-player publish by merging master into release: when nothing holds that up, Merge does it on GitHub, taking master as it was when the check ran, and then checks again. For Bloom Library it then merges release into embed too.</span></span></h2>
+    <div class="tool-rows" id="readiness-targets"></div>
+  </section>
 </div>
 
 <div class="view frames" data-view="frames" id="frames" hidden>
@@ -279,13 +297,16 @@ function show(state) {
   renderBack(state.backForReview);
   renderGrabs(state.upForGrabs);
   renderReady(state.readyForWork);
+  renderWorkGrabs(state.workUpForGrabs);
   lastStandup = state.standup;
   lastTasks = state.tasks || [];
   if (state.standupAt) standupAt = state.standupAt;
   renderStandup(lastStandup, lastTasks);
   renderStale(state.staleWorktrees);
+  renderReadiness(state.readiness);
+  renderHarvesters(state.harvesters);
   document.getElementById("prs-empty").hidden = !["back", "requests", "grabs"].every(id => document.getElementById(id).hidden);
-  showCount("issues-count", state.rows.length, "cards of yours in progress or with comments");
+  showCount("work-count", state.rows.length, "cards of yours in progress or with comments");
   showCount("prs-count", [state.backForReview, state.reviewRequests, state.upForGrabs].reduce((n, list) => n + (list?.length ?? 0), 0), "PRs back with you, yours to review, or up for grabs");
   renderService();
   lastRows = state.rows; lastInReview = state.inReview;
@@ -326,20 +347,21 @@ document.addEventListener("visibilitychange", () => presence(false));
 addEventListener("focus", () => presence(true));
 
 // ---- the rail -----------------------------------------------------------------------------------
-// The rail down the left chooses what the page shows: three parts of the board (My Issues, My
-// TODOs/History, PRs), or a page of the Greenhouse in a frame. Each Greenhouse item has a frame of
-// its own, made the first time the item is chosen and kept, hidden, while another item shows, so that
-// coming back to it loads nothing again. My Worker frames this service's own Bloom Greenhouse page
-// with only its worker's settings. The item last chosen is remembered in this browser, where
-// storage allows. `?app=http://localhost:5174` frames an app served on this machine instead of the
-// Greenhouse, as the Bloom Greenhouse window does.
+// The rail down the left chooses what the page shows: three parts of the board (My Work, My
+// TODOs/History, PRs), the Tools, or a page of the Greenhouse in a frame. Each Greenhouse item has a
+// frame of its own, made the first time the item is chosen and kept, hidden, while another item
+// shows, so that coming back to it loads nothing again. My Worker frames this service's own Bloom
+// Greenhouse page with only its worker's settings. The item shown is in the address (#work, #todos,
+// #prs, #tools, #worker, #status, #needs, #orders, #data, #how), so the browser's Back works, and the
+// page always opens on My Work, whatever the address says. `?app=http://localhost:5174` frames an app
+// served on this machine instead of the Greenhouse, as the Bloom Greenhouse window does.
 //
-// The Needs Help count and the Status percentage are read from the service when the page opens, when
+// The Needs Help count and This week so far beside My Worker are read from the service when the page opens, when
 // it shows again and after a change was passed on, and never on a timer: every read of the
 // Greenhouse counts against its database's daily limit.
-const BOARD_VIEWS = ["issues", "todos", "prs"];
+const BOARD_VIEWS = ["work", "todos", "prs", "tools"];
 // The page of the Greenhouse's app that each item shows: the app's `bloom-window`, and its route.
-const GREENHOUSE_PAGES = { needs: "needs#/needs-help", "status-page": "status-page#/", orders: "orders", data: "data", how: "how#/how-it-works" };
+const GREENHOUSE_PAGES = { needs: "needs#/needs-help", status: "status-page#/", orders: "orders", data: "data", how: "how#/how-it-works" };
 const VIEWS = [...BOARD_VIEWS, ...Object.keys(GREENHOUSE_PAGES), "worker"];
 const needsBadge = document.getElementById("needs-count"), leftBadge = document.getElementById("worker-left");
 const localApp = (() => {
@@ -351,8 +373,9 @@ const localApp = (() => {
 let greenhouseBase = localApp, needsAsked = false;
 const greenhouseOrigin = () => { try { return new URL(greenhouseBase).origin; } catch { return null; } };
 const frames = new Map();   // item -> its iframe
-let view = "issues";
-try { const saved = localStorage.getItem("dashboard-view"); if (VIEWS.includes(saved)) view = saved; } catch {}
+let view = "work";
+/** The item that an address's hash names; My Work for anything it does not know. */
+const viewOf = hash => { const v = hash.replace(/^#/, ""); return VIEWS.includes(v) ? v : "work"; };
 /** The frame of item `item`, made now when it has none; null while the Greenhouse's address is not known. */
 function frameOf(item) {
   if (frames.has(item)) return frames.get(item);
@@ -366,13 +389,12 @@ function frameOf(item) {
   return frame;
 }
 function showView(next) {
-  view = VIEWS.includes(next) ? next : "issues";
+  view = VIEWS.includes(next) ? next : "work";
   const shown = BOARD_VIEWS.includes(view) ? view : "frames";
   for (const part of document.querySelectorAll(".main > .view")) part.hidden = part.dataset.view !== shown;
   for (const b of document.querySelectorAll(".rail-item")) {
     if (b.dataset.view === view) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
   }
-  try { localStorage.setItem("dashboard-view", view); } catch {}
   if (shown === "frames") showFrame();
 }
 function showFrame() {
@@ -425,7 +447,7 @@ async function readNeeds() {
   needsAsked = true;
   if (!BOARD_VIEWS.includes(view)) showFrame();
 }
-for (const b of document.querySelectorAll(".rail-item")) b.addEventListener("click", () => showView(b.dataset.view));
+addEventListener("hashchange", () => showView(viewOf(location.hash)));
 // Each Greenhouse frame sends its changes here, and this page has the service send them to the
 // Greenhouse with the developer's GitHub token; the answer goes back to the frame that sent it, to
 // the Greenhouse's origin.
@@ -447,7 +469,8 @@ addEventListener("message", async e => {
   readNeeds();
 });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) readNeeds(); });
-showView(view);
+history.replaceState(null, "", location.pathname + location.search);
+showView("work");
 readNeeds();
 function refresh() {}   // the stream brings every change; kept for the lists that call it after an action
 
@@ -533,7 +556,7 @@ function lineItem(f, time, timeTitle, end = null) {
     ...[end].flat());
 }
 // Why each list could not be read in full, from the latest gather: { reviewRequests,
-// backForReview, upForGrabs, standup, staleWorktrees } (gather.mjs).
+// readyColumn, backForReview, upForGrabs, standup, staleWorktrees } (gather.mjs).
 let unavailable = {};
 // Puts the reason a list could not be read in full just above `list`, or takes an old one away,
 // and returns whether it did, so that a section with such a note shows even with no lines.
@@ -566,16 +589,128 @@ function renderGrabs(items) {
   ul.replaceChildren(...(items || []).filter(f => !requestedPrs.has(f.pr)).map(f => lineItem({ ...f, followUp: "grab" }, f.readyAt, `By ${f.author}; in Ready For Code Review since`, [claimButton(f.pr, true), reviewOrcaButton(f.pr)])));
   document.getElementById("grabs").hidden = !showUnreadable(ul, unavailable.upForGrabs) && !ul.childNodes.length;
 }
-// The cards assigned to the developer in Ready For Work (rows.mjs, readyForWork). "Work on it" runs
-// work-on-youtrack on the card through the service; a card that has a worktree shows its folder.
+// The "Work on it" button of a line under "Yours to start" or "Work up for grabs": runs
+// work-on-youtrack on the card through the service. `title` says what it will do to the card.
+function workOnButton(card, title) {
+  return action("orca claim", title, "Work on it", () => act({ action: "work-on-card", card }, "Couldn't start work on " + card), "work-on:" + card);
+}
+// The cards assigned to the developer in Ready For Work (rows.mjs, readyForWork); a card that has a
+// worktree shows its folder.
 function renderReady(items) {
   const ul = document.getElementById("ready-list");
   ul.replaceChildren(...(items || []).map(c => lineItem(c, null, "", [
     c.worktree ? action("orca wt", "Open this card's worktree in VS Code", c.worktree.split(/[\\/]/).pop(), () => post("/api/vscode", { path: c.worktree }), "vscode:" + c.worktree) : null,
-    action("orca claim", "Move this card to In Progress and open its Orca worktree with Claude in it, creating the worktree when there is none (work-on-youtrack)", "Work on it",
-      () => act({ action: "work-on-card", card: c.id }, "Couldn't start work on " + c.id), "work-on:" + c.id),
+    workOnButton(c.id, "Move this card to In Progress and open its Orca worktree with Claude in it, creating the worktree when there is none (work-on-youtrack)"),
   ])));
   document.getElementById("ready").hidden = !ul.childNodes.length;
+}
+// The unassigned cards in Ready For Work that need no design (rows.mjs, workUpForGrabs).
+function renderWorkGrabs(items) {
+  const ul = document.getElementById("work-grabs-list");
+  ul.replaceChildren(...(items || []).map(c => lineItem(c, null, "", workOnButton(c.id,
+    "Assign this card to you, move it to In Progress and open its Orca worktree with Claude in it, creating the worktree (work-on-youtrack)"))));
+  document.getElementById("work-grabs").hidden = !showUnreadable(ul, unavailable.readyColumn) && !ul.childNodes.length;
+}
+// ---- Tools: release readiness ---------------------------------------------------------------------
+// Each product's last check (service.mjs, checkReadiness), with its Check and Merge buttons.
+const cardUrl = id => "https://issues.bloomlibrary.org/youtrack/issue/" + id;
+// TeamCity's "20261203T101500-0500" as ISO; GitHub's dates already are.
+const isoDate = s => String(s || "").replace(/^(\d{4})(\d\d)(\d\d)(?:T(\d\d)(\d\d)(\d\d)([+-]\d\d)(\d\d))?$/, (m, y, mo, d, h, mi, se, zh, zm) => h ? `${y}-${mo}-${d}T${h}:${mi}:${se}${zh}:${zm}` : `${y}-${mo}-${d}`);
+function renderReadiness(targets) {
+  document.getElementById("readiness-targets").replaceChildren(...(targets || []).map(t => {
+    const run = action("orca skill", `Run release-readiness for ${t.name}`, t.running ? "Checking…" : t.at ? "Check again" : "Check",
+      () => act({ action: "readiness", target: t.key }, "Couldn't check " + t.name), "readiness:" + t.key);
+    run.disabled = !!t.running;
+    const head = el("div", { class: "rr-head" }, el("h3", {}, t.name),
+      t.at && !t.running ? el("span", { class: "when", title: "Checked " + new Date(t.at).toLocaleString() }, "checked " + daysAgo(new Date(t.at).toISOString()).toLowerCase()) : null,
+      run, t.merge ? mergeButton(t) : null);
+    const body = t.error ? [el("p", { class: "unreadable", role: "status" }, "The check failed: " + t.error)] : (t.report || []).map(e => readinessEntry(e));
+    return el("div", { class: "rr" }, head, ...body);
+  }));
+}
+// Merge, after a Check that found nothing holding the release up.
+function mergeButton(t) {
+  const b = action("orca skill", t.merge.reason, t.merge.label, () => act({ action: "release-merge", target: t.key }, "Couldn't merge " + t.name), "merge:" + t.key);
+  b.disabled = !t.merge.enabled;
+  return b;
+}
+// One entry of readiness.mjs's report: a publish config, a branch merge, or a product that ships
+// bloom-player (channel "consumer").
+function readinessEntry(e) {
+  const held = e.holdingUp.length;
+  let verdict = "nothing waits to publish";
+  if (held) verdict = `${held} ${held === 1 ? "card holds" : "cards hold"} it up`;
+  else if (e.pendingChangeCount) verdict = `nothing holds it up (${e.pendingChangeCount} ${e.pendingChangeCount === 1 ? "change waits" : "changes wait"})`;
+  const title = e.channel === "consumer" ? `${e.config}, which ships bloom-player ${e.playerVersion}` : e.config;
+  const last = e.lastBuild?.finishDate ? `; last published ${daysAgo(isoDate(e.lastBuild.finishDate)).toLowerCase()}` : "";
+  const commitRepo = e.channel === "consumer" ? "BloomBooks/bloom-player" : e.repo || "BloomBooks/BloomDesktop";
+  const list = (heading, lines) => lines.length ? [el("h4", {}, heading), el("ul", { class: "lines" }, ...lines)] : [];
+  return el("div", { class: "rr-entry" + (held ? " held" : "") },
+    el("p", { class: "rr-verdict" }, el("strong", {}, title), `: ${verdict}${last}`),
+    ...list("Holding it up", e.holdingUp.map(c => lineItem({ ...c, url: cardUrl(c.id) }, null, "", [
+      el("span", { class: "rr-who" + (c.state === "Ready For Testing" && !c.assignee ? " warn" : "") }, c.assignee || "no assignee"),
+      infoIcon("The waiting commits that name this card: " + c.commits.join("; "), "rr-tip-" + (++tipCount))]))),
+    ...list("Waiting, no card", e.changesWithoutCard.map(c => lineItem({ summary: c.title, id: c.commit, url: `https://github.com/${commitRepo}/commit/${c.commit}` }, isoDate(c.date), "By " + c.author + ";"))),
+    e.resolvedAndWaiting.length ? el("p", { class: "rr-ids" }, "Resolved and waiting: ", ...e.resolvedAndWaiting.flatMap((c, i) => [i ? ", " : "", toned(cardUrl(c.id), c.id, CARD_TONE[c.state])])) : null,
+    ...list("Not in yet", (e.versionCardsNotWaiting || []).map(c => {
+      const li = lineItem({ ...c, url: cardUrl(c.id) }, null, "", el("span", { class: "rr-who" }, (c.alreadyPublished ? "shipped earlier; " : "") + (c.assignee || "no assignee")));
+      li.classList.add("rr-card");
+      li.append(standing(c));
+      return li;
+    })));
+}
+// ---- Tools: update harvester ------------------------------------------------------------------------
+// Each harvester branch's last check (service.mjs, checkHarvester), with its Check and Merge buttons.
+const openCommitLists = new Set();   // harvesters whose waiting commits the developer opened
+function renderHarvesters(targets) {
+  document.getElementById("harvester-targets").replaceChildren(...(targets || []).map(t => {
+    const check = action("orca skill", `See what would be merged into ${t.branch}`, t.running ? "Checking…" : t.at ? "Check again" : "Check",
+      () => act({ action: "harvester-check", target: t.key }, "Couldn't check " + t.name), "harvester-check:" + t.key);
+    check.disabled = !!t.running;
+    let merge = null;
+    if (t.merge) {
+      merge = action("orca skill", t.merge.reason, t.merge.label, () => act({ action: "harvester-merge", target: t.key }, "Couldn't merge into " + t.branch), "harvester-merge:" + t.key);
+      merge.disabled = !t.merge.enabled;
+    }
+    const head = el("div", { class: "rr-head" }, el("h3", {}, t.name), el("span", { class: "when" }, t.branch),
+      t.at && !t.running ? el("span", { class: "when", title: "Checked " + new Date(t.at).toLocaleString() }, "checked " + daysAgo(new Date(t.at).toISOString()).toLowerCase()) : null,
+      check, merge);
+    const body = [];
+    if (t.error) body.push(el("p", { class: "unreadable", role: "status" }, "The check failed: " + t.error));
+    else if (t.at) {
+      body.push(el("p", { class: "rr-verdict" }, t.ahead
+        ? `${t.ahead} ${t.ahead === 1 ? "commit" : "commits"} of ${t.source} wait to go into ${t.branch}.`
+        : `${t.branch} has everything on ${t.source}; nothing to merge.`));
+      if (t.commits.length) {
+        const d = el("details", { class: "rr-commits" });
+        d.open = openCommitLists.has(t.key);
+        d.addEventListener("toggle", () => { if (d.open) openCommitLists.add(t.key); else openCommitLists.delete(t.key); });
+        d.append(el("summary", {}, t.commits.length < t.ahead ? `The first ${t.commits.length} of them, newest first` : "The commits, newest first"),
+          el("ul", { class: "lines" }, ...t.commits.map(c => lineItem({ summary: c.title, id: c.sha, url: `https://github.com/BloomBooks/BloomDesktop/commit/${c.sha}` }, c.date, "By " + c.author + ";"))));
+        body.push(d);
+      }
+    }
+    return el("div", { class: "rr" }, head, ...body);
+  }));
+}
+let tipCount = 0;
+// The cards whose latest comments the developer opened, kept open when the state is drawn again.
+const openStandings = new Set();
+// Under a "Not in yet" card: the model's sentence on where it stands (service.mjs,
+// summarizeStandings), which opens to show the card's latest comments.
+function standing(c) {
+  const d = el("details", { class: "rr-standing" });
+  d.open = openStandings.has(c.id);
+  d.addEventListener("toggle", () => { if (d.open) openStandings.add(c.id); else openStandings.delete(c.id); });
+  let text = "Latest comments";
+  if (c.standing) text = c.standing;
+  else if (c.standingPending) text = "Summarizing the latest comments…";
+  const comments = c.latestComments || [];
+  d.append(el("summary", { title: "Show the card's latest comments" }, text),
+    comments.length
+      ? el("ul", { class: "rr-comments" }, ...comments.map(m => el("li", {}, el("span", { class: "rr-comment-by" }, `${m.date} ${m.author}`), " ", m.text)))
+      : el("p", { class: "rr-comments" }, "No comments."));
+  return d;
 }
 // A History day's heading: "Today", the weekday within the last week ("Friday"), or the weekday
 // and date before that ("Thursday, Oct 29").

@@ -367,6 +367,26 @@ function bookId(arg) {
     return match[1];
 }
 
+const xmlText = (s) => s.replace(/&(lt|gt|quot|apos|amp);/g, (_, e) => ({ lt: "<", gt: ">", quot: '"', apos: "'", amp: "&" })[e]);
+
+/**
+ * The files in one page of an S3 ListObjectsV2 response, and the token for the next page when
+ * the listing is truncated. Key and Size are read from each <Contents> element on their own,
+ * because S3 adds elements (such as ChecksumAlgorithm) between them.
+ */
+export function s3Listing(xml) {
+    const files = [...xml.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)]
+        .map(([, entry]) => ({ key: xmlText(/<Key>([^<]*)<\/Key>/.exec(entry)?.[1] ?? ""), size: Number(/<Size>(\d+)<\/Size>/.exec(entry)?.[1] ?? 0) }))
+        .filter((f) => f.key);
+    const token = /<IsTruncated>true<\/IsTruncated>/.test(xml) ? /<NextContinuationToken>([^<]+)<\/NextContinuationToken>/.exec(xml)?.[1] : undefined;
+    return { files, nextToken: token && xmlText(token) };
+}
+
+/** A folder name for a book's title, keeping letters, marks and digits in any script. */
+export function bookFolderName(title) {
+    return title.replace(/[^\p{L}\p{M}\p{N} .-]+/gu, "_");
+}
+
 /** Saves a public Bloom Library book's uploaded files under ./.book/<title>/. */
 async function downloadBook(arg) {
     const id = bookId(arg);
@@ -381,13 +401,14 @@ async function downloadBook(arg) {
     let token;
     do {
         const listing = String(await publicJson(`https://s3.amazonaws.com/${bucket}?list-type=2&prefix=${encodeURIComponent(prefix)}${token ? `&continuation-token=${encodeURIComponent(token)}` : ""}`));
-        keys.push(...[...listing.matchAll(/<Key>([^<]+)<\/Key>\s*<LastModified>[^<]*<\/LastModified>\s*<ETag>[^<]*<\/ETag>\s*<Size>(\d+)<\/Size>/g)]
-            .map(([, key, size]) => ({ key: key.replace(/&amp;/g, "&"), size: Number(size) })));
-        token = /<IsTruncated>true<\/IsTruncated>/.test(listing) ? /<NextContinuationToken>([^<]+)<\/NextContinuationToken>/.exec(listing)?.[1].replace(/&amp;/g, "&") : undefined;
+        const page = s3Listing(listing);
+        keys.push(...page.files);
+        token = page.nextToken;
     } while (token);
+    if (!keys.length) throw new Error(`S3 listed no files for book ${id} under ${bucket}/${prefix}`);
     const total = keys.reduce((sum, k) => sum + k.size, 0);
     if (total > BOOK_MAX_BYTES) throw new Error(`book ${id} is ${Math.round(total / 1024 / 1024)} MB, over the ${BOOK_MAX_BYTES / 1024 / 1024} MB limit`);
-    const dir = pathInWorkingDirectory(path.join(".book", (book.title || id).replace(/[^\w .-]+/g, "_")));
+    const dir = pathInWorkingDirectory(path.join(".book", bookFolderName(book.title || id)));
     for (const { key } of keys) {
         const relative = key.slice(prefix.length);
         if (!relative || relative.includes("..")) continue;

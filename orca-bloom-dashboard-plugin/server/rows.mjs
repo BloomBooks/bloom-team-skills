@@ -25,16 +25,29 @@ export const ROW_STATES = ["In Progress", "Has Comments"];
 export const READY_FOR_WORK = "Ready For Work";
 
 /**
- * The dashboard's "Ready for work" list: the cards (gather.mjs records, already limited to the
- * board) that are assigned to the developer and in Ready For Work, the oldest card first, as
- * [{ id, url, summary, state, worktree }]. worktree is the path of a worktree that `worktrees`
+ * The dashboard's "Yours to start" list: the cards (gather.mjs records, already limited to the
+ * board) that are assigned to the developer and in Ready For Work, as [{ id, url, summary, state,
+ * worktree }]. They come in the order of `column`, the boards' Ready For Work column (gather.mjs,
+ * readyColumns); a card the column does not hold, or every card when the column could not be read
+ * (null), comes after, the oldest card first. worktree is the path of a worktree that `worktrees`
  * (an iterable of { path, card }) has for the card, or null.
  */
-export function readyForWork(cards, worktrees) {
+export function readyForWork(cards, column, worktrees) {
   const wts = [...worktrees];
+  const place = id => { const n = (column || []).findIndex(c => c.id === id); return n < 0 ? Infinity : n; };
+  const age = id => Number(id.split("-")[1]);
   return cards.filter(c => c.state === READY_FOR_WORK && c.assignedToDeveloper)
-    .sort((a, b) => Number(a.id.split("-")[1]) - Number(b.id.split("-")[1]))
+    .sort((a, b) => place(a.id) - place(b.id) || age(a.id) - age(b.id))
     .map(c => ({ id: c.id, url: c.url, summary: c.summary, state: c.state, worktree: wts.find(w => w.card === c.id)?.path ?? null }));
+}
+
+/**
+ * The dashboard's "Work up for grabs" list: the cards in the boards' Ready For Work column
+ * (gather.mjs, readyColumns, or null when it could not be read) that nobody is assigned to and that
+ * are not tagged Needs Design, in the board's order, as [{ id, url, summary, state }].
+ */
+export function workUpForGrabs(column) {
+  return (column || []).filter(c => !c.assignee && !c.needsDesign).map(c => ({ id: c.id, url: c.url, summary: c.summary, state: READY_FOR_WORK }));
 }
 export const GROUPS = ["near", "nopr", "large", "cleanup"];
 // A PR over either of these counts as large.

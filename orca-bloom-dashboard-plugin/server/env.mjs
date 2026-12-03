@@ -28,10 +28,11 @@ export const dataDir = () => process.env.BLOOM_DASHBOARD_DATA ? path.resolve(pro
  * update of bloom-team-skills. Its page's buttons do only what trialRefusal() lets through.
  */
 export const TRIAL = process.env.BLOOM_DASHBOARD_TRIAL === "1";
-// The buttons that a trial copy still obeys: they read again, open a file or folder in VS Code, or
-// change only the trial's own data folder. Every other action acts on the developer's worktrees,
-// Orca sessions, cards or GitHub.
-const TRIAL_ACTIONS = new Set(["refresh", "refresh-card", "restart", "show", "set-board", "open-change", "open-commit", "vscode"]);
+// The buttons that a trial copy still obeys: they read again (the Tools' release readiness and
+// harvester checks among them), open a file or folder in VS Code, or change only the trial's own
+// data folder. Every other action acts on the developer's worktrees, Orca sessions, cards, GitHub,
+// releases or the harvester (release-merge, harvester-merge).
+const TRIAL_ACTIONS = new Set(["refresh", "refresh-card", "restart", "show", "set-board", "open-change", "open-commit", "vscode", "readiness", "harvester-check"]);
 /** Why a trial copy refuses the page's `action`, or "" when it does it. */
 export const trialRefusal = (action, trial = TRIAL) =>
   trial && !TRIAL_ACTIONS.has(action) && !String(action).startsWith("task-")

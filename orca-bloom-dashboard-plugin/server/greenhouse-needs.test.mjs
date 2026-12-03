@@ -106,9 +106,9 @@ test("a trial copy answers the worker's gate with no, saves no settings on the G
 
 test("a trial copy obeys only the buttons that read, open VS Code or change its own data folder", async () => {
   const { trialRefusal } = await import("./env.mjs");
-  for (const action of ["refresh", "refresh-card", "restart", "show", "set-board", "open-change", "open-commit", "vscode", "task-add", "task-done"])
+  for (const action of ["refresh", "refresh-card", "restart", "show", "set-board", "open-change", "open-commit", "vscode", "readiness", "harvester-check", "task-add", "task-done"])
     assert.equal(trialRefusal(action, true), "", action);
-  for (const action of ["preflight", "request-peer-review", "prompt", "create", "open", "remove-worktree", "claim", "unclaim", "split-off", "review-pr", "work-on-card", "", "anything-new"])
+  for (const action of ["preflight", "request-peer-review", "prompt", "create", "open", "remove-worktree", "claim", "unclaim", "split-off", "review-pr", "work-on-card", "release-merge", "harvester-merge", "", "anything-new"])
     assert.match(trialRefusal(action, true), /trial copy/, action);
   assert.equal(trialRefusal("remove-worktree", false), "");
 });

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { allowAction, cardRows, codeSince, computeRow, groupOf, originalBranch, originalPrNote, prRowTitle, parseSequencePlan, reviewLine, withClaims, claimShown, prSets, sequenceOf, sequencePosition, sequenceViews, splitOffBrief, splitOffCheck, splittingWorktree, stateOf, wantsRow, readyForWork } from "./rows.mjs";
+import { allowAction, cardRows, codeSince, computeRow, groupOf, originalBranch, originalPrNote, prRowTitle, parseSequencePlan, reviewLine, withClaims, claimShown, prSets, sequenceOf, sequencePosition, sequenceViews, splitOffBrief, splitOffCheck, splittingWorktree, stateOf, wantsRow, readyForWork, workUpForGrabs } from "./rows.mjs";
 
 const card = { id: "BL-1", url: "u", summary: "A card", state: "In Progress", approvedPlan: false, updated: "2026-11-01" };
 const pr = { url: "https://github.com/BloomBooks/BloomDesktop/pull/9", isDraft: true, mergeable: "MERGEABLE", checks: "SUCCESS", changedFiles: 3, additions: 10, deletions: 2, report: "https://bloombooks.github.io/dev-process-artifacts/r.html", reportDecisions: 0 };
@@ -573,13 +573,28 @@ test("claimShown: whether the gathered lists show a claim or unclaim yet", () =>
   assert.equal(claimShown({ reviewRequests: null, upForGrabs: null }, unclaim), false, "not read");
 });
 
-test("readyForWork: the developer's cards in Ready For Work, oldest first, each with its worktree", () => {
-  const card = (id, state, assignedToDeveloper = true) => ({ id, url: "u/" + id, summary: "t " + id, state, assignedToDeveloper, board: "Bloom 6.6" });
-  const cards = [card("BL-17100", "Ready For Work"), card("BL-9", "Ready For Work"), card("BL-17101", "In Progress"), card("BL-17102", "Ready For Work", false)];
-  const lines = readyForWork(cards, [{ path: "C:/w/BL-9-fix", card: "BL-9" }, { path: "C:/w/other", card: "BL-17101" }]);
+const readyCard = (id, state, assignedToDeveloper = true) => ({ id, url: "u/" + id, summary: "t " + id, state, assignedToDeveloper, board: "Bloom 6.6" });
+const inColumn = (id, more = {}) => ({ id, url: "u/" + id, summary: "t " + id, board: "Bloom 6.6", assignee: null, needsDesign: false, ...more });
+
+test("readyForWork: without the board's column, the developer's cards in Ready For Work, oldest first, each with its worktree", () => {
+  const cards = [readyCard("BL-17100", "Ready For Work"), readyCard("BL-9", "Ready For Work"), readyCard("BL-17101", "In Progress"), readyCard("BL-17102", "Ready For Work", false)];
+  const lines = readyForWork(cards, null, [{ path: "C:/w/BL-9-fix", card: "BL-9" }, { path: "C:/w/other", card: "BL-17101" }]);
   // BL-9 is older than BL-17100 although "BL-9" sorts after "BL-17100" as text.
   assert.deepEqual(lines.map(l => l.id), ["BL-9", "BL-17100"]);
   assert.equal(lines[0].worktree, "C:/w/BL-9-fix");
   assert.equal(lines[1].worktree, null);
-  assert.deepEqual(readyForWork([], []), []);
+  assert.deepEqual(readyForWork([], null, []), []);
+});
+
+test("readyForWork: in the board's order, with a card the column lacks after the rest", () => {
+  const cards = ["BL-5", "BL-6", "BL-7", "BL-8"].map(id => readyCard(id, "Ready For Work"));
+  const column = [inColumn("BL-99"), inColumn("BL-7"), inColumn("BL-5"), inColumn("BL-6")];
+  assert.deepEqual(readyForWork(cards, column, []).map(l => l.id), ["BL-7", "BL-5", "BL-6", "BL-8"]);
+});
+
+test("workUpForGrabs: unassigned cards without Needs Design, in the board's order", () => {
+  const column = [inColumn("BL-3"), inColumn("BL-1", { assignee: "hatton" }), inColumn("BL-2", { needsDesign: true }), inColumn("BL-4")];
+  assert.deepEqual(workUpForGrabs(column).map(l => l.id), ["BL-3", "BL-4"]);
+  assert.equal(workUpForGrabs(column)[0].state, "Ready For Work");
+  assert.deepEqual(workUpForGrabs(null), []);
 });

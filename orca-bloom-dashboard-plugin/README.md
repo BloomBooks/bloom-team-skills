@@ -291,7 +291,8 @@ error, never another session.
   of bloom-team-skills, runs no `claude -p` for prose, and has Orca reload no plugin. Hooks, skills
   and the Orca plugin keep talking to the developer's own service on 47600. Its page's buttons that
   act on the developer's worktrees, Orca sessions, cards or GitHub answer "this is a trial copy"
-  (`trialRefusal`); Refresh, the board picker, the to-do items and opening VS Code still work.
+  (`trialRefusal`), and so do the Tools' Merge buttons; Refresh, the board picker, the to-do items,
+  opening VS Code and the Tools' Check buttons still work.
 
   ```powershell
   $env:BLOOM_DASHBOARD_PORT='47611'; $env:BLOOM_DASHBOARD_DATA="$HOME\.claude\bloom-dashboard-trial"; $env:BLOOM_DASHBOARD_TRIAL='1'; node orca-bloom-dashboard-plugin\server\service.mjs
@@ -330,28 +331,39 @@ one. `orca-plugins.mjs` loads the plugin, and first takes out of Orca the two pl
 
 ## The rail
 
-A rail down the left of the dashboard page chooses what it shows, and the page remembers the choice.
-Its top items split the board: **My Issues** (the rows of cards with their stacks and groups,
-"Waiting for your answers", "Ready for work", "In peer review", "Worktrees you can probably
-remove"), **My TODOs/History** (the to-do items and History) and **PRs** ("Back with you for
-review", "Yours to review", "Review up for grabs"). At the foot of the rail, under "Greenhouse", each
-item shows a page of the Greenhouse's own app in a frame, chosen by `bloom-window` in its address:
-**Needs Help** (`needs#/needs-help`), **Status** (`status-page#/`), **Orders** (`orders`), **Data**
-(`data`) and **How Greenhouse Works** (`how#/how-it-works`). **My Worker** frames this service's
-`/greenhouse?only=worker`: the Bloom Greenhouse window's worker page alone, without the
+A rail down the left of the dashboard page chooses what it shows. Its top items are the board, split
+in three, and the Tools:
+
+| Item | Shows | Pill |
+| --- | --- | --- |
+| **My Work** | the rows of cards with their stacks and groups, "Waiting for your answers", "Yours to start", "Work up for grabs", "In peer review", "Worktrees you can probably remove" | the developer's cards in progress or with comments |
+| **My TODOs/History** | the to-do items and History | the to-do items not done |
+| **PRs** | "Back with you for review", "Yours to review", "Review up for grabs" | the PRs in those three lists |
+| **Tools** | Update harvester and Release readiness | |
+
+At the foot of the rail, under "Greenhouse" and in its green, each item shows a page of the
+Greenhouse's own app in a frame, chosen by `bloom-window` in its address: **Status**
+(`status-page#/`), **Needs Help** (`needs#/needs-help`), **Orders** (`orders`), **Data** (`data`)
+and **How Greenhouse Works** (`how#/how-it-works`). **My Worker**, first among them, frames this
+service's `/greenhouse?only=worker`: the Bloom Greenhouse window's worker page alone, without the
 Greenhouse's app. Each frame is made the first time its item is chosen and kept, hidden, after. As
 in the Bloom Greenhouse window, `?app=http://localhost:<port>` frames an app served on this machine.
 
-Needs Help has a pill with how many work items wait for a person's help, and the whole item is
-tinted while any do. Status has a pill with the share of the plan's week that the worker may still
-use (`workerWeekLeft` in `server/greenhouse-worker-plan.mjs`): its share of the week less what it
-used, and never more than what is left of the week; while it may use the rest of the week, what is
-left less the share the developer keeps. The service works that out from the usage and the
-Greenhouse's answer that it last read, and reads nothing for it, so the pill is missing until both
-have been read. The page asks the service for both (`GET /greenhouse-needs`) when it opens, when it
-shows again and after it passed a change on, never on a timer, since every read of the Greenhouse
-counts against its database's daily limit. The service reads the Greenhouse's `GET /api/help` with
-the ETag of its last answer, so an unchanged list costs a 304 (`server/greenhouse-needs.mjs`).
+The item shown is in the address (`#work`, `#todos`, `#prs`, `#tools`, `#worker`, `#status`,
+`#needs`, `#orders`, `#data`, `#how`), so the browser's Back works, and the page always opens on My
+Work, whatever the address says.
+
+Needs Help has a pill with how many work items wait for a person's help, and is tinted while any do.
+My Worker has a small bar of "This week so far": what the developer, the Greenhouse Supervisor and
+the worker used of the plan's week, and what is not used yet. Its tooltip adds what the worker may
+still use (`workerWeekLeft` in `server/greenhouse-worker-plan.mjs`): its share of the week less what
+it used, and never more than what is left of the week; while it may use the rest of the week, what
+is left less the share the developer keeps. The service works that out from the usage and the
+Greenhouse's answer that it last read, and reads the worker's state once when it has neither. The
+page asks the service for both (`GET /greenhouse-needs`) when it opens, when it shows again and
+after it passed a change on, never on a timer, since every read of the Greenhouse counts against
+its database's daily limit. The service reads the Greenhouse's `GET /api/help` with the ETag of its
+last answer, so an unchanged list costs a 304 (`server/greenhouse-needs.mjs`).
 
 A Greenhouse frame sends each change as a message to the dashboard page, which accepts it only from
 one of its Greenhouse frames and the Greenhouse's origin and posts it to `POST

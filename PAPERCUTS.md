@@ -39,6 +39,7 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
 - **Idea:** Have the youtrack command pass the path to its HTTP call without going through a shell (or escape it), and until then note `^&` in `youtrack-api`'s Access section.
 - **Context:** BloomDesktop BL-17215, creating follow-up card BL-17281; Claude Opus 5.5 from Steve McConnel's machine during youtrack-create-issue.
 - seen again 2026-12-03: BL-17175, creating BL-17296/BL-17297; a `?query=...&fields=...` search broke the same way.
+- seen again 2026-12-03: BL-17177, creating BL-17299; the sprint list came back without Bloom 6.6 and 6.7 until `^&`.
 
 ## 2026-12-01 — The report-chip patch's `clone` + `commit -am` can commit case-collided files
 

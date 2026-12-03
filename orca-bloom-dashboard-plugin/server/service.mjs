@@ -59,11 +59,11 @@ import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { PORT, ORIGIN, serviceDir, dashboardDir, repoDir, dataDir, dataFile, serviceKey, readJsonFile, writeJsonFile, ownEnvironment, orcaRunning, log, TRIAL, trialRefusal } from "./env.mjs";
 import { emptyState, applyHook, applyProgress, applyInterrupt, checkLiveness, openRun, latestRun, sessionsIn, prune, isOpen, SKILLS } from "./runs.mjs";
-import { computeRow, allowAction, orderOf, wantsRow, prSets, prRowTitle, sequenceOf, sequencePosition, sequenceViews, originalBranch, splittingWorktree, cardRows, splitOffCheck, splitOffBrief, originalPrNote, reviewLine, withClaims, claimShown, readyForWork, GROUPS, ROW_STATES, IN_REVIEW } from "./rows.mjs";
+import { computeRow, allowAction, orderOf, wantsRow, prSets, prRowTitle, sequenceOf, sequencePosition, sequenceViews, originalBranch, splittingWorktree, cardRows, splitOffCheck, splitOffBrief, originalPrNote, reviewLine, withClaims, claimShown, readyForWork, workUpForGrabs, GROUPS, ROW_STATES, IN_REVIEW } from "./rows.mjs";
 import { readGit, gitWatcher, checkoutNow } from "./git.mjs";
 import { commentRunSteps, unchanged, WORKING } from "./comment-runs.mjs";
 import { callService } from "../../bloom-services/sources.mjs";
-import { writeProse, digestOf, proseUsage, config, llmDir, SETTLE_MS } from "./prose.mjs";
+import { writeProse, writeStanding, digestOf, proseUsage, config, llmDir, SETTLE_MS } from "./prose.mjs";
 import { addDecider, deciderPage, answerDecider, waitForAnswers, waitingDeciders, dropDecider, isAbandoned } from "./deciders.mjs";
 import { cardOf, questionOf, agentState, readProgress, progressDir } from "./row-facts.mjs";
 import { ownReview, pool } from "./own-review.mjs";
@@ -76,6 +76,8 @@ import { developer } from "../../developer.mjs";
 import { openChange, openCommit } from "./open-change.mjs";
 import { workerState, workerSummary, workerGateNow, saveSettings, saveDeveloperSettings, recordHook, startRecording, workerLeftNow } from "./greenhouse-worker.mjs";
 import { readNeeds, passChange } from "./greenhouse-needs.mjs";
+import { READINESS_TARGETS, readinessTarget, mergeOffer } from "./readiness.mjs";
+import { HARVESTER_REPO, HARVESTER_TARGETS, harvesterTarget, lastSource, harvesterMergeOffer } from "./harvester.mjs";
 
 const execFileP = promisify(execFile);
 const args = process.argv.slice(2);
@@ -115,6 +117,12 @@ const proses = new Map(Object.entries(cache.proses || {}));      // card -> { ne
 const launches = new Map();                        // norm(worktree) -> { skill, at, failed }
 const workingSeen = new Map();                     // norm(worktree) -> when its agent was first seen working
 const removedWorktrees = new Set();
+// The Tools tab's release readiness checks: target key -> { at, report, fromSha, error, merged,
+// running } (readiness.mjs), kept only while the service runs.
+const readiness = new Map();
+// The Tools tab's harvester checks: harvester key -> { at, source, sourceSha, ahead, commits, error,
+// merged, running } (harvester.mjs), kept only while the service runs.
+const harvesters = new Map();
 // Each outside source: when it was last read, and the error when that read failed.
 const sources = {
   orca: { at: 0, error: "" }, github: { at: 0, error: "" }, youtrack: { at: 0, error: "" }, reviewable: { at: 0, error: "" },
@@ -666,13 +674,15 @@ function buildState() {
   const { rows, inReview, deciders } = buildRows();
   return {
     service: status(), board: remote?.board ?? boardWanted() ?? "", boards, developer: (dev.name || "").split(" ")[0],
-    rows, inReview, deciders, ...reviewLists(), readyForWork: readyForWork(remote?.cards || [], worktrees().values()),
+    rows, inReview, deciders, ...reviewLists(), ...workLists(),
     backForReview: extras.backForReview ?? null, standup: extras.standup ?? null, standupAt: STANDUP,
     staleWorktrees: extras.staleWorktrees?.filter(w => !removedWorktrees.has(norm(w.path))) ?? null,
     tasks: readTasks(dataFile("tasks.json")), checkedAt: sources.gather.at, gathering: sources.gather.running,
-    // Why a list could not be read in full (gather.mjs); the review requests come with every
-    // gather, the rest with the full one.
-    unavailable: { ...extras.unavailable, reviewRequests: remote?.unavailable?.reviewRequests },
+    // Why a list could not be read in full (gather.mjs); the review requests and the Ready For
+    // Work column come with every gather, the rest with the full one.
+    unavailable: { ...extras.unavailable, reviewRequests: remote?.unavailable?.reviewRequests, readyColumn: remote?.unavailable?.readyColumn },
+    readiness: READINESS_TARGETS.map(t => ({ key: t.key, name: t.name, ...readiness.get(t.key), merge: mergeOffer(t, readiness.get(t.key)) })),
+    harvesters: HARVESTER_TARGETS.map(t => ({ ...t, ...harvesters.get(t.key), merge: harvesterMergeOffer(t, harvesters.get(t.key)) })),
   };
 }
 let recomputeTimer = null;
@@ -834,6 +844,10 @@ async function act(b) {
   if (action === "split-off") return splitOff(String(b.card || ""), Number(b.place), b.front === true);
   if (action === "review-pr") return openReviewPr(String(b.pr || ""), b.front === true);
   if (action === "work-on-card") return workOnCard(String(b.card || ""));
+  if (action === "readiness") return checkReadiness(readinessTarget(String(b.target || "")));
+  if (action === "release-merge") return releaseMerge(readinessTarget(String(b.target || "")));
+  if (action === "harvester-check") return checkHarvester(harvesterTarget(String(b.target || "")));
+  if (action === "harvester-merge") return mergeHarvester(harvesterTarget(String(b.target || "")));
   // Everything else acts on a card's worktree, by the rule that set the button's enabled state,
   // run again on what Orca says now.
   await readPs();
@@ -930,12 +944,21 @@ async function openReviewPr(pr, front) {
   if (opened.created) gather(false);
   return { message: opened.message };
 }
-// The "Work on it" button of a line under "Ready for work": runs work-on-youtrack on the card,
-// which moves the card to In Progress, opens or creates its Orca worktree with Claude in it, brings
-// Orca to the front and asks this service to gather again. Only a card that the list shows can be
-// started this way.
+// "Yours to start" and "Work up for grabs" (rows.mjs, readyForWork and workUpForGrabs), from the
+// last gather's cards and Ready For Work column.
+function workLists() {
+  return {
+    readyForWork: readyForWork(remote?.cards || [], remote?.readyColumn ?? null, worktrees().values()),
+    workUpForGrabs: remote?.readyColumn ? workUpForGrabs(remote.readyColumn) : null,
+  };
+}
+// The "Work on it" button of a line under "Yours to start" or "Work up for grabs": runs
+// work-on-youtrack on the card, which assigns an unassigned card to the developer, moves the card to
+// In Progress, opens or creates its Orca worktree with Claude in it, brings Orca to the front and
+// asks this service to gather again. Only a card that one of the lists shows can be started this way.
 async function workOnCard(card) {
-  if (!readyForWork(remote?.cards || [], worktrees().values()).some(c => c.id === card)) throw new Error(`the dashboard does not list ${card} as ready for work; press Refresh`);
+  const lists = workLists();
+  if (![...lists.readyForWork, ...(lists.workUpForGrabs || [])].some(c => c.id === card)) throw new Error(`the dashboard does not list ${card} under "Yours to start" or "Work up for grabs"; press Refresh`);
   const script = path.join(repoDir, "work-on-youtrack", "work-on-youtrack.mjs");
   let out;
   // The script exits 1 on failure, with the reason in the JSON it prints.
@@ -947,6 +970,112 @@ async function workOnCard(card) {
   note(norm(r.worktree), `${card}: work-on-youtrack from the dashboard: ${message}`);
   gather(false);
   return { message };
+}
+// The Run button of a target on the Tools tab: runs release-readiness/readiness.mjs for it and keeps
+// its JSON. For a target that publishes by a merge, the head of `from` is read first: that commit is
+// what the Merge button merges, so nothing newer than the check goes out.
+async function checkReadiness(target) {
+  if (readiness.get(target.key)?.running) throw new Error(`${target.name}'s check is already running`);
+  readiness.set(target.key, { ...readiness.get(target.key), running: true });
+  recompute();
+  const result = { at: Date.now(), report: null, fromSha: null, error: "", merged: null, running: false };
+  try {
+    if (target.repo) result.fromSha = (await execFileP("gh", ["api", `repos/${target.repo}/commits/${target.from}`, "--jq", ".sha"], { windowsHide: true, timeout: 60_000 })).stdout.trim();
+    const script = path.join(repoDir, "release-readiness", "readiness.mjs");
+    const out = (await execFileP(process.execPath, [script, ...(target.arg ? [target.arg] : [])], { windowsHide: true, timeout: 10 * 60_000, maxBuffer: 16 << 20 })).stdout;
+    result.report = JSON.parse(out);
+  } catch (e) {
+    result.error = String(e.stderr || e.message).trim().split("\n").filter(Boolean).pop() || "the check failed";
+  }
+  result.at = Date.now();
+  readiness.set(target.key, result);
+  note(null, `release readiness of ${target.name}: ${result.error || "checked"}`);
+  recompute();
+  if (result.error) throw new Error(result.error);
+  summarizeStandings(target.key, result);
+  return { message: `Checked ${target.name}.` };
+}
+// Where each "Not in yet" card of a check stands, in one sentence from its latest comments
+// (prose.mjs, writeStanding), one card at a time. A card shows "standing" when its sentence came,
+// "standingPending" while it waits, and neither when the call failed or prose is off. A newer check
+// of the same target stops the old one's calls.
+async function summarizeStandings(key, result) {
+  if (!config().prose) return;
+  const cards = result.report.flatMap(e => e.versionCardsNotWaiting || []);
+  for (const c of cards) c.standingPending = true;
+  recompute();
+  for (const c of cards) {
+    if (readiness.get(key) !== result) return;
+    try { c.standing = await writeStanding(c); } catch (e) { log(`standing of ${c.id}: ${e.message}`); }
+    c.standingPending = false;
+    recompute();
+  }
+}
+// The Merge button of a target on the Tools tab: merges the commit of `from` that the last check
+// read into `to` on GitHub, by the rule that set the button's enabled state (readiness.mjs,
+// mergeOffer), then checks the target again.
+async function releaseMerge(target) {
+  const result = readiness.get(target.key);
+  const offer = mergeOffer(target, result);
+  if (!offer?.enabled) throw new Error(offer?.reason ?? `the dashboard offers no merge for ${target.name}; run the check`);
+  try {
+    await execFileP("gh", ["api", "-X", "POST", `repos/${target.repo}/merges`, "-f", `base=${target.to}`, "-f", `head=${result.fromSha}`, "-f", `commit_message=Merge ${target.from} into ${target.to}`], { windowsHide: true, timeout: 60_000 });
+  } catch (e) { throw new Error("GitHub did not merge it: " + String(e.stderr || e.message).trim().split("\n")[0]); }
+  result.merged = { at: Date.now(), sha: result.fromSha };
+  note(null, `merged ${target.from} (${result.fromSha.slice(0, 10)}) into ${target.to} of ${target.repo} from the dashboard`);
+  recompute();
+  checkReadiness(target).catch(() => {});
+  if (!target.then) return { message: `Merged ${target.from} into ${target.to}.` };
+  // `to` as it is now, just after the merge above, goes on into `then`.
+  try {
+    await execFileP("gh", ["api", "-X", "POST", `repos/${target.repo}/merges`, "-f", `base=${target.then}`, "-f", `head=${target.to}`, "-f", `commit_message=Merge ${target.to} into ${target.then}`], { windowsHide: true, timeout: 60_000 });
+  } catch (e) { throw new Error(`${target.from} is merged into ${target.to}, but GitHub did not merge ${target.to} into ${target.then}: ` + String(e.stderr || e.message).trim().split("\n")[0]); }
+  note(null, `merged ${target.to} into ${target.then} of ${target.repo} from the dashboard`);
+  return { message: `Merged ${target.from} into ${target.to}, then ${target.to} into ${target.then}.` };
+}
+/** GETs a GitHub REST path through `gh` and returns its JSON. */
+const githubGet = async p => JSON.parse((await execFileP("gh", ["api", p], { windowsHide: true, timeout: 60_000, maxBuffer: 32 << 20 })).stdout);
+// The Check button of a harvester on the Tools tab: finds the master or VersionX.Y branch that the
+// harvester's branch last took (harvester.mjs, lastSource), reads that branch's head, and lists the
+// commits it has that the harvester's branch lacks.
+async function checkHarvester(target) {
+  if (harvesters.get(target.key)?.running) throw new Error(`the ${target.name} check is already running`);
+  harvesters.set(target.key, { ...harvesters.get(target.key), running: true });
+  recompute();
+  const result = { at: 0, source: null, sourceSha: null, ahead: 0, commits: [], error: "", merged: null, running: false };
+  try {
+    const history = await githubGet(`repos/${HARVESTER_REPO}/commits?sha=${target.branch}&per_page=100`);
+    result.source = lastSource(history.map(c => c.commit.message));
+    if (!result.source) throw new Error(`none of the last 100 commits on ${target.branch} merges master or a VersionX.Y branch into a harvester branch, so the branch to merge is unknown`);
+    result.sourceSha = (await githubGet(`repos/${HARVESTER_REPO}/commits/${encodeURIComponent(result.source)}`)).sha;
+    const compare = await githubGet(`repos/${HARVESTER_REPO}/compare/${target.branch}...${result.sourceSha}?per_page=250`);
+    result.ahead = compare.ahead_by;
+    result.commits = compare.commits.reverse().map(c => ({ sha: c.sha.slice(0, 10), title: c.commit.message.split("\n")[0], author: c.author?.login ?? c.commit.author.name, date: c.commit.committer.date }));
+  } catch (e) {
+    result.error = String(e.stderr || e.message).trim().split("\n").filter(Boolean).pop() || "the check failed";
+  }
+  result.at = Date.now();
+  harvesters.set(target.key, result);
+  note(null, `harvester check of ${target.branch}: ${result.error || `${result.ahead} commits of ${result.source} wait`}`);
+  recompute();
+  if (result.error) throw new Error(result.error);
+  return { message: `Checked ${target.name}.` };
+}
+// The Merge button of a harvester on the Tools tab: merges the commit that the last check read into
+// the harvester's branch on GitHub, by the rule that set the button's enabled state
+// (harvester.mjs, harvesterMergeOffer), then checks again.
+async function mergeHarvester(target) {
+  const result = harvesters.get(target.key);
+  const offer = harvesterMergeOffer(target, result);
+  if (!offer?.enabled) throw new Error(offer?.reason ?? `nothing to merge into ${target.branch}; press Check`);
+  try {
+    await execFileP("gh", ["api", "-X", "POST", `repos/${HARVESTER_REPO}/merges`, "-f", `base=${target.branch}`, "-f", `head=${result.sourceSha}`, "-f", `commit_message=Merge ${result.source} into ${target.branch}`], { windowsHide: true, timeout: 60_000 });
+  } catch (e) { throw new Error("GitHub did not merge it: " + String(e.stderr || e.message).trim().split("\n")[0]); }
+  result.merged = { at: Date.now(), sha: result.sourceSha };
+  note(null, `merged ${result.source} (${result.sourceSha.slice(0, 10)}) into ${target.branch} from the dashboard`);
+  recompute();
+  checkHarvester(target).catch(() => {});
+  return { message: `Merged ${result.source} into ${target.branch}.` };
 }
 // Claim: asks GitHub for the developer's own review of a PR that "Review up for grabs" lists, so
 // that it leaves everyone else's list and joins the developer's "Yours to review". Unclaim takes
