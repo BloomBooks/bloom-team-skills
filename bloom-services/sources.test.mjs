@@ -4,7 +4,28 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
-import { unzip } from "./sources.mjs";
+import { bookFolderName, s3Listing, unzip } from "./sources.mjs";
+
+test("s3Listing reads each file's key and size whatever other elements S3 puts between them", () => {
+    const xml = `<?xml version="1.0" encoding="UTF-8"?><ListBucketResult><KeyCount>2</KeyCount><IsTruncated>true</IsTruncated>`
+        + `<NextContinuationToken>a&amp;b</NextContinuationToken>`
+        + `<Contents><Key>id/1/زناٞور/a.css</Key><LastModified>2026-12-03T14:33:09.000Z</LastModified><ETag>&quot;95&quot;</ETag>`
+        + `<ChecksumAlgorithm>CRC64NVME</ChecksumAlgorithm><ChecksumType>FULL_OBJECT</ChecksumType><Size>6727</Size><StorageClass>STANDARD</StorageClass></Contents>`
+        + `<Contents><Key>id/1/Tom &amp; Jerry/b.png</Key><Size>10</Size></Contents></ListBucketResult>`;
+    assert.deepEqual(s3Listing(xml), {
+        files: [{ key: "id/1/زناٞور/a.css", size: 6727 }, { key: "id/1/Tom & Jerry/b.png", size: 10 }],
+        nextToken: "a&b",
+    });
+});
+
+test("s3Listing gives no next token for the last page", () => {
+    assert.equal(s3Listing("<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>").nextToken, undefined);
+});
+
+test("bookFolderName keeps letters and marks in any script and replaces punctuation", () => {
+    assert.equal(bookFolderName("زناٞور"), "زناٞور");
+    assert.equal(bookFolderName("The Lazy Goat: part 1?"), "The Lazy Goat_ part 1_");
+});
 
 // A zip holding these files, each deflated or stored as `method` says, with names written as
 // UTF-8 bytes. It fills in the fields that unzip skips too, so that other zip tools open it.
