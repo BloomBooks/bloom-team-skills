@@ -32,7 +32,7 @@
     <a class="rail-item" href="#work" data-view="work">My Work <span class="rail-count" id="work-count" hidden></span></a>
     <a class="rail-item" href="#todos" data-view="todos">My TODOs/History <span class="rail-count" id="todos-count" hidden></span></a>
     <a class="rail-item" href="#prs" data-view="prs">PRs <span class="rail-count" id="prs-count" hidden></span></a>
-    <a class="rail-item" href="#tools" data-view="tools">Tools</a>
+    <a class="rail-item" href="#tools" data-view="tools">Tools <span class="rail-count" id="tools-count" hidden></span></a>
   </div>
   <hr class="rail-divider">
   <div class="rail-group rail-bottom">
@@ -111,6 +111,11 @@
 </div>
 
 <div class="wrap view" data-view="tools" id="tab-tools" hidden>
+  <section class="group tool" id="chain">
+    <h2>Merge up BloomDesktop's version chain <span class="info" tabindex="0" role="button" aria-label="About this tool" aria-describedby="chain-tip"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg><span class="tip" role="tooltip" id="chain-tip">BloomDesktop only. A fix made on a version branch must also reach every newer version branch and master, by merging each branch into the next one up: Version6.4 into Version6.5, Version6.5 into master. The live versions are the ones whose Beta or Release Publish config on TeamCity is not paused. The dashboard reads each step from GitHub every 15 minutes and on Refresh, and the rail counts the steps with commits waiting. Merge up makes a worktree from the upper branch and starts Claude, on Opus, there: it merges everything, which is the norm (it proposes holding a commit back only when a code comment or commit message says that change must not come up), builds the C#, runs the tests that the changes touch, and asks you on a decider form under "Waiting for your answers" on My Work. It pushes straight to the upper branch only on your yes. When it is done its report shows here and the dashboard removes the worktree. The steps go up oldest first, so a step waits while the one below it has commits waiting.</span></span></h2>
+    <div class="tool-rows" id="chain-steps"></div>
+  </section>
+
   <section class="group tool" id="harvester">
     <h2>Update harvester <span class="info" tabindex="0" role="button" aria-label="About this tool" aria-describedby="harvester-tip"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg><span class="tip" role="tooltip" id="harvester-tip">The harvester runs Bloom Desktop built from BloomDesktop's harvester-development or harvester-production branch. Each is updated by merging master or a VersionX.Y branch into it, never the other harvester branch: the one that its history last took (for example "Merge master into harvester-development"). Check finds that branch and lists the commits it would bring. Merge then merges, on GitHub, exactly the commit that the check read, and checks again.</span></span></h2>
     <div class="tool-rows" id="harvester-targets"></div>
@@ -311,6 +316,7 @@ function show(state) {
   renderReadiness(state.readiness);
   renderHarvesters(state.harvesters);
   renderCrowdin(state.crowdin);
+  renderChain(state.chain);
   document.getElementById("prs-empty").hidden = !["back", "requests", "grabs"].every(id => document.getElementById(id).hidden);
   showCount("work-count", state.rows.length, "cards of yours in progress or with comments");
   showCount("prs-count", [state.backForReview, state.reviewRequests, state.upForGrabs].reduce((n, list) => n + (list?.length ?? 0), 0), "PRs back with you, yours to review, or up for grabs");
@@ -721,13 +727,7 @@ function renderCrowdin(c) {
     if (await act({ action: "crowdin-start", paused: crowdinPaused, front: FRONT }, "Couldn't start the merge")) { crowdinPaused = false; renderCrowdin(lastCrowdin); }
   }, "crowdin-start");
   start.disabled = !c.start.enabled || awaitingResume || (needsPause && !crowdinPaused);
-  // A run under way gets the Orca button that My Work's rows have, which shows its Claude session.
-  if (c.run) {
-    start.className = "orca-icon";
-    start.textContent = "";
-    start.setAttribute("aria-label", c.start.reason);
-    start.innerHTML = orcaIcon(false);
-  }
+  if (c.run) asOrcaButton(start, c.start.reason);
   const k = c.check;
   const syncLink = text => el("a", { class: "btn", href: c.syncPage, target: "_blank", rel: "noopener", title: "Opens Crowdin's GitHub integration page for the SIL-Bloom project, where Pause Sync and Resume are" }, text);
   let pausedBox = null;
@@ -752,12 +752,8 @@ function renderCrowdin(c) {
     if (k.languages.length) body.push(el("p", { class: "rr-ids" }, k.languages.map(l => l.lang).join(", ")));
     body.push(el("p", { class: "rr-ids" }, "Last batch: " + k.lastMerges.map(m => `${m.branch} ${m.date || "none found"}`).join(", ")));
   }
-  if (c.run) {
-    let doing = "Claude is idle there; open it to see where it is.";
-    if (c.run.asking) doing = "Claude is asking you something there, or waits on a decider form under My Work.";
-    else if (c.run.working) doing = "Claude is working on it.";
-    body.push(el("p", { class: "rr-verdict" }, el("strong", {}, "Under way"), ` in ${c.run.path}. ${doing}`));
-  } else if (c.report) {
+  if (c.run) body.push(underWay(c.run));
+  else if (c.report) {
     const d = el("details", { class: "rr-commits" });
     d.open = crowdinReportOpen;
     d.addEventListener("toggle", () => { crowdinReportOpen = d.open; });
@@ -775,6 +771,72 @@ function renderCrowdin(c) {
     if (c.report.removeError) body.push(el("p", { class: "unreadable", role: "status" }, `Couldn't remove ${c.report.worktree}: ${c.report.removeError}. Remove it in Orca.`));
   }
   document.getElementById("crowdin-row").replaceChildren(el("div", { class: "rr" }, head, ...body));
+}
+// A Tools run under way gets the Orca button that My Work's rows have, which shows its Claude session.
+function asOrcaButton(b, label) {
+  b.className = "orca-icon";
+  b.textContent = "";
+  b.setAttribute("aria-label", label);
+  b.innerHTML = orcaIcon(false);
+}
+// The line saying where a Tools run under way is and what its agent is doing.
+function underWay(run) {
+  let doing = "Claude is idle there; open it to see where it is.";
+  if (run.asking) doing = "Claude is asking you something there, or waits on a decider form under My Work.";
+  else if (run.working) doing = "Claude is working on it.";
+  return el("p", { class: "rr-verdict" }, el("strong", {}, "Under way"), ` in ${run.path}. ${doing}`);
+}
+// ---- Tools: merge up the version chain --------------------------------------------------------------
+// Each step's last read, its run under way or its last run's report (service.mjs, chainState), and
+// the rail's count of steps with commits waiting.
+const openChainParts = new Set();   // "commits:<step>" and "report:<step>" lists the developer opened
+function keptOpen(key, summary, ...content) {
+  const d = el("details", { class: "rr-commits" });
+  d.open = openChainParts.has(key);
+  d.addEventListener("toggle", () => { if (d.open) openChainParts.add(key); else openChainParts.delete(key); });
+  d.append(el("summary", {}, summary), ...content);
+  return d;
+}
+function renderChain(c) {
+  const waiting = c.steps.filter(s => s.ahead > 0).length;
+  showCount("tools-count", waiting, `${waiting === 1 ? "step" : "steps"} of BloomDesktop's version chain with commits waiting to merge up`);
+  // Commits waiting or a run under way put the section first, in yellow; a chain read with nothing
+  // to do puts it last.
+  const todo = c.steps.some(s => s.ahead > 0 || s.run);
+  const section = document.getElementById("chain");
+  section.classList.toggle("todo", todo);
+  section.classList.toggle("idle", !todo && c.at > 0 && !c.error);
+  const rows = c.steps.map(s => {
+    let merge = null;
+    if (s.merge) {
+      merge = action("orca skill", s.merge.reason, s.merge.label, () => act({ action: "merge-up-start", step: s.key, front: FRONT }, `Couldn't start merging ${s.lower} into ${s.upper}`), "merge-up:" + s.key);
+      merge.disabled = !s.merge.enabled;
+      if (s.run) asOrcaButton(merge, s.merge.reason);
+    }
+    const head = el("div", { class: "rr-head" }, el("h3", {}, `${s.lower} into ${s.upper}`),
+      c.at && !c.reading ? el("span", { class: "when", title: "Read " + new Date(c.at).toLocaleString() }, "read " + daysAgo(new Date(c.at).toISOString()).toLowerCase()) : null,
+      merge);
+    const body = [];
+    if (s.error) body.push(el("p", { class: "unreadable", role: "status" }, "The read failed: " + s.error));
+    else {
+      body.push(el("p", { class: "rr-verdict" }, s.ahead
+        ? `${s.ahead} ${s.ahead === 1 ? "commit" : "commits"} on ${s.lower} wait to go into ${s.upper}` + (s.oldest ? `, the oldest ${daysAgo(s.oldest).toLowerCase()}.` : ".")
+        : `${s.upper} has everything on ${s.lower}; nothing to merge.`));
+      if (s.commits.length) body.push(keptOpen("commits:" + s.key, s.commits.length < s.ahead ? `The first ${s.commits.length} of them, newest first` : "The commits, newest first",
+        el("ul", { class: "lines" }, ...s.commits.map(x => lineItem({ summary: x.title, id: x.sha, url: `https://github.com/${c.repo}/commit/${x.sha}` }, x.date, "By " + x.author + ";")))));
+    }
+    if (s.run) body.push(underWay(s.run));
+    else if (s.report) {
+      const when = `${daysAgo(new Date(s.report.at).toISOString()).toLowerCase()} at ${new Date(s.report.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+      body.push(el("p", { class: "rr-verdict" }, el("strong", {}, s.report.status === "done" ? "The last merge up finished" : "The last merge up stopped"), ` ${when}.`),
+        keptOpen("report:" + s.key, "The report", el("pre", { class: "rr-report" }, s.report.report)));
+      if (s.report.removeError) body.push(el("p", { class: "unreadable", role: "status" }, `Couldn't remove ${s.report.worktree}: ${s.report.removeError}. Remove it in Orca.`));
+    }
+    return el("div", { class: "rr" + (s.ahead > 0 || s.run ? " todo" : "") }, head, ...body);
+  });
+  if (c.error) rows.unshift(el("p", { class: "unreadable", role: "status" }, "Couldn't read the chain: " + c.error));
+  else if (!c.at) rows.push(el("p", { class: "rr-verdict" }, "Reading the chain…"));
+  document.getElementById("chain-steps").replaceChildren(...rows);
 }
 let tipCount = 0;
 // The cards whose latest comments the developer opened, kept open when the state is drawn again.

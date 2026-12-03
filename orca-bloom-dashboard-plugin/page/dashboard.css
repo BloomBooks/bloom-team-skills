@@ -39,6 +39,11 @@ body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--fo
    and lists. */
 #tab-tools, section.tool { align-content: start; }
 section.tool { padding: 14px 16px 16px; border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 1px 3px rgb(0 0 0 / 0.25); }
+/* A tool with something to do comes first, in the developer's yellow; one with nothing to do goes last. */
+section.tool.todo { order: -1; border-color: var(--you); background: var(--you-bg); }
+section.tool.todo > h2 { color: var(--you); }
+section.tool.idle { order: 1; }
+.rr.todo .rr-verdict { color: var(--you); }
 .tool-rows { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
 .rr { padding: 8px 12px; border-bottom: 1px solid var(--line); }
 .rr:last-child { border-bottom: 0; }

@@ -78,7 +78,9 @@ import { workerState, workerSummary, workerGateNow, saveSettings, saveDeveloperS
 import { readNeeds, passChange } from "./greenhouse-needs.mjs";
 import { READINESS_TARGETS, readinessTarget, mergeOffer } from "./readiness.mjs";
 import { HARVESTER_REPO, HARVESTER_TARGETS, harvesterTarget, lastSource, harvesterMergeOffer } from "./harvester.mjs";
-import { CROWDIN_NAME, DONE_FILE, CROWDIN_MODEL, CROWDIN_SYNC_PAGE, crowdinWorktree, languagesOf, strayFiles, strayCommits, crowdinStartOffer, crowdinBrief, parseDone } from "./crowdin.mjs";
+import { CROWDIN_NAME, DONE_FILE, CROWDIN_MODEL, CROWDIN_SYNC_PAGE, crowdinWorktree, languagesOf, strayFiles, strayCommits, crowdinStartOffer, crowdinBrief } from "./crowdin.mjs";
+import { parseDone } from "./agent-run.mjs";
+import { CHAIN_REPO, CHAIN_MODEL, MERGE_UP_DONE_FILE, liveVersions, chainSteps, mergeUpName, mergeUpWorktree, mergeUpOffer, mergeUpBrief } from "./version-chain.mjs";
 
 const execFileP = promisify(execFile);
 const args = process.argv.slice(2);
@@ -128,10 +130,19 @@ const harvesters = new Map();
 // while the service runs, and the report of the last run that ended ({ at, worktree, status,
 // report, removeError?, resumed }), kept in crowdin-report.json, because a run's worktree is gone
 // once it ends and the reminder to resume Crowdin's sync must outlast a restart.
-const crowdin = { check: null, checking: false, report: readJsonFile(dataFile("crowdin-report.json"), null), finishing: false };
+const crowdin = { check: null, checking: false, report: readJsonFile(dataFile("crowdin-report.json"), null) };
 function setCrowdinReport(report) {
   crowdin.report = report;
   writeJsonFile(dataFile("crowdin-report.json"), report);
+}
+// The Tools tab's version chain (version-chain.mjs): the last read of its steps ({ at, error, steps:
+// [{ key, lower, upper, ahead, oldest, commits, error }] }) and whether one is running, kept only
+// while the service runs, and each step's last run report (step key -> { at, worktree, status,
+// report, removeError? }), kept in merge-up-reports.json, because a run's worktree is gone once it ends.
+const chain = { read: null, reading: false, reports: readJsonFile(dataFile("merge-up-reports.json"), null) || {} };
+function setMergeUpReport(key, report) {
+  chain.reports[key] = report;
+  writeJsonFile(dataFile("merge-up-reports.json"), chain.reports);
 }
 // Each outside source: when it was last read, and the error when that read failed.
 const sources = {
@@ -402,7 +413,7 @@ async function refreshAll() {
   const prs = [...new Set([...rowsNow, ...inReviewNow].map(r => r.pr).filter(Boolean))];
   const reads = pool(prs.flatMap(pr => [["comments", pr], ["review", pr]]), 4, ([kind, pr]) => readReview(kind, pr));
   if (gathering) await gathering;
-  await Promise.all([gather(true), readPs(), reads, ...[...rowsNow, ...inReviewNow].map(r => r.key && refreshGit(r.key))]);
+  await Promise.all([gather(true), readPs(), reads, readChain(), ...[...rowsNow, ...inReviewNow].map(r => r.key && refreshGit(r.key))]);
   // All of it was just read, so the timer starts over from now.
   const now = Date.now();
   due.git = now;
@@ -694,6 +705,7 @@ function buildState() {
     readiness: READINESS_TARGETS.map(t => ({ key: t.key, name: t.name, ...readiness.get(t.key), merge: mergeOffer(t, readiness.get(t.key)) })),
     harvesters: HARVESTER_TARGETS.map(t => ({ ...t, ...harvesters.get(t.key), merge: harvesterMergeOffer(t, harvesters.get(t.key)) })),
     crowdin: crowdinState(),
+    chain: chainState(),
   };
 }
 let recomputeTimer = null;
@@ -860,6 +872,7 @@ async function act(b) {
   if (action === "harvester-check") return checkHarvester(harvesterTarget(String(b.target || "")));
   if (action === "harvester-merge") return mergeHarvester(harvesterTarget(String(b.target || "")));
   if (action === "crowdin-check") return checkCrowdin();
+  if (action === "merge-up-start") return startMergeUp(String(b.step || ""));
   if (action === "crowdin-start") return startCrowdin(b.paused === true);
   if (action === "crowdin-resumed") {
     if (!crowdin.report) throw new Error("no Crowdin merge has ended");
@@ -1182,29 +1195,117 @@ async function startCrowdin(paused) {
   readPsSoon();
   return { message };
 }
-// A run ends when its agent has written DONE_FILE and is no longer working: the service keeps the
-// report and removes the worktree with its branch. Called from tick().
-async function finishCrowdinRun() {
-  const w = crowdinWorktree(ps);
-  if (!w || crowdin.finishing) return;
-  // A worktree that Orca would not remove stays until the developer removes it; no retrying.
-  if (crowdin.report?.worktree === w.path && crowdin.report.removeError) return;
-  const file = path.join(w.path, DONE_FILE);
-  if (!fs.existsSync(file) || activityOf(norm(w.path)).working) return;
-  crowdin.finishing = true;
+// A Tools run ends when its agent has written its done file (agent-run.mjs) and is no longer
+// working: the service keeps the report through `save` and removes the worktree with its branch.
+// `prior` is the last report kept; a worktree that Orca would not remove stays until the developer
+// removes it, with no retrying. Called from tick().
+const finishing = new Set();
+async function finishRun(w, doneFile, prior, save, what) {
+  if (!w || finishing.has(w.path)) return false;
+  if (prior?.worktree === w.path && prior.removeError) return false;
+  const file = path.join(w.path, doneFile);
+  if (!fs.existsSync(file) || activityOf(norm(w.path)).working) return false;
+  finishing.add(w.path);
+  let report = null;
   try {
-    setCrowdinReport({ at: Date.now(), worktree: w.path, ...parseDone(fs.readFileSync(file, "utf8")), resumed: false });
-    note(null, `Crowdin merge ${crowdin.report.status}; removing ${w.path}`);
+    report = { at: Date.now(), worktree: w.path, ...parseDone(fs.readFileSync(file, "utf8")) };
+    save(report);
+    note(null, `${what} ${report.status}; removing ${w.path}`);
     await orca("worktree", "rm", "--worktree", "path:" + w.path, "--force", "--delete-branch");
     removedWorktrees.add(norm(w.path));
   } catch (e) {
-    setCrowdinReport({ ...crowdin.report, removeError: String(e.message).split("\n")[0] });
-    log("crowdin cleanup: " + e.message);
+    if (report) save({ ...report, removeError: String(e.message).split("\n")[0] });
+    log(`${what} cleanup: ` + e.message);
   } finally {
-    crowdin.finishing = false;
+    finishing.delete(w.path);
     readPsSoon();
     recompute();
   }
+  return true;
+}
+const finishCrowdinRun = () => finishRun(crowdinWorktree(ps), DONE_FILE, crowdin.report, r => setCrowdinReport({ ...r, resumed: false }), "Crowdin merge");
+// A merge-up run that ends changes what waits, so the chain is read again.
+function finishMergeUpRuns() {
+  for (const step of chain.read?.steps ?? []) {
+    finishRun(mergeUpWorktree(ps, step), MERGE_UP_DONE_FILE, chain.reports[step.key], r => setMergeUpReport(step.key, r), `merge of ${step.lower} into ${step.upper}`)
+      .then(ended => { if (ended) readChain(); });
+  }
+}
+
+// ---- Tools: version chain ----------------------------------------------------------------------
+// What the version chain section shows: each step's last read, its run under way, its last report,
+// and its Merge up button (version-chain.mjs, mergeUpOffer).
+function chainState() {
+  const steps = chain.read?.steps ?? [];
+  return {
+    repo: CHAIN_REPO, at: chain.read?.at ?? 0, error: chain.read?.error ?? "", reading: chain.reading,
+    steps: steps.map((s, i) => {
+      const w = mergeUpWorktree(ps, s);
+      const run = w ? { path: w.path, ...activityOf(norm(w.path)) } : null;
+      return { ...s, run, report: chain.reports[s.key] ?? null, merge: mergeUpOffer(steps, i, run) };
+    }),
+  };
+}
+// Reads the chain: the live versions from TeamCity's unpaused Publish configs, then one GitHub
+// compare per step for the commits on the lower branch that the upper one lacks. Runs every FULL_MS
+// while the page is visible, on Refresh, and after a run ends. It never throws; a failure is the
+// read's error.
+async function readChain() {
+  if (chain.reading) return;
+  chain.reading = true;
+  const read = { at: 0, error: "", steps: [] };
+  try {
+    const res = await fetch("https://build.palaso.org/guestAuth/app/rest/buildTypes?locator=affectedProject:(id:Bloom_Publish),paused:false&fields=buildType(id,name,projectId)", { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(30_000) });
+    if (!res.ok) throw new Error(`TeamCity answered ${res.status}`);
+    const versions = liveVersions((await res.json()).buildType ?? []);
+    if (!versions.length) throw new Error("TeamCity has no unpaused Beta or Release Publish config, so the live versions are unknown");
+    read.steps = await Promise.all(chainSteps(versions).map(async step => {
+      try {
+        const c = await githubGet(`repos/${CHAIN_REPO}/compare/${step.upper}...${step.lower}?per_page=100`);
+        const commits = c.commits.reverse().map(x => ({ sha: x.sha.slice(0, 10), title: x.commit.message.split("\n")[0], author: x.author?.login ?? x.commit.author.name, date: x.commit.committer.date }));
+        return { ...step, ahead: c.ahead_by, oldest: commits.at(-1)?.date ?? null, commits, error: "" };
+      } catch (e) {
+        return { ...step, ahead: 0, oldest: null, commits: [], error: String(e.stderr || e.message).trim().split("\n").filter(Boolean).pop() || "the read failed" };
+      }
+    }));
+  } catch (e) {
+    read.error = String(e.message).split("\n")[0];
+  }
+  read.at = Date.now();
+  // A failed read keeps the steps of the last good one, so a run under way stays visible.
+  chain.read = read.error && chain.read ? { ...chain.read, at: read.at, error: read.error } : read;
+  chain.reading = false;
+  note(null, `version chain read: ${read.error || read.steps.map(s => `${s.lower}>${s.upper} ${s.error ? "failed" : s.ahead}`).join(", ")}`);
+  recompute();
+}
+// The Merge up button of a step: in the step's worktree when one is there (starting Claude in it
+// when no agent is), otherwise in a new merge-up-<lower>-<upper>-<date> worktree made from
+// origin/<upper>, Claude starts on Opus with mergeUpBrief. While a run is under way, the button shows
+// its Claude session instead.
+async function startMergeUp(key) {
+  await readPs();
+  const step = chainState().steps.find(s => s.key === key);
+  if (!step) throw new Error(`the dashboard does not list the step ${key}; press Refresh`);
+  if (!step.merge?.enabled) throw new Error(step.merge?.reason ?? `nothing waits on ${step.lower} for ${step.upper}`);
+  if (sources.orca.error) throw new Error("Orca is not answering, so nothing can be started there.");
+  const existing = mergeUpWorktree((await orca("worktree", "list")).worktrees, step);
+  let message;
+  if (existing && (await agentTerminal(existing.path))) message = await openWorktree(existing.path);
+  else if (existing) {
+    await launchClaude(existing.path, mergeUpBrief(step), CHAIN_MODEL);
+    message = "Started Claude on the merge in " + existing.path;
+  } else {
+    const { repoId, path: clone } = await bloomDesktopClone();
+    await execFileP("git", ["-C", clone, "fetch", "-q", "origin", step.upper, step.lower], { windowsHide: true, timeout: 5 * 60_000 });
+    const name = `${mergeUpName(step)}-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}`;
+    const r = await orca("worktree", "create", "--repo", "id:" + repoId, "--name", name, "--base-branch", "origin/" + step.upper, "--no-parent", "--activate",
+      "--agent", "claude", "--model", CHAIN_MODEL, "--prompt", mergeUpBrief(step));
+    message = "Made " + (r.worktree?.path || name) + ` and started Claude (Opus) on merging ${step.lower} into ${step.upper}`;
+  }
+  note(null, "Merge up: " + message);
+  await bringOrcaToFront().catch(e => log("front: " + e.message));
+  readPsSoon();
+  return { message };
 }
 // Claim: asks GitHub for the developer's own review of a PR that "Review up for grabs" lists, so
 // that it leaves everyone else's list and joins the developer's "Yours to review". Unclaim takes
@@ -1262,10 +1363,12 @@ function tick() {
   if (looking && !wasVisible) { due.ps = 0; due.git = 0; reviewDue.clear(); }
   wasVisible = looking;
   finishCrowdinRun();
+  finishMergeUpRuns();
   // Launches and open runs need Orca's word even when nobody looks, but only as a slow check.
   const psEvery = workerConnected() ? PS_CHECK_MS : looking ? PS_POLL_MS : PS_CHECK_MS;
   if ((looking || runs.runs.some(isOpen)) && now - due.ps >= psEvery) { due.ps = now; readPs(); }
   if (!looking) return;
+  if (now - (chain.read?.at || 0) >= FULL_MS) readChain();
   if (now - (sources.gather.fullAt || extras.at || 0) >= FULL_MS && !gathering) gather(true);
   else if (now - sources.gather.at >= CORE_MS && !gathering) gather(false);
   if (now - due.git >= GIT_MS) { due.git = now; for (const r of [...rowsNow, ...inReviewNow]) if (r.key) refreshGit(r.key); for (const k of viewKeys) refreshGit(k); }

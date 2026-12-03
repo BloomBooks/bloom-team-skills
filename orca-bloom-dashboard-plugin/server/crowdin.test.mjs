@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { crowdinWorktree, languagesOf, strayFiles, strayCommits, crowdinStartOffer, parseDone, CROWDIN_FRESH_MS } from "./crowdin.mjs";
+import { crowdinWorktree, languagesOf, strayFiles, strayCommits, crowdinStartOffer, CROWDIN_FRESH_MS } from "./crowdin.mjs";
 
 test("crowdinWorktree: finds the run's worktree by folder or branch, not others", () => {
   const list = [
@@ -51,10 +51,4 @@ test("crowdinStartOffer: stray changes still start, so Claude can raise them", (
   const offer = crowdinStartOffer(check({ strays: { commits: ["x"], files: [] } }), null, now);
   assert.equal(offer.enabled, true);
   assert.match(offer.reason, /more than translations/);
-});
-
-test("parseDone: reads the status line and the report", () => {
-  assert.deepEqual(parseDone("\uFEFFDONE\r\nPushed abc to master.\nPicked onto Version6.5."), { status: "done", report: "Pushed abc to master.\nPicked onto Version6.5." });
-  assert.equal(parseDone("STOPPED\nl10n_master moved").status, "stopped");
-  assert.equal(parseDone("something odd").status, "stopped");
 });
