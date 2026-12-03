@@ -323,8 +323,8 @@ document.getElementById("check-now").addEventListener("click", async e => {
   label.textContent = "Refresh";
 });
 // ---- the tabs in the rail ------------------------------------------------------------------------
-// My Work and Tools. The tab shown is in the address (#work, #tools), so the browser's Back works,
-// and is remembered for the next time the window opens.
+// My Work and Tools. The tab shown is in the address (#work, #tools), so the browser's Back works.
+// The page always opens on My Work, whatever the address says.
 const TABS = ["work", "tools"];
 function showTab(tab) {
   for (const t of TABS) document.getElementById("tab-" + t).hidden = t !== tab;
@@ -332,15 +332,10 @@ function showTab(tab) {
     if (a.dataset.tab === tab) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
   }
-  try { localStorage.setItem("dashboard-tab", tab); } catch {}
 }
-function tabFromAddress() {
-  let tab = location.hash.slice(1);
-  if (!TABS.includes(tab)) try { tab = localStorage.getItem("dashboard-tab"); } catch {}
-  return TABS.includes(tab) ? tab : "work";
-}
-addEventListener("hashchange", () => showTab(tabFromAddress()));
-showTab(tabFromAddress());
+addEventListener("hashchange", () => showTab(TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "work"));
+history.replaceState(null, "", location.pathname + location.search);
+showTab("work");
 connect();
 setInterval(showChecked, 30000);
 setInterval(() => {
