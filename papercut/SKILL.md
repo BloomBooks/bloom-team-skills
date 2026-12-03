@@ -57,6 +57,10 @@ Keep this under a minute — do not derail the task you were doing.
 3. Git handling depends on which repo you wrote to:
    - **The repo you're currently working in:** just leave the edit in the working tree — it
      rides along in the next commit. Do **not** make a separate commit for it.
+   - **Any agent committing in a repo** (whether or not it wrote the entry): when `git status`
+     shows an uncommitted `PAPERCUTS.md`, add it to the commit you are making, whatever that
+     commit is about. Do not leave it out as unrelated or as someone else's work; an entry left
+     out of every commit never reaches the repo.
    - **bloom-team-skills (when it's not your current working repo):** commit and push the
      entry immediately (`papercut: <title>`). An uncommitted edit in a repo nobody has open
      would be lost, and that repo takes direct commits to main.
