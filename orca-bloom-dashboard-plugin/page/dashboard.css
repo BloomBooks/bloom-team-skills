@@ -6,7 +6,7 @@
   --bg: #0d1015; --surface: #141920; --fg: #e6eaf0; --muted: #8b95a5; --line: #232a35;
   --accent: #5eb1ff; --you: #ffb454; --you-bg: #3a2a12; --agent: #7fd1ae; --agent-bg: #13302a;
   --idle: #8b95a5; --idle-bg: #1c222b; --done: #c792ea;
-  --added: #3fb950; --removed: #f85149;
+  --added: #8ecfa4; --removed: #e79993;
   /* Fonts that come with Windows, so the page downloads none. */
   --font-body: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --font-mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
