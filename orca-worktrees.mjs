@@ -385,10 +385,11 @@ export async function openPrWorktree({ pr, card = null, title = "" }) {
   };
 }
 
-// Starts Claude in a worktree that exists, with `prompt` as its first message when given, as a
-// chat or in a terminal per the developer's Orca setting, and shows it. Returns launchSummary.
-export async function launchClaude(wt, prompt) {
-  const r = await orca("agent", "launch", "--agent", "claude", "--worktree", "path:" + wt, ...(prompt ? ["--prompt", prompt] : []), "--focus");
+// Starts Claude in a worktree that exists, with `prompt` as its first message when given, on
+// `model` when given, as a chat or in a terminal per the developer's Orca setting, and shows it.
+// Returns launchSummary.
+export async function launchClaude(wt, prompt, model) {
+  const r = await orca("agent", "launch", "--agent", "claude", "--worktree", "path:" + wt, ...(prompt ? ["--prompt", prompt] : []), ...(model ? ["--model", model] : []), "--focus");
   return launchSummary(r.launch || r);
 }
 

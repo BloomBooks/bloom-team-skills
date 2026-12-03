@@ -116,6 +116,11 @@
     <div class="tool-rows" id="harvester-targets"></div>
   </section>
 
+  <section class="group tool" id="crowdin">
+    <h2>Merge Crowdin translations <span class="info" tabindex="0" role="button" aria-label="About this tool" aria-describedby="crowdin-tip"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg><span class="tip" role="tooltip" id="crowdin-tip">Check reads, in your BloomDesktop clone, what Crowdin's l10n_master branch holds for master: how many commits, which languages, and whether anything in it is not a translation. Open Crowdin, click Pause Sync there, and tick "I paused the sync"; then Start merge makes a crowdin-merge worktree from master (or uses the one that is there) and starts Claude, on Opus, on the merge-crowdin-translations skill. It asks you its questions on decider forms, under "Waiting for your answers" on My Work, and pushes nothing you haven't approved there. When it is done it writes its report, which shows here, and the dashboard removes the worktree. Then resume the sync on Crowdin.</span></span></h2>
+    <div class="tool-rows" id="crowdin-row"></div>
+  </section>
+
   <section class="group tool" id="readiness">
     <h2>Release readiness <span class="info" tabindex="0" role="button" aria-label="About this tool" aria-describedby="readiness-tip"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg><span class="tip" role="tooltip" id="readiness-tip">Check runs the release-readiness skill's script for that product: the changes waiting for its next publish, and which of the cards they name are not resolved yet, so they hold the publish up. Bloom Desktop's beta and release publish from TeamCity. Bloom Library and bloom-player publish by merging master into release: when nothing holds that up, Merge does it on GitHub, taking master as it was when the check ran, and then checks again. For Bloom Library it then merges release into embed too.</span></span></h2>
     <div class="tool-rows" id="readiness-targets"></div>
@@ -305,6 +310,7 @@ function show(state) {
   renderStale(state.staleWorktrees);
   renderReadiness(state.readiness);
   renderHarvesters(state.harvesters);
+  renderCrowdin(state.crowdin);
   document.getElementById("prs-empty").hidden = !["back", "requests", "grabs"].every(id => document.getElementById(id).hidden);
   showCount("work-count", state.rows.length, "cards of yours in progress or with comments");
   showCount("prs-count", [state.backForReview, state.reviewRequests, state.upForGrabs].reduce((n, list) => n + (list?.length ?? 0), 0), "PRs back with you, yours to review, or up for grabs");
@@ -692,6 +698,83 @@ function renderHarvesters(targets) {
     }
     return el("div", { class: "rr" }, head, ...body);
   }));
+}
+// ---- Tools: Crowdin merge ---------------------------------------------------------------------------
+// The last Check, the run under way and the last run's report (service.mjs, crowdinState).
+let crowdinReportOpen = false;
+// Ticked by the developer once they have paused Crowdin's sync; Start merge needs it.
+let crowdinPaused = false;
+let lastCrowdin = null;
+function renderCrowdin(c) {
+  lastCrowdin = c;
+  const check = action("orca skill", "See what Crowdin's l10n_master holds for master", c.checking ? "Checking…" : c.check ? "Check again" : "Check",
+    () => act({ action: "crowdin-check" }, "Couldn't check Crowdin"), "crowdin-check");
+  check.disabled = c.checking;
+  // After a run, the sync stays paused until the developer says they resumed it; a new run starts
+  // from a resumed sync, so the pause controls wait until then.
+  const awaitingResume = !c.run && c.report && !c.report.resumed;
+  const needsPause = !c.run && !awaitingResume;
+  let startTitle = c.start.reason;
+  if (awaitingResume) startTitle = "Resume Crowdin's sync from the last merge first";
+  else if (needsPause && !crowdinPaused) startTitle = "Pause the sync on Crowdin and tick the box first";
+  const start = action("orca skill", startTitle, c.start.label, async () => {
+    if (await act({ action: "crowdin-start", paused: crowdinPaused, front: FRONT }, "Couldn't start the merge")) { crowdinPaused = false; renderCrowdin(lastCrowdin); }
+  }, "crowdin-start");
+  start.disabled = !c.start.enabled || awaitingResume || (needsPause && !crowdinPaused);
+  // A run under way gets the Orca button that My Work's rows have, which shows its Claude session.
+  if (c.run) {
+    start.className = "orca-icon";
+    start.textContent = "";
+    start.setAttribute("aria-label", c.start.reason);
+    start.innerHTML = orcaIcon(false);
+  }
+  const k = c.check;
+  const syncLink = text => el("a", { class: "btn", href: c.syncPage, target: "_blank", rel: "noopener", title: "Opens Crowdin's GitHub integration page for the SIL-Bloom project, where Pause Sync and Resume are" }, text);
+  let pausedBox = null;
+  if (needsPause) {
+    const box = el("input", { type: "checkbox" });
+    box.checked = crowdinPaused;
+    box.addEventListener("change", () => { crowdinPaused = box.checked; renderCrowdin(lastCrowdin); });
+    pausedBox = el("label", { class: "rr-confirm", title: "Start merge stays off until you say the sync is paused; otherwise Crowdin keeps adding commits that the merge would lose" }, box, " I paused the sync");
+  }
+  const head = el("div", { class: "rr-head" }, el("h3", {}, "BloomDesktop"),
+    k?.at && !c.checking ? el("span", { class: "when", title: "Checked " + new Date(k.at).toLocaleString() }, "checked " + daysAgo(new Date(k.at).toISOString()).toLowerCase()) : null,
+    // While a run is under way its agent reads l10n_master itself, so there is no Check.
+    c.run ? null : check, needsPause ? syncLink("Open Crowdin to pause sync") : null, pausedBox, start);
+  const body = [];
+  if (k?.error) body.push(el("p", { class: "unreadable", role: "status" }, "The check failed: " + k.error));
+  else if (k) {
+    body.push(el("p", { class: "rr-verdict" }, ...(k.pr && k.commits
+      ? [`${k.commits} commits of translations wait on l10n_master` + (k.oldest ? `, the oldest ${daysAgo(k.oldest).toLowerCase()}` : "") + `, in ${k.languages.length} ${k.languages.length === 1 ? "language" : "languages"}: `, link(k.pr.url, "PR " + k.pr.number)]
+      : ["Crowdin has no translations waiting."])));
+    if (k.strays.commits.length || k.strays.files.length)
+      body.push(el("p", { class: "unreadable", role: "status" }, "Not only translations: " + [...k.strays.commits, ...k.strays.files].slice(0, 8).join("; ") + ". Claude will put this to you first."));
+    if (k.languages.length) body.push(el("p", { class: "rr-ids" }, k.languages.map(l => l.lang).join(", ")));
+    body.push(el("p", { class: "rr-ids" }, "Last batch: " + k.lastMerges.map(m => `${m.branch} ${m.date || "none found"}`).join(", ")));
+  }
+  if (c.run) {
+    let doing = "Claude is idle there; open it to see where it is.";
+    if (c.run.asking) doing = "Claude is asking you something there, or waits on a decider form under My Work.";
+    else if (c.run.working) doing = "Claude is working on it.";
+    body.push(el("p", { class: "rr-verdict" }, el("strong", {}, "Under way"), ` in ${c.run.path}. ${doing}`));
+  } else if (c.report) {
+    const d = el("details", { class: "rr-commits" });
+    d.open = crowdinReportOpen;
+    d.addEventListener("toggle", () => { crowdinReportOpen = d.open; });
+    d.append(el("summary", {}, "The report"), el("pre", { class: "rr-report" }, c.report.report));
+    const when = `${daysAgo(new Date(c.report.at).toISOString()).toLowerCase()} at ${new Date(c.report.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+    body.push(el("p", { class: "rr-verdict" }, el("strong", {}, c.report.status === "done" ? "The last merge finished" : "The last merge stopped"),
+      ` ${when}.` + (c.report.resumed ? " You resumed Crowdin's sync." : "")));
+    // Crowdin's sync stays paused until the developer resumes it, so the reminder stays until they say so.
+    if (!c.report.resumed) {
+      const resumed = action("orca skill", "Say that you clicked Resume on Crowdin's page, which takes this reminder away", "I resumed the sync",
+        () => act({ action: "crowdin-resumed" }, "Couldn't note that"), "crowdin-resumed");
+      body.push(el("p", { class: "rr-verdict rr-resume" }, "Crowdin's sync is still paused. ", syncLink("Open Crowdin to resume sync"), " ", resumed));
+    }
+    body.push(d);
+    if (c.report.removeError) body.push(el("p", { class: "unreadable", role: "status" }, `Couldn't remove ${c.report.worktree}: ${c.report.removeError}. Remove it in Orca.`));
+  }
+  document.getElementById("crowdin-row").replaceChildren(el("div", { class: "rr" }, head, ...body));
 }
 let tipCount = 0;
 // The cards whose latest comments the developer opened, kept open when the state is drawn again.

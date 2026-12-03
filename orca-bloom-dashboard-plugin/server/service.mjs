@@ -71,13 +71,14 @@ import { prComments } from "./pr-comments.mjs";
 import { STANDUP } from "./standup.mjs";
 import { changeTask, readTasks, TASK_ACTIONS } from "./tasks.mjs";
 import { unconfirmed } from "./stale-worktrees.mjs";
-import { orca, norm, setLog, bringOrcaToFront, openWorktree, createWorktree, runSkill, sendPrompt, openInVsCode, launchClaude, openPrWorktree } from "../../orca-worktrees.mjs";
+import { orca, norm, setLog, bringOrcaToFront, openWorktree, createWorktree, runSkill, sendPrompt, openInVsCode, launchClaude, openPrWorktree, orcaRepoId, agentTerminal } from "../../orca-worktrees.mjs";
 import { developer } from "../../developer.mjs";
 import { openChange, openCommit } from "./open-change.mjs";
 import { workerState, workerSummary, workerGateNow, saveSettings, saveDeveloperSettings, recordHook, startRecording, workerLeftNow } from "./greenhouse-worker.mjs";
 import { readNeeds, passChange } from "./greenhouse-needs.mjs";
 import { READINESS_TARGETS, readinessTarget, mergeOffer } from "./readiness.mjs";
 import { HARVESTER_REPO, HARVESTER_TARGETS, harvesterTarget, lastSource, harvesterMergeOffer } from "./harvester.mjs";
+import { CROWDIN_NAME, DONE_FILE, CROWDIN_MODEL, CROWDIN_SYNC_PAGE, crowdinWorktree, languagesOf, strayFiles, strayCommits, crowdinStartOffer, crowdinBrief, parseDone } from "./crowdin.mjs";
 
 const execFileP = promisify(execFile);
 const args = process.argv.slice(2);
@@ -123,6 +124,15 @@ const readiness = new Map();
 // The Tools tab's harvester checks: harvester key -> { at, source, sourceSha, ahead, commits, error,
 // merged, running } (harvester.mjs), kept only while the service runs.
 const harvesters = new Map();
+// The Tools tab's Crowdin merge (crowdin.mjs): the last Check and whether one is running, kept only
+// while the service runs, and the report of the last run that ended ({ at, worktree, status,
+// report, removeError?, resumed }), kept in crowdin-report.json, because a run's worktree is gone
+// once it ends and the reminder to resume Crowdin's sync must outlast a restart.
+const crowdin = { check: null, checking: false, report: readJsonFile(dataFile("crowdin-report.json"), null), finishing: false };
+function setCrowdinReport(report) {
+  crowdin.report = report;
+  writeJsonFile(dataFile("crowdin-report.json"), report);
+}
 // Each outside source: when it was last read, and the error when that read failed.
 const sources = {
   orca: { at: 0, error: "" }, github: { at: 0, error: "" }, youtrack: { at: 0, error: "" }, reviewable: { at: 0, error: "" },
@@ -683,6 +693,7 @@ function buildState() {
     unavailable: { ...extras.unavailable, reviewRequests: remote?.unavailable?.reviewRequests, readyColumn: remote?.unavailable?.readyColumn },
     readiness: READINESS_TARGETS.map(t => ({ key: t.key, name: t.name, ...readiness.get(t.key), merge: mergeOffer(t, readiness.get(t.key)) })),
     harvesters: HARVESTER_TARGETS.map(t => ({ ...t, ...harvesters.get(t.key), merge: harvesterMergeOffer(t, harvesters.get(t.key)) })),
+    crowdin: crowdinState(),
   };
 }
 let recomputeTimer = null;
@@ -848,6 +859,14 @@ async function act(b) {
   if (action === "release-merge") return releaseMerge(readinessTarget(String(b.target || "")));
   if (action === "harvester-check") return checkHarvester(harvesterTarget(String(b.target || "")));
   if (action === "harvester-merge") return mergeHarvester(harvesterTarget(String(b.target || "")));
+  if (action === "crowdin-check") return checkCrowdin();
+  if (action === "crowdin-start") return startCrowdin(b.paused === true);
+  if (action === "crowdin-resumed") {
+    if (!crowdin.report) throw new Error("no Crowdin merge has ended");
+    setCrowdinReport({ ...crowdin.report, resumed: true });
+    recompute();
+    return { message: "Noted that Crowdin's sync is resumed." };
+  }
   // Everything else acts on a card's worktree, by the rule that set the button's enabled state,
   // run again on what Orca says now.
   await readPs();
@@ -1077,6 +1096,116 @@ async function mergeHarvester(target) {
   checkHarvester(target).catch(() => {});
   return { message: `Merged ${result.source} into ${target.branch}.` };
 }
+// ---- Tools: Crowdin merge ------------------------------------------------------------------------
+// What the Crowdin merge row shows: the last check, the run under way (its worktree and what its
+// agent is doing), the report of the last run that ended, and the Start button.
+function crowdinState() {
+  const w = crowdinWorktree(ps);
+  const run = w ? { path: w.path, ...activityOf(norm(w.path)) } : null;
+  return { check: crowdin.check, checking: crowdin.checking, run, report: crowdin.report, syncPage: CROWDIN_SYNC_PAGE, start: crowdinStartOffer(crowdin.check, run) };
+}
+/** BloomDesktop's clone as Orca knows it. */
+async function bloomDesktopClone() {
+  const repoId = await orcaRepoId("bloombooks/bloomdesktop");
+  const p = (await orca("repo", "list")).repos.find(r => r.id === repoId)?.path;
+  if (!p) throw new Error("Orca has no clone of BloomBooks/BloomDesktop");
+  return { repoId, path: p };
+}
+// The Check button: the merge-crowdin-translations skill's step 2, read in BloomDesktop's clone
+// after fetching master, l10n_master and the two newest VersionX.Y branches, plus Crowdin's pull
+// request and when each of those branches last took a batch of translations.
+async function checkCrowdin() {
+  if (crowdin.checking) throw new Error("the Crowdin check is already running");
+  if (crowdinWorktree(ps)) throw new Error("a Crowdin merge is under way; its agent reads l10n_master itself");
+  crowdin.checking = true;
+  recompute();
+  const check = { at: 0, error: "", pr: null, commits: 0, oldest: null, languages: [], strays: { commits: [], files: [] }, lastMerges: [] };
+  try {
+    const { path: clone } = await bloomDesktopClone();
+    const git = async (...a) => (await execFileP("git", ["-C", clone, ...a], { windowsHide: true, timeout: 5 * 60_000, maxBuffer: 64 << 20 })).stdout.trim();
+    const heads = (await git("ls-remote", "--heads", "origin", "l10n_master", "Version*")).split("\n").map(l => l.split("refs/heads/")[1]).filter(Boolean);
+    const versions = heads.filter(h => /^Version\d+\.\d+$/.test(h)).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).slice(-2).reverse();
+    const hasL10n = heads.includes("l10n_master");
+    await git("fetch", "-q", "origin", "master", ...versions, ...(hasL10n ? ["l10n_master"] : []));
+    for (const b of ["master", ...versions]) {
+      const date = await git("log", "-1", "--format=%cs", "--grep=Merge all the new translations from Crowdin", "origin/" + b);
+      check.lastMerges.push({ branch: b, date: date || null });
+    }
+    if (hasL10n) {
+      const mb = await git("merge-base", "origin/master", "origin/l10n_master");
+      check.commits = Number(await git("rev-list", "--count", `${mb}..origin/l10n_master`));
+      check.oldest = (await git("log", "--reverse", "--format=%cI", `${mb}..origin/l10n_master`)).split("\n")[0] || null;
+      const files = (await git("diff", "--name-only", mb, "origin/l10n_master")).split("\n").filter(Boolean);
+      check.languages = languagesOf(files);
+      check.strays = { commits: strayCommits((await git("log", "--format=%an | %s", `${mb}..origin/l10n_master`)).split("\n")).slice(0, 20), files: strayFiles(files) };
+      const prs = JSON.parse((await execFileP("gh", ["pr", "list", "-R", "BloomBooks/BloomDesktop", "--head", "l10n_master", "--json", "number,url,createdAt"], { windowsHide: true, timeout: 60_000 })).stdout);
+      check.pr = prs[0] ?? null;
+    }
+  } catch (e) {
+    check.error = String(e.stderr || e.message).trim().split("\n").filter(Boolean).pop() || "the check failed";
+  }
+  check.at = Date.now();
+  crowdin.check = check;
+  crowdin.checking = false;
+  note(null, `Crowdin check: ${check.error || `${check.commits} commits on l10n_master`}`);
+  recompute();
+  if (check.error) throw new Error(check.error);
+  return { message: "Checked Crowdin's translations." };
+}
+// The Start merge button: in the run's worktree when one is there (starting Claude in it when no
+// agent is), otherwise in a new CROWDIN_NAME-<date> worktree made from origin/master, Claude starts
+// on Opus with the skill's brief (crowdin.mjs, crowdinBrief). While a run is under way, the button
+// shows its Claude session instead. A new run needs `paused`: the developer's word that Crowdin's
+// sync is paused (the skill's step 1), which the brief passes on.
+async function startCrowdin(paused) {
+  await readPs();
+  const state = crowdinState();
+  if (!state.start.enabled) throw new Error(state.start.reason);
+  if (!state.run && !paused) throw new Error("pause the sync on Crowdin and tick \"I paused the sync\" first");
+  if (sources.orca.error) throw new Error("Orca is not answering, so nothing can be started there.");
+  const existing = crowdinWorktree((await orca("worktree", "list")).worktrees);
+  let message;
+  if (existing && (await agentTerminal(existing.path))) message = await openWorktree(existing.path);
+  else if (existing) {
+    await launchClaude(existing.path, crowdinBrief(), CROWDIN_MODEL);
+    message = "Started Claude on the merge in " + existing.path;
+  } else {
+    const { repoId, path: clone } = await bloomDesktopClone();
+    await execFileP("git", ["-C", clone, "fetch", "-q", "origin", "master"], { windowsHide: true, timeout: 5 * 60_000 });
+    const name = `${CROWDIN_NAME}-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}`;
+    const r = await orca("worktree", "create", "--repo", "id:" + repoId, "--name", name, "--base-branch", "origin/master", "--no-parent", "--activate",
+      "--agent", "claude", "--model", CROWDIN_MODEL, "--prompt", crowdinBrief());
+    message = "Made " + (r.worktree?.path || name) + " and started Claude (Opus) on the merge";
+  }
+  note(null, "Crowdin merge: " + message);
+  await bringOrcaToFront().catch(e => log("front: " + e.message));
+  readPsSoon();
+  return { message };
+}
+// A run ends when its agent has written DONE_FILE and is no longer working: the service keeps the
+// report and removes the worktree with its branch. Called from tick().
+async function finishCrowdinRun() {
+  const w = crowdinWorktree(ps);
+  if (!w || crowdin.finishing) return;
+  // A worktree that Orca would not remove stays until the developer removes it; no retrying.
+  if (crowdin.report?.worktree === w.path && crowdin.report.removeError) return;
+  const file = path.join(w.path, DONE_FILE);
+  if (!fs.existsSync(file) || activityOf(norm(w.path)).working) return;
+  crowdin.finishing = true;
+  try {
+    setCrowdinReport({ at: Date.now(), worktree: w.path, ...parseDone(fs.readFileSync(file, "utf8")), resumed: false });
+    note(null, `Crowdin merge ${crowdin.report.status}; removing ${w.path}`);
+    await orca("worktree", "rm", "--worktree", "path:" + w.path, "--force", "--delete-branch");
+    removedWorktrees.add(norm(w.path));
+  } catch (e) {
+    setCrowdinReport({ ...crowdin.report, removeError: String(e.message).split("\n")[0] });
+    log("crowdin cleanup: " + e.message);
+  } finally {
+    crowdin.finishing = false;
+    readPsSoon();
+    recompute();
+  }
+}
 // Claim: asks GitHub for the developer's own review of a PR that "Review up for grabs" lists, so
 // that it leaves everyone else's list and joins the developer's "Yours to review". Unclaim takes
 // back a request that the developer made themselves. Either way the lists show the change at once
@@ -1132,6 +1261,7 @@ function tick() {
   const looking = visible();
   if (looking && !wasVisible) { due.ps = 0; due.git = 0; reviewDue.clear(); }
   wasVisible = looking;
+  finishCrowdinRun();
   // Launches and open runs need Orca's word even when nobody looks, but only as a slow check.
   const psEvery = workerConnected() ? PS_CHECK_MS : looking ? PS_POLL_MS : PS_CHECK_MS;
   if ((looking || runs.runs.some(isOpen)) && now - due.ps >= psEvery) { due.ps = now; readPs(); }

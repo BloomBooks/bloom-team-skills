@@ -60,6 +60,11 @@ ul.lines li.rr-card { flex-wrap: wrap; row-gap: 2px; }
 .rr-standing { flex-basis: 100%; font-size: 13px; color: var(--muted); }
 .rr-standing summary { cursor: pointer; }
 .rr-standing summary:hover { color: var(--fg); }
+.rr-head a.btn, .rr-verdict a.btn { font-size: 13px; }
+.rr-head button.orca-icon { position: static; flex: none; margin-left: auto; }
+.rr-resume { color: var(--you); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.rr-confirm { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; cursor: pointer; }
+.rr-report { margin: 4px 0 0; padding: 8px 10px; white-space: pre-wrap; font-family: var(--font-mono); font-size: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-sm); }
 .rr-commits summary { cursor: pointer; font-size: 13px; color: var(--muted); margin-bottom: 4px; }
 .rr-commits summary:hover { color: var(--fg); }
 .rr-comments { margin: 6px 0 2px 16px; padding: 0; list-style: none; }
