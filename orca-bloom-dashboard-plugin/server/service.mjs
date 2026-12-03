@@ -52,7 +52,7 @@ import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { PORT, ORIGIN, serviceDir, dashboardDir, repoDir, dataDir, dataFile, serviceKey, readJsonFile, writeJsonFile, ownEnvironment, orcaRunning, log } from "./env.mjs";
 import { emptyState, applyHook, applyProgress, applyInterrupt, checkLiveness, openRun, latestRun, sessionsIn, prune, isOpen, SKILLS } from "./runs.mjs";
-import { computeRow, allowAction, orderOf, wantsRow, prSets, prRowTitle, sequenceOf, sequencePosition, sequenceViews, originalBranch, splittingWorktree, cardRows, splitOffCheck, splitOffBrief, originalPrNote, reviewLine, withClaims, claimShown, readyForWork, GROUPS, ROW_STATES, IN_REVIEW } from "./rows.mjs";
+import { computeRow, allowAction, orderOf, wantsRow, prSets, prRowTitle, sequenceOf, sequencePosition, sequenceViews, originalBranch, splittingWorktree, cardRows, splitOffCheck, splitOffBrief, originalPrNote, reviewLine, withClaims, claimShown, readyForWork, workUpForGrabs, GROUPS, ROW_STATES, IN_REVIEW } from "./rows.mjs";
 import { readGit, gitWatcher, checkoutNow } from "./git.mjs";
 import { commentRunSteps, unchanged, WORKING } from "./comment-runs.mjs";
 import { callService } from "../../bloom-services/sources.mjs";
@@ -658,13 +658,13 @@ function buildState() {
   const { rows, inReview, deciders } = buildRows();
   return {
     service: status(), board: remote?.board ?? boardWanted() ?? "", boards, developer: (dev.name || "").split(" ")[0],
-    rows, inReview, deciders, ...reviewLists(), readyForWork: readyForWork(remote?.cards || [], worktrees().values()),
+    rows, inReview, deciders, ...reviewLists(), ...workLists(),
     backForReview: extras.backForReview ?? null, standup: extras.standup ?? null, standupAt: STANDUP,
     staleWorktrees: extras.staleWorktrees?.filter(w => !removedWorktrees.has(norm(w.path))) ?? null,
     tasks: readTasks(dataFile("tasks.json")), checkedAt: sources.gather.at, gathering: sources.gather.running,
-    // Why a list could not be read in full (gather.mjs); the review requests come with every
-    // gather, the rest with the full one.
-    unavailable: { ...extras.unavailable, reviewRequests: remote?.unavailable?.reviewRequests },
+    // Why a list could not be read in full (gather.mjs); the review requests and the Ready For
+    // Work column come with every gather, the rest with the full one.
+    unavailable: { ...extras.unavailable, reviewRequests: remote?.unavailable?.reviewRequests, readyColumn: remote?.unavailable?.readyColumn },
   };
 }
 let recomputeTimer = null;
@@ -920,12 +920,21 @@ async function openReviewPr(pr, front) {
   if (opened.created) gather(false);
   return { message: opened.message };
 }
-// The "Work on it" button of a line under "Yours to start": runs work-on-youtrack on the card,
-// which moves the card to In Progress, opens or creates its Orca worktree with Claude in it, brings
-// Orca to the front and asks this service to gather again. Only a card that the list shows can be
-// started this way.
+// "Yours to start" and "Work up for grabs" (rows.mjs, readyForWork and workUpForGrabs), from the
+// last gather's cards and Ready For Work column.
+function workLists() {
+  return {
+    readyForWork: readyForWork(remote?.cards || [], remote?.readyColumn ?? null, worktrees().values()),
+    workUpForGrabs: remote?.readyColumn ? workUpForGrabs(remote.readyColumn) : null,
+  };
+}
+// The "Work on it" button of a line under "Yours to start" or "Work up for grabs": runs
+// work-on-youtrack on the card, which assigns an unassigned card to the developer, moves the card to
+// In Progress, opens or creates its Orca worktree with Claude in it, brings Orca to the front and
+// asks this service to gather again. Only a card that one of the lists shows can be started this way.
 async function workOnCard(card) {
-  if (!readyForWork(remote?.cards || [], worktrees().values()).some(c => c.id === card)) throw new Error(`the dashboard does not list ${card} under "Yours to start"; press Refresh`);
+  const lists = workLists();
+  if (![...lists.readyForWork, ...(lists.workUpForGrabs || [])].some(c => c.id === card)) throw new Error(`the dashboard does not list ${card} under "Yours to start" or "Work up for grabs"; press Refresh`);
   const script = path.join(repoDir, "work-on-youtrack", "work-on-youtrack.mjs");
   let out;
   // The script exits 1 on failure, with the reason in the JSON it prints.

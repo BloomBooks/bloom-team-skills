@@ -18,6 +18,7 @@ import { reviewRequests as requestsFor } from "./review-requests.mjs";
 import { upForGrabs as grabsOnBoard } from "./up-for-grabs.mjs";
 import { standupDays, teamRepos } from "./standup.mjs";
 import { cardOf, cardsOf, checksState, reportDecisions, reportOf } from "./row-facts.mjs";
+import { READY_FOR_WORK } from "./rows.mjs";
 import { agentState, orca as orcaCli } from "../../orca-worktrees.mjs";
 import { removalWarnings, statusEntries } from "./stale-worktrees.mjs";
 import { isMain } from "../../is-main.mjs";
@@ -73,6 +74,32 @@ async function currentVersionBoard() {
   const lower = (a, b) => { const x = version(a), y = version(b); for (let k = 0; k < Math.max(x.length, y.length); k++) if ((x[k] ?? 0) !== (y[k] ?? 0)) return (x[k] ?? 0) - (y[k] ?? 0); return 0; };
   const board = [...candidates].sort((a, b) => activity[b] - activity[a] || lower(a, b))[0];
   return { board, activity };
+}
+
+// The Ready For Work column of each Kanban Board in `names`, in the board's order: the column of
+// the Bloom Kanban agile board's sprint of that name, including the rows of cards with subtasks.
+// Returns [{ id, url, summary, board, assignee (YouTrack login or null), needsDesign }]. Throws
+// when a board has no such sprint, so that the lists made from it say why they are missing.
+const AGILE = "89-5"; // Bloom Kanban
+export async function readyColumns(names) {
+  const sprints = (await yt(`/agiles/${AGILE}`, { fields: "sprints(id,name)" })).sprints;
+  const cells = "cells(column(presentation),issues(idReadable,summary,tags(name),customFields(name,value(login))))";
+  const out = [];
+  for (const name of names) {
+    const sprint = sprints.find(s => s.name.toLowerCase() === name.toLowerCase());
+    if (!sprint) throw new Error(`the Bloom Kanban board has no sprint named "${name}"`);
+    const b = await yt(`/agiles/${AGILE}/sprints/${sprint.id}/board`, { fields: `orphanRow(${cells}),trimmedSwimlanes(${cells})` });
+    for (const row of [b.orphanRow, ...(b.trimmedSwimlanes || [])]) {
+      for (const i of row.cells.find(c => c.column.presentation === READY_FOR_WORK)?.issues || []) {
+        out.push({
+          id: i.idReadable, url: "https://issues.bloomlibrary.org/youtrack/issue/" + i.idReadable, summary: i.summary, board: sprint.name,
+          assignee: i.customFields?.find(c => c.name === "Assignee")?.value?.login ?? null,
+          needsDesign: (i.tags || []).some(t => t.name === "Needs Design"),
+        });
+      }
+    }
+  }
+  return out;
 }
 
 const FIELDS = "idReadable,summary,updated,resolved,customFields(name,value(name,login)),tags(name)";
@@ -168,9 +195,9 @@ export async function gatherCard(id, repos) {
 
 /**
  * Gathers the facts and returns them: { gatheredAt, core, board, boardActivity, boards, cards, worktrees,
- * prs, mergedPrs (mergedSequencePrs), reviewRequests, standup, backForReview, upForGrabs, staleWorktrees, unavailable }. `board` as on the command line;
+ * prs, mergedPrs (mergedSequencePrs), reviewRequests, readyColumn, standup, backForReview, upForGrabs, staleWorktrees, unavailable }. `board` as on the command line;
  * `core` leaves out the last four and each worktree's git state, which makes it one YouTrack
- * query, one `orca worktree list`, two `gh pr list` per repo (open, and merged) and one GitHub search. Throws when Orca, YouTrack or GitHub cannot
+ * query, one read of the agile board's sprints and one of each board's columns (readyColumns), one `orca worktree list`, two `gh pr list` per repo (open, and merged) and one GitHub search. Throws when Orca, YouTrack or GitHub cannot
  * be read: a failed read is an error, never an empty list.
  */
 export async function gather({ board: boardArg = null, core = false } = {}) {
@@ -257,12 +284,19 @@ export async function gather({ board: boardArg = null, core = false } = {}) {
   // The open PRs that ask the developer for a review, from every board and repo
   // (review-requests.mjs). null when GitHub would not give them, so the page keeps no stale list.
   // unavailable says, for each list that could not be read in full, why, so that the page says so
-  // instead of looking empty: { reviewRequests, backForReview, upForGrabs, standup, staleWorktrees }.
+  // instead of looking empty: { reviewRequests, readyColumn, backForReview, upForGrabs, standup, staleWorktrees }.
   const unavailable = {};
   const cannot = (key, what, e) => { unavailable[key] = unreadableReason(e); console.warn(`could not ${what}: ${unavailable[key]}`); };
   let reviewRequests = null;
   try { reviewRequests = requestsFor(dev.github); }
   catch (e) { cannot("reviewRequests", "list the review requests", e); }
+
+  // The Ready For Work column of the board, or of every board that holds one of the developer's
+  // cards, in the board's order (readyColumns); "Yours to start" and "Work up for grabs" come from
+  // it. null when YouTrack would not give it.
+  let readyColumn = null;
+  try { readyColumn = await readyColumns(board ? [board] : boards.map(b => b.name)); }
+  catch (e) { cannot("readyColumn", "read the Ready For Work column", e); }
 
   // board is null when every board was kept; boardActivity is set only when the board was chosen
   // by currentVersionBoard.
@@ -333,7 +367,7 @@ export async function gather({ board: boardArg = null, core = false } = {}) {
     return list.sort((a, b) => a.warnings.length - b.warnings.length || a.card.localeCompare(b.card, undefined, { numeric: true }));
   }
 
-return { gatheredAt: new Date().toISOString(), core, board, boardActivity, boards, cards: kept, reviewRequests, standup, backForReview, upForGrabs, staleWorktrees, unavailable, worktrees: worktrees.filter(w => onBoard(w.card)), prs: prs.filter(p => onBoard(p.card)), mergedPrs: mergedPrs.filter(p => onBoard(p.card)) };
+return { gatheredAt: new Date().toISOString(), core, board, boardActivity, boards, cards: kept, reviewRequests, readyColumn, standup, backForReview, upForGrabs, staleWorktrees, unavailable, worktrees: worktrees.filter(w => onBoard(w.card)), prs: prs.filter(p => onBoard(p.card)), mergedPrs: mergedPrs.filter(p => onBoard(p.card)) };
 }
 
 if (isMain(import.meta.url)) {
