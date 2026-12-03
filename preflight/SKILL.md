@@ -113,7 +113,10 @@ splits Risk Evaluation, Automated Tests and E2E Coverage up by problem instead (
 description — one problem at a time").
 
 1. **Screenshots** — only when the change involves UI (see "Show the UI" above). A few shots of
-   what a user now sees, each with a one-line caption. Omit the heading for a PR with no UI.
+   what a user now sees, each with a one-line caption. When the PR fixes a fault and the card's
+   description has a screenshot of it, show that screenshot as "before" beside the fix as
+   "after", and post the "after" in a comment on the card; `screenshots.md` has the rule. Omit
+   the heading for a PR with no UI.
 2. **Risk Evaluation** — whether the PR makes the core code significantly more complex or puts
    existing behavior at risk. Name the shared paths the change now runs through on every use (an
    Undo handler, a save path, a mouse handler, a stylesheet every book carries), so the reviewer

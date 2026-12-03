@@ -30,7 +30,9 @@ Use the chosen value as the `State` field below.
 - **Type**: usually `Bug` (use `Task`/`Feature` if appropriate).
 - **Board/version**: which release board the user wants (e.g. "6.5"). This maps to the
   **Kanban Board** version field / agile sprint — see below.
-- **Screenshots / video / a repro book**: attach them *and* **embed the images in the
+- **Screenshots / video / a repro book**: when the fault shows on screen and you can reach it,
+  take a screenshot of it yourself, because the PR that fixes the card shows it as the "before"
+  (`screenshots.md` at the root of the bloom-team-skills clone). Attach them *and* **embed the images in the
   description** where they're discussed — see `youtrack-api`'s "Uploading an image or video is
   only half the job". GIFs get attached but not embedded (they loop distractingly).
 - **Repro steps**: run them yourself in the state a *tester* will be in — cold app, freshly

@@ -6,6 +6,19 @@ words around it much faster. This page says how to make those screenshots useful
 take or embed screenshots point here; `write-manual-test` and `bloom-docs` add rules of their own
 for Notion test cards and the docs site.
 
+## A card shows the fault, and the fix's PR shows the fault beside the fix
+
+When a card reports a fault that shows on screen, its description has a screenshot of the fault.
+Whoever files the card takes it, as `youtrack-create-issue` says.
+
+A PR that fixes such a fault shows a screenshot of the same place with the fix. When the card's
+description has a screenshot of the fault, the PR shows that screenshot beside the fix, as the
+"before", with the fix as the "after". When the card has none, the PR shows the fix alone: nobody
+runs the base branch only to take a "before". The card gets the "after" in a comment, and its
+description keeps the fault.
+
+Take the "after" at the same place and crop as the "before", so the reader can compare them.
+
 ## Crop to the subject, plus the context it needs
 
 Show the thing being discussed and enough around it to understand it, and no more. A dialog alone
