@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { allowAction, cardRows, codeSince, computeRow, groupOf, originalBranch, originalPrNote, prRowTitle, parseSequencePlan, reviewLine, prSets, sequenceOf, sequencePosition, sequenceViews, splitOffBrief, splitOffCheck, splittingWorktree, stateOf, wantsRow } from "./rows.mjs";
+import { allowAction, cardRows, codeSince, computeRow, groupOf, originalBranch, originalPrNote, prRowTitle, parseSequencePlan, reviewLine, withClaims, claimShown, prSets, sequenceOf, sequencePosition, sequenceViews, splitOffBrief, splitOffCheck, splittingWorktree, stateOf, wantsRow } from "./rows.mjs";
 
 const card = { id: "BL-1", url: "u", summary: "A card", state: "In Progress", approvedPlan: false, updated: "2026-11-01" };
 const pr = { url: "https://github.com/BloomBooks/BloomDesktop/pull/9", isDraft: true, mergeable: "MERGEABLE", checks: "SUCCESS", changedFiles: 3, additions: 10, deletions: 2, report: "https://bloombooks.github.io/dev-process-artifacts/r.html", reportDecisions: 0 };
@@ -543,4 +543,32 @@ test("reviewLine: a PR that a review list offers, and only a Back line whose nex
   assert.equal(reviewLine(lists, pr(7)), null, "not listed");
   assert.equal(reviewLine(lists, ""), null);
   assert.equal(reviewLine({ reviewRequests: null, upForGrabs: null, backForReview: null }, pr(1)), null, "lists not read yet");
+});
+
+test("withClaims: a claim or unclaim shows in the review lists before a gather reads it", () => {
+  const pr = n => "https://github.com/BloomBooks/BloomDesktop/pull/" + n;
+  const grab = { id: "BL-2", pr: pr(2), summary: "two" };
+  const lists = { reviewRequests: [{ id: "BL-1", pr: pr(1), claimed: true }, { id: "BL-3", pr: pr(3), claimed: false }], upForGrabs: [grab, { id: "BL-4", pr: pr(4) }], backForReview: [] };
+  const claimed = withClaims(lists, [{ pr: pr(2), claimed: true, line: grab }]);
+  assert.deepEqual(claimed.upForGrabs.map(f => f.pr), [pr(4)]);
+  assert.deepEqual(claimed.reviewRequests.map(f => [f.pr, f.claimed]), [[pr(1), true], [pr(3), false], [pr(2), true]]);
+  assert.equal(claimed.backForReview, lists.backForReview, "other lists pass through");
+  const unclaimed = withClaims(lists, [{ pr: pr(1), claimed: false, line: lists.reviewRequests[0] }]);
+  assert.deepEqual(unclaimed.reviewRequests.map(f => f.pr), [pr(3)]);
+  assert.deepEqual(unclaimed.upForGrabs.map(f => f.pr), [pr(2), pr(4)], "the full gather decides whether it is up for grabs again");
+  // A gather that already shows the claim is left as it is, line and all.
+  const shown = { reviewRequests: [{ id: "BL-2", pr: pr(2), claimed: true, openedAt: "x" }], upForGrabs: [] };
+  assert.deepEqual(withClaims(shown, [{ pr: pr(2), claimed: true, line: grab }]).reviewRequests, shown.reviewRequests);
+  assert.deepEqual(withClaims({ reviewRequests: null, upForGrabs: null }, [{ pr: pr(2), claimed: true, line: grab }]), { reviewRequests: null, upForGrabs: null }, "lists not read yet");
+});
+
+test("claimShown: whether the gathered lists show a claim or unclaim yet", () => {
+  const pr = "https://github.com/BloomBooks/BloomDesktop/pull/2";
+  const claim = { pr, claimed: true }, unclaim = { pr, claimed: false };
+  assert.equal(claimShown({ reviewRequests: [{ pr, claimed: true }], upForGrabs: [] }, claim), true);
+  assert.equal(claimShown({ reviewRequests: [], upForGrabs: [{ pr }] }, claim), false, "search not caught up");
+  assert.equal(claimShown({ reviewRequests: [{ pr, claimed: true }], upForGrabs: [{ pr }] }, claim), false, "up for grabs not read again yet");
+  assert.equal(claimShown({ reviewRequests: [{ pr, claimed: true }], upForGrabs: [] }, unclaim), false, "search not caught up");
+  assert.equal(claimShown({ reviewRequests: [], upForGrabs: [{ pr }] }, unclaim), true);
+  assert.equal(claimShown({ reviewRequests: null, upForGrabs: null }, unclaim), false, "not read");
 });

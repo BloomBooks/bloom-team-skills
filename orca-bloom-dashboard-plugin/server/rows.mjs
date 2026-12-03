@@ -561,6 +561,36 @@ export function reviewLine(lists, pr) {
 }
 
 /**
+ * The review lists with the claims and unclaims that GitHub has taken, ahead of the gathers that
+ * will show them. "Review Requested" comes from GitHub's search, which can go on answering with
+ * the old request for a minute or more after the change, and "Review up for grabs" is read only by
+ * the full gather. A claim takes the PR's line out of "Review up for grabs" and puts it under
+ * "Review Requested" as claimed; an unclaim takes it out of "Review Requested", and the full gather
+ * puts it back under "Review up for grabs" when the card still belongs there.
+ *   lists   { reviewRequests, upForGrabs }, each a list of lines or null
+ *   claims  [{ pr, claimed, line }], one per PR; line is the PR's line when it was claimed
+ */
+export function withClaims(lists, claims) {
+  let { reviewRequests, upForGrabs } = lists;
+  const without = (l, pr) => l && l.filter(f => f.pr !== pr);
+  for (const c of claims) {
+    if (c.claimed) {
+      upForGrabs = without(upForGrabs, c.pr);
+      if (reviewRequests && !reviewRequests.some(f => f.pr === c.pr && f.claimed)) reviewRequests = [...without(reviewRequests, c.pr), { ...c.line, claimed: true }];
+    } else reviewRequests = without(reviewRequests, c.pr);
+  }
+  return { ...lists, reviewRequests, upForGrabs };
+}
+/**
+ * Whether gathered lists ({ reviewRequests, upForGrabs }) already show a claim or unclaim
+ * ({ pr, claimed }), so that withClaims no longer needs to apply it.
+ */
+export function claimShown(lists, { pr, claimed }) {
+  const listed = l => !!l?.some(f => f.pr === pr);
+  return claimed ? !!lists.reviewRequests?.some(f => f.pr === pr && f.claimed) && !listed(lists.upForGrabs) : !!lists.reviewRequests && !listed(lists.reviewRequests);
+}
+
+/**
  * The whole row for one card, ready to draw. Besides stateOf's arguments:
  *   activity  { working, asking, question, since, orcaOk, orcaError } for the worktree
  *   launch    { skill, at, failed } when a button was pressed and its run has not begun yet

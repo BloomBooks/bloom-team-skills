@@ -52,7 +52,7 @@ import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { PORT, ORIGIN, serviceDir, dashboardDir, repoDir, dataDir, dataFile, serviceKey, readJsonFile, writeJsonFile, ownEnvironment, orcaRunning, log } from "./env.mjs";
 import { emptyState, applyHook, applyProgress, applyInterrupt, checkLiveness, openRun, latestRun, sessionsIn, prune, isOpen, SKILLS } from "./runs.mjs";
-import { computeRow, allowAction, orderOf, wantsRow, prSets, prRowTitle, sequenceOf, sequencePosition, sequenceViews, originalBranch, splittingWorktree, cardRows, splitOffCheck, splitOffBrief, originalPrNote, reviewLine, GROUPS, ROW_STATES, IN_REVIEW } from "./rows.mjs";
+import { computeRow, allowAction, orderOf, wantsRow, prSets, prRowTitle, sequenceOf, sequencePosition, sequenceViews, originalBranch, splittingWorktree, cardRows, splitOffCheck, splitOffBrief, originalPrNote, reviewLine, withClaims, claimShown, GROUPS, ROW_STATES, IN_REVIEW } from "./rows.mjs";
 import { readGit, gitWatcher, checkoutNow } from "./git.mjs";
 import { commentRunSteps, unchanged, WORKING } from "./comment-runs.mjs";
 import { callService } from "../../bloom-services/sources.mjs";
@@ -277,12 +277,18 @@ const boardWanted = () => readJsonFile(dataFile("board.json"), null)?.board ?? n
 let boards = remote?.boards || [];   // the boards with the developer's cards, kept while a new board is gathered
 let gathering = null;
 // What the running gather reads ({ full, board }), and a gather asked for while it ran that it
-// does not cover ({ full }): a full one during a core one, or any after the board changed.
-// That one runs as soon as the running one ends, so a change of board is never lost.
+// does not cover ({ full }): a full one during a core one, any after the board changed, or one
+// asked for with `after` because what it reads changed after the running one began. That one runs
+// as soon as the running one ends, so a change of board is never lost.
 let gatheringFor = null, gatherAgain = null;
-function gather(full) {
+// The claims and unclaims made from the dashboard that the gathered lists may not show yet:
+// pr -> { pr, claimed, line, at }. Each is dropped once a gather shows it, or after CLAIM_MS.
+const claims = new Map();
+const CLAIM_MS = 10 * 60_000;
+const reviewLists = () => withClaims({ reviewRequests: remote?.reviewRequests ?? null, upForGrabs: extras.upForGrabs ?? null }, [...claims.values()]);
+function gather(full, after = false) {
   if (gathering) {
-    if ((full && !gatheringFor.full) || boardWanted() !== gatheringFor.board) gatherAgain = { full: !!full || !!gatherAgain?.full };
+    if (after || (full && !gatheringFor.full) || boardWanted() !== gatheringFor.board) gatherAgain = { full: !!full || !!gatherAgain?.full };
     return gathering;
   }
   sources.gather.running = true;
@@ -306,6 +312,7 @@ function gather(full) {
       remote = next;
       boards = next.boards || boards;
       if (full) { extras = { standup: next.standup, backForReview: next.backForReview, upForGrabs: next.upForGrabs, staleWorktrees: next.staleWorktrees, unavailable: next.unavailable, at: now }; removedWorktrees.clear(); }
+      for (const c of claims.values()) if (claimShown({ reviewRequests: remote.reviewRequests, upForGrabs: extras.upForGrabs }, c) || now - c.at > CLAIM_MS) claims.delete(c.pr);
       if (board === null && next.board) writeJsonFile(dataFile("board.json"), { board: next.board });
       sources.github = { at: now, error: "" }; sources.youtrack = { at: now, error: "" };
       sources.gather.at = now;
@@ -651,8 +658,8 @@ function buildState() {
   const { rows, inReview, deciders } = buildRows();
   return {
     service: status(), board: remote?.board ?? boardWanted() ?? "", boards, developer: (dev.name || "").split(" ")[0],
-    rows, inReview, deciders, reviewRequests: remote?.reviewRequests ?? null,
-    backForReview: extras.backForReview ?? null, upForGrabs: extras.upForGrabs ?? null, standup: extras.standup ?? null, standupAt: STANDUP,
+    rows, inReview, deciders, ...reviewLists(),
+    backForReview: extras.backForReview ?? null, standup: extras.standup ?? null, standupAt: STANDUP,
     staleWorktrees: extras.staleWorktrees?.filter(w => !removedWorktrees.has(norm(w.path))) ?? null,
     tasks: readTasks(dataFile("tasks.json")), checkedAt: sources.gather.at, gathering: sources.gather.running,
     // Why a list could not be read in full (gather.mjs); the review requests come with every
@@ -901,7 +908,7 @@ async function splitOff(card, n, front) {
 // PR in an Orca worktree with a new Claude in it, making the worktree on the PR's branch when there
 // is none, otherwise bringing it up to the PR's latest commit (orca-worktrees.mjs, openPrWorktree).
 async function openReviewPr(pr, front) {
-  const line = reviewLine({ reviewRequests: remote?.reviewRequests, upForGrabs: extras.upForGrabs, backForReview: extras.backForReview }, pr);
+  const line = reviewLine({ ...reviewLists(), backForReview: extras.backForReview }, pr);
   if (!line) throw new Error(`the dashboard does not list ${pr} as a PR for you to review; press Refresh`);
   if (sources.orca.error) throw new Error("Orca is not answering, so nothing can be opened or started there.");
   const card = /^BL-\d+$/.test(line.id || "") ? line.id : null;
@@ -914,19 +921,21 @@ async function openReviewPr(pr, front) {
 }
 // Claim: asks GitHub for the developer's own review of a PR that "Review up for grabs" lists, so
 // that it leaves everyone else's list and joins the developer's "Review Requested". Unclaim takes
-// back a request that the developer made themselves. Either way, the core gather that follows
-// reads the review requests again.
+// back a request that the developer made themselves. Either way the lists show the change at once
+// (rows.mjs, withClaims), and a full gather follows to read them again.
 async function claimReview(action, pr) {
   const claim = action === "claim";
-  const listed = claim ? extras.upForGrabs?.some(g => g.pr === pr) : remote?.reviewRequests?.some(r => r.pr === pr && r.claimed);
-  if (!listed) throw new Error(`the dashboard does not list ${pr} ${claim ? "under Review up for grabs" : "as a review you claimed"}; press Refresh`);
+  const lists = reviewLists();
+  const line = claim ? lists.upForGrabs?.find(g => g.pr === pr) : lists.reviewRequests?.find(r => r.pr === pr && r.claimed);
+  if (!line) throw new Error(`the dashboard does not list ${pr} ${claim ? "under Review up for grabs" : "as a review you claimed"}; press Refresh`);
   if (!dev.github) throw new Error("the developer's GitHub login is not known yet");
   try { await execFileP("gh", ["pr", "edit", pr, claim ? "--add-reviewer" : "--remove-reviewer", dev.github], { windowsHide: true, timeout: 60_000 }); }
   catch (e) { throw new Error("GitHub did not take it: " + String(e.stderr || e.message).trim().split("\n")[0]); }
   note(null, `${claim ? "claimed" : "unclaimed"} the review of ${pr}`);
+  claims.set(pr, { pr, claimed: claim, line, at: Date.now() });
+  recompute();
   // A gather already running began before GitHub changed, so another one follows it.
-  if (gathering) await gathering;
-  await gather(false);
+  gather(true, true);
   return { message: claim ? "Claimed" : "Unclaimed" };
 }
 // The worktree of a resolved card that the page lists at `p`, or an error.
