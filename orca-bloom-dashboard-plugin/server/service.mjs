@@ -920,12 +920,12 @@ async function openReviewPr(pr, front) {
   if (opened.created) gather(false);
   return { message: opened.message };
 }
-// The "Work on it" button of a line under "Ready for work": runs work-on-youtrack on the card,
+// The "Work on it" button of a line under "Yours to start": runs work-on-youtrack on the card,
 // which moves the card to In Progress, opens or creates its Orca worktree with Claude in it, brings
 // Orca to the front and asks this service to gather again. Only a card that the list shows can be
 // started this way.
 async function workOnCard(card) {
-  if (!readyForWork(remote?.cards || [], worktrees().values()).some(c => c.id === card)) throw new Error(`the dashboard does not list ${card} as ready for work; press Refresh`);
+  if (!readyForWork(remote?.cards || [], worktrees().values()).some(c => c.id === card)) throw new Error(`the dashboard does not list ${card} under "Yours to start"; press Refresh`);
   const script = path.join(repoDir, "work-on-youtrack", "work-on-youtrack.mjs");
   let out;
   // The script exits 1 on failure, with the reason in the JSON it prints.

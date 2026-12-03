@@ -25,7 +25,7 @@ export const ROW_STATES = ["In Progress", "Has Comments"];
 export const READY_FOR_WORK = "Ready For Work";
 
 /**
- * The dashboard's "Ready for work" list: the cards (gather.mjs records, already limited to the
+ * The dashboard's "Yours to start" list: the cards (gather.mjs records, already limited to the
  * board) that are assigned to the developer and in Ready For Work, the oldest card first, as
  * [{ id, url, summary, state, worktree }]. worktree is the path of a worktree that `worktrees`
  * (an iterable of { path, card }) has for the card, or null.
