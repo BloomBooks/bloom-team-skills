@@ -53,7 +53,39 @@ export function proseUsage() { return { ...usage, model: config().model, enabled
  * Asks the model for a row's prose from `facts` (a small JSON object). Returns { next, at,
  * model, digest }. Throws when the call fails; the caller keeps the earlier prose.
  */
-export function writeProse(facts) {
+export async function writeProse(facts) {
+  const { model } = config();
+  const answer = await askModel(SYSTEM, "system.txt", facts, parseAnswer);
+  if (restatesProcess(answer.next)) answer.next = "";
+  return { ...answer, at: Date.now(), model, digest: digestOf(facts) };
+}
+
+const STANDING_SYSTEM = `You summarize where one software card stands, for a release checklist. You are given the card's id, title, State, assignee, whether its code already shipped in an earlier build, and its latest comments, oldest first. Answer with one JSON object and nothing else: {"standing": string}.
+
+"standing": one plain sentence of at most 25 words saying what the card is waiting on and who has it, taken only from the given facts. Name people as the comments do. When the comments say nothing useful, say what the State and assignee say.`;
+
+// The sentence in a model's answer about where a card stands.
+export function parseStanding(text) {
+  const m = String(text).match(/\{[\s\S]*\}/);
+  if (!m) throw new Error("the answer holds no JSON object");
+  const s = JSON.parse(m[0]).standing;
+  if (typeof s !== "string" || !s.trim()) throw new Error("the answer has no standing");
+  return s.trim().slice(0, 300);
+}
+
+/**
+ * Asks the model where a release-readiness card stands (release-readiness/readiness.mjs's
+ * versionCardsNotWaiting entry: id, summary, state, assignee, alreadyPublished, latestComments).
+ * Returns the sentence; throws when the call fails.
+ */
+export async function writeStanding(card) {
+  const facts = { id: card.id, title: card.summary, state: card.state, assignee: card.assignee, shippedInEarlierBuild: card.alreadyPublished, latestComments: card.latestComments };
+  return askModel(STANDING_SYSTEM, "standing-system.txt", facts, parseStanding);
+}
+
+/** One headless `claude -p` call with `system` as its system prompt and `facts` as its input;
+ * returns `parse` of the model's text. A failed call or an answer `parse` throws on counts as a failure. */
+function askModel(system, systemName, facts, parse) {
   const { model } = config();
   fs.mkdirSync(llmDir(), { recursive: true });
   const env = { ...process.env };
@@ -64,8 +96,8 @@ export function writeProse(facts) {
   return new Promise((resolve, reject) => {
     // The system prompt goes in a file, and `claude` (a .cmd shim under npm and Volta, which only
     // a shell starts) through cmd.exe, so no argument holds anything a shell would read.
-    const systemFile = path.join(llmDir(), "system.txt");
-    fs.writeFileSync(systemFile, SYSTEM);
+    const systemFile = path.join(llmDir(), systemName);
+    fs.writeFileSync(systemFile, system);
     const args = ["-p", "--model", model, "--output-format", "json", "--tools", "", "--strict-mcp-config", "--no-session-persistence", "--system-prompt-file", systemFile];
     const [cmd, cmdArgs] = process.platform === "win32" ? ["cmd.exe", ["/d", "/c", "claude", ...args]] : ["claude", args];
     const child = execFile(cmd, cmdArgs, { cwd: llmDir(), env, windowsHide: true, timeout: 90_000, maxBuffer: 8 << 20 }, (error, stdout) => {
@@ -77,10 +109,9 @@ export function writeProse(facts) {
         usage.outputTokens += j.usage?.output_tokens || 0;
         usage.costUsd += j.total_cost_usd || 0;
         if (j.is_error) throw new Error(String(j.result || j.subtype || "the model call failed").slice(0, 200));
-        const answer = parseAnswer(j.result);
-        if (restatesProcess(answer.next)) answer.next = "";
+        const answer = parse(j.result);
         usage.lastError = "";
-        resolve({ ...answer, at: Date.now(), model, digest: digestOf(facts) });
+        resolve(answer);
       } catch (e) {
         usage.failures++; usage.lastError = String(e.message).split("\n")[0].slice(0, 200);
         log("prose failed: " + usage.lastError);

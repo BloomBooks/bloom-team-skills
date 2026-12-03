@@ -88,7 +88,15 @@
 </div>
 
 <div class="wrap" id="tab-tools" hidden>
-  <p class="tab-empty">No tools yet.</p>
+  <section class="group tool" id="harvester">
+    <h2>Update harvester <span class="info" tabindex="0" role="button" aria-label="About this tool" aria-describedby="harvester-tip"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg><span class="tip" role="tooltip" id="harvester-tip">The harvester runs Bloom Desktop built from BloomDesktop's harvester-development or harvester-production branch. Each is updated by merging master or a VersionX.Y branch into it, never the other harvester branch: the one that its history last took (for example "Merge master into harvester-development"). Check finds that branch and lists the commits it would bring. Merge then merges, on GitHub, exactly the commit that the check read, and checks again.</span></span></h2>
+    <div class="tool-rows" id="harvester-targets"></div>
+  </section>
+
+  <section class="group tool" id="readiness">
+    <h2>Release readiness <span class="info" tabindex="0" role="button" aria-label="About this tool" aria-describedby="readiness-tip"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg><span class="tip" role="tooltip" id="readiness-tip">Check runs the release-readiness skill's script for that product: the changes waiting for its next publish, and which of the cards they name are not resolved yet, so they hold the publish up. Bloom Desktop's beta and release publish from TeamCity. Bloom Library and bloom-player publish by merging master into release: when nothing holds that up, Merge does it on GitHub, taking master as it was when the check ran, and then checks again. For Bloom Library it then merges release into embed too.</span></span></h2>
+    <div class="tool-rows" id="readiness-targets"></div>
+  </section>
 </div>
 </div>
 
@@ -267,6 +275,8 @@ function show(state) {
   if (state.standupAt) standupAt = state.standupAt;
   renderStandup(lastStandup, lastTasks);
   renderStale(state.staleWorktrees);
+  renderReadiness(state.readiness);
+  renderHarvesters(state.harvesters);
   renderService();
   lastRows = state.rows; lastInReview = state.inReview;
 }
@@ -456,6 +466,107 @@ function renderWorkGrabs(items) {
   ul.replaceChildren(...(items || []).map(c => lineItem(c, null, "", workOnButton(c.id,
     "Assign this card to you, move it to In Progress and open its Orca worktree with Claude in it, creating the worktree (work-on-youtrack)"))));
   document.getElementById("work-grabs").hidden = !showUnreadable(ul, unavailable.readyColumn) && !ul.childNodes.length;
+}
+// ---- Tools: release readiness ---------------------------------------------------------------------
+// Each product's last check (service.mjs, checkReadiness), with its Check and Merge buttons.
+const cardUrl = id => "https://issues.bloomlibrary.org/youtrack/issue/" + id;
+// TeamCity's "20261203T101500-0500" as ISO; GitHub's dates already are.
+const isoDate = s => String(s || "").replace(/^(\d{4})(\d\d)(\d\d)(?:T(\d\d)(\d\d)(\d\d)([+-]\d\d)(\d\d))?$/, (m, y, mo, d, h, mi, se, zh, zm) => h ? `${y}-${mo}-${d}T${h}:${mi}:${se}${zh}:${zm}` : `${y}-${mo}-${d}`);
+function renderReadiness(targets) {
+  document.getElementById("readiness-targets").replaceChildren(...(targets || []).map(t => {
+    const run = action("orca skill", `Run release-readiness for ${t.name}`, t.running ? "Checking…" : t.at ? "Check again" : "Check",
+      () => act({ action: "readiness", target: t.key }, "Couldn't check " + t.name), "readiness:" + t.key);
+    run.disabled = !!t.running;
+    const head = el("div", { class: "rr-head" }, el("h3", {}, t.name),
+      t.at && !t.running ? el("span", { class: "when", title: "Checked " + new Date(t.at).toLocaleString() }, "checked " + daysAgo(new Date(t.at).toISOString()).toLowerCase()) : null,
+      run, t.merge ? mergeButton(t) : null);
+    const body = t.error ? [el("p", { class: "unreadable", role: "status" }, "The check failed: " + t.error)] : (t.report || []).map(e => readinessEntry(e));
+    return el("div", { class: "rr" }, head, ...body);
+  }));
+}
+// Merge, after a Check that found nothing holding the release up.
+function mergeButton(t) {
+  const b = action("orca skill", t.merge.reason, t.merge.label, () => act({ action: "release-merge", target: t.key }, "Couldn't merge " + t.name), "merge:" + t.key);
+  b.disabled = !t.merge.enabled;
+  return b;
+}
+// One entry of readiness.mjs's report: a publish config, a branch merge, or a product that ships
+// bloom-player (channel "consumer").
+function readinessEntry(e) {
+  const held = e.holdingUp.length;
+  let verdict = "nothing waits to publish";
+  if (held) verdict = `${held} ${held === 1 ? "card holds" : "cards hold"} it up`;
+  else if (e.pendingChangeCount) verdict = `nothing holds it up (${e.pendingChangeCount} ${e.pendingChangeCount === 1 ? "change waits" : "changes wait"})`;
+  const title = e.channel === "consumer" ? `${e.config}, which ships bloom-player ${e.playerVersion}` : e.config;
+  const last = e.lastBuild?.finishDate ? `; last published ${daysAgo(isoDate(e.lastBuild.finishDate)).toLowerCase()}` : "";
+  const commitRepo = e.channel === "consumer" ? "BloomBooks/bloom-player" : e.repo || "BloomBooks/BloomDesktop";
+  const list = (heading, lines) => lines.length ? [el("h4", {}, heading), el("ul", { class: "lines" }, ...lines)] : [];
+  return el("div", { class: "rr-entry" + (held ? " held" : "") },
+    el("p", { class: "rr-verdict" }, el("strong", {}, title), `: ${verdict}${last}`),
+    ...list("Holding it up", e.holdingUp.map(c => lineItem({ ...c, url: cardUrl(c.id) }, null, "", [
+      el("span", { class: "rr-who" + (c.state === "Ready For Testing" && !c.assignee ? " warn" : "") }, c.assignee || "no assignee"),
+      infoIcon("The waiting commits that name this card: " + c.commits.join("; "), "rr-tip-" + (++tipCount))]))),
+    ...list("Waiting, no card", e.changesWithoutCard.map(c => lineItem({ summary: c.title, id: c.commit, url: `https://github.com/${commitRepo}/commit/${c.commit}` }, isoDate(c.date), "By " + c.author + ";"))),
+    e.resolvedAndWaiting.length ? el("p", { class: "rr-ids" }, "Resolved and waiting: ", ...e.resolvedAndWaiting.flatMap((c, i) => [i ? ", " : "", toned(cardUrl(c.id), c.id, CARD_TONE[c.state])])) : null,
+    ...list("Not in yet", (e.versionCardsNotWaiting || []).map(c => {
+      const li = lineItem({ ...c, url: cardUrl(c.id) }, null, "", el("span", { class: "rr-who" }, (c.alreadyPublished ? "shipped earlier; " : "") + (c.assignee || "no assignee")));
+      li.classList.add("rr-card");
+      li.append(standing(c));
+      return li;
+    })));
+}
+// ---- Tools: update harvester ------------------------------------------------------------------------
+// Each harvester branch's last check (service.mjs, checkHarvester), with its Check and Merge buttons.
+const openCommitLists = new Set();   // harvesters whose waiting commits the developer opened
+function renderHarvesters(targets) {
+  document.getElementById("harvester-targets").replaceChildren(...(targets || []).map(t => {
+    const check = action("orca skill", `See what would be merged into ${t.branch}`, t.running ? "Checking…" : t.at ? "Check again" : "Check",
+      () => act({ action: "harvester-check", target: t.key }, "Couldn't check " + t.name), "harvester-check:" + t.key);
+    check.disabled = !!t.running;
+    let merge = null;
+    if (t.merge) {
+      merge = action("orca skill", t.merge.reason, t.merge.label, () => act({ action: "harvester-merge", target: t.key }, "Couldn't merge into " + t.branch), "harvester-merge:" + t.key);
+      merge.disabled = !t.merge.enabled;
+    }
+    const head = el("div", { class: "rr-head" }, el("h3", {}, t.name), el("span", { class: "when" }, t.branch),
+      t.at && !t.running ? el("span", { class: "when", title: "Checked " + new Date(t.at).toLocaleString() }, "checked " + daysAgo(new Date(t.at).toISOString()).toLowerCase()) : null,
+      check, merge);
+    const body = [];
+    if (t.error) body.push(el("p", { class: "unreadable", role: "status" }, "The check failed: " + t.error));
+    else if (t.at) {
+      body.push(el("p", { class: "rr-verdict" }, t.ahead
+        ? `${t.ahead} ${t.ahead === 1 ? "commit" : "commits"} of ${t.source} wait to go into ${t.branch}.`
+        : `${t.branch} has everything on ${t.source}; nothing to merge.`));
+      if (t.commits.length) {
+        const d = el("details", { class: "rr-commits" });
+        d.open = openCommitLists.has(t.key);
+        d.addEventListener("toggle", () => { if (d.open) openCommitLists.add(t.key); else openCommitLists.delete(t.key); });
+        d.append(el("summary", {}, t.commits.length < t.ahead ? `The first ${t.commits.length} of them, newest first` : "The commits, newest first"),
+          el("ul", { class: "lines" }, ...t.commits.map(c => lineItem({ summary: c.title, id: c.sha, url: `https://github.com/BloomBooks/BloomDesktop/commit/${c.sha}` }, c.date, "By " + c.author + ";"))));
+        body.push(d);
+      }
+    }
+    return el("div", { class: "rr" }, head, ...body);
+  }));
+}
+let tipCount = 0;
+// The cards whose latest comments the developer opened, kept open when the state is drawn again.
+const openStandings = new Set();
+// Under a "Not in yet" card: the model's sentence on where it stands (service.mjs,
+// summarizeStandings), which opens to show the card's latest comments.
+function standing(c) {
+  const d = el("details", { class: "rr-standing" });
+  d.open = openStandings.has(c.id);
+  d.addEventListener("toggle", () => { if (d.open) openStandings.add(c.id); else openStandings.delete(c.id); });
+  let text = "Latest comments";
+  if (c.standing) text = c.standing;
+  else if (c.standingPending) text = "Summarizing the latest comments…";
+  const comments = c.latestComments || [];
+  d.append(el("summary", { title: "Show the card's latest comments" }, text),
+    comments.length
+      ? el("ul", { class: "rr-comments" }, ...comments.map(m => el("li", {}, el("span", { class: "rr-comment-by" }, `${m.date} ${m.author}`), " ", m.text)))
+      : el("p", { class: "rr-comments" }, "No comments."));
+  return d;
 }
 // A History day's heading: "Today", the weekday within the last week ("Friday"), or the weekday
 // and date before that ("Thursday, Oct 29").
