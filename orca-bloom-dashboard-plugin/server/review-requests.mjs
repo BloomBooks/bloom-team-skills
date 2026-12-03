@@ -1,6 +1,6 @@
 // The open PRs on which someone has asked the developer, by name, for a review: the dashboard's
-// "Review Requested" list. A request to a team the developer is on does not count, nor
-// does a PR whose request was taken back or answered (GitHub drops the request once the
+// "Review Requested" list. A request to a team the developer is on does not count, nor does a
+// draft PR, nor a PR whose request was taken back or answered (GitHub drops the request once the
 // developer submits a review, and adds it again when the author re-requests one).
 //
 // Run on its own to see the list: node review-requests.mjs
@@ -46,17 +46,18 @@ export function selfRequested(events, login) {
 
 /**
  * The list's lines from GitHub's search results, oldest request first so the PR that has waited
- * longest is on top: [{ id, url, summary, pr, author, draft, openedAt }]. id is the card the
- * title names, with url its YouTrack page, or "<repo>#<number>" with url the PR's.
+ * longest is on top: [{ id, url, summary, pr, author, openedAt }]. id is the card the title names,
+ * with url its YouTrack page, or "<repo>#<number>" with url the PR's. A draft PR is left out: its
+ * author has taken it back to work on, so the request waits until the PR is ready again.
  */
 export function requestLines(items) {
-  return items.map(i => {
+  return items.filter(i => !i.draft).map(i => {
     const repo = i.repository_url.split("/").pop();
     const card = cardOf(i.title);
     return {
       id: card || `${repo}#${i.number}`,
       url: card ? "https://issues.bloomlibrary.org/youtrack/issue/" + card : i.html_url,
-      summary: i.title, pr: i.html_url, author: i.user?.login || "", byWorker: byGreenhouseWorker(i.title), draft: !!i.draft, openedAt: i.created_at,
+      summary: i.title, pr: i.html_url, author: i.user?.login || "", byWorker: byGreenhouseWorker(i.title), openedAt: i.created_at,
     };
   }).sort((a, b) => a.openedAt.localeCompare(b.openedAt));
 }

@@ -381,7 +381,7 @@ let requestedPrs = new Set();
 function renderRequests(items) {
   requestedPrs = new Set((items || []).map(f => f.pr));
   const ul = document.getElementById("requests-list");
-  ul.replaceChildren(...(items || []).map(f => lineItem({ ...f, url: f.url === f.pr ? null : f.url, followUp: f.claimed ? "claimed" : "requested", summary: f.summary + (f.draft ? " (draft)" : "") },
+  ul.replaceChildren(...(items || []).map(f => lineItem({ ...f, url: f.url === f.pr ? null : f.url, followUp: f.claimed ? "claimed" : "requested" },
     f.openedAt, `Opened by ${f.author}`, [f.claimed ? claimButton(f.pr, false) : null, reviewOrcaButton(f.pr)])));
   document.getElementById("requests").hidden = !showUnreadable(ul, unavailable.reviewRequests) && !ul.childNodes.length;
 }
