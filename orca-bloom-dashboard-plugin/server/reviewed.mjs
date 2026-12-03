@@ -117,7 +117,7 @@ export function isAssignee(who, name, assignees, known = {}) {
  * posts, and apart from anyone who is or ever was assigned to the card (assignees, as for
  * isAssignee): that is their own work, even on a PR the Bloom bot opened under someone else's
  * account. "Back with you for review" is the cards whose reviewers include the developer, and
- * "Review up for grabs" (up-for-grabs.mjs) the cards with none, so the two lists cannot disagree.
+ * "Review up for grabs" (up-for-grabs.mjs) the PRs that have none of their own.
  */
 export function cardReviewers(prs, assignees, known = {}) {
   const out = new Set();

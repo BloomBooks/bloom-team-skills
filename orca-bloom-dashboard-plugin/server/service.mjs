@@ -920,7 +920,7 @@ async function openReviewPr(pr, front) {
   return { message: opened.message };
 }
 // Claim: asks GitHub for the developer's own review of a PR that "Review up for grabs" lists, so
-// that it leaves everyone else's list and joins the developer's "Review Requested". Unclaim takes
+// that it leaves everyone else's list and joins the developer's "Yours to review". Unclaim takes
 // back a request that the developer made themselves. Either way the lists show the change at once
 // (rows.mjs, withClaims), and a full gather follows to read them again.
 async function claimReview(action, pr) {

@@ -289,6 +289,16 @@ function cardLabel(d) {
 }
 
 const isToday = t => t.toDateString() === new Date().toDateString();
+// How many calendar days before `now` an ISO timestamp falls, in the viewer's own time zone:
+// "Today", "Yesterday" or "3 days ago". A time later than now counts as today.
+function daysAgo(iso, now = new Date()) {
+  const t = new Date(iso || "");
+  if (isNaN(t)) return "";
+  const midnight = d => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  // Rounded, because a day that changes to or from summer time is 23 or 25 hours long.
+  const days = Math.round((midnight(now) - midnight(t)) / 86_400_000);
+  return days <= 0 ? "Today" : days === 1 ? "Yesterday" : `${days} days ago`;
+}
 // A row's ISO timestamp as "11-03 14:02", or "today 14:02", in the viewer's own time zone.
 function localTime(iso) {
   const t = new Date(iso || "");

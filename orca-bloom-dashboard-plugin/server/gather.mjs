@@ -279,7 +279,7 @@ export async function gather({ board: boardArg = null, core = false } = {}) {
     try { backForReview = cardsBackForReview(reviewed, dev.github); }
     catch (e) { cannot("backForReview", "judge the reviewed cards' PRs", e); }
   }
-  // The cards in Ready For Code Review on the board that nobody reviews yet (up-for-grabs.mjs);
+  // The PRs of cards in Ready For Code Review on the board that nobody reviews yet (up-for-grabs.mjs);
   // null in the same way.
   let upForGrabs = null;
   if (!core) try { upForGrabs = await grabsOnBoard(yt, board, dev.github, dev.youtrack.login); }

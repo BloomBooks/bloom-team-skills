@@ -1,12 +1,12 @@
-// The dashboard's "Review up for grabs" list: cards in Ready For Code Review on the chosen board that
-// nobody has taken as reviewer yet, so the developer can pick one up as its first reviewer.
+// The dashboard's "Review up for grabs" list: the open PRs of cards in Ready For Code Review on the
+// chosen board that nobody has taken as reviewer yet, so the developer can pick one up as its first
+// reviewer.
 //
-// It is the inverse of "Back with you for review" (reviewed.mjs), and uses the same rule for who
-// a card's reviewers are (cardReviewers): a card is up for grabs when that list is empty. So
-// every card in Ready For Code Review with an open PR is on its reviewer's "Back with you" or on
-// everyone's "Review up for grabs". The developer's own cards (is or was assigned) are left out, and so
-// is a PR that asks someone else, by name, for a review: like a new PR on "Back with you", it is
-// theirs.
+// It decides PR by PR, with the rule for who reviews that "Back with you for review" (reviewed.mjs)
+// applies to a card (cardReviewers): a PR is up for grabs when nobody reviews it. A review of one of
+// the card's PRs leaves its other PRs up for grabs, so such a PR can also be on that reviewer's
+// "Back with you" as a new PR to review. The developer's own cards (is or was assigned) are left
+// out, and so is a PR that asks someone else, by name, for a review: it is theirs.
 //
 // Run on its own to see the list: node up-for-grabs.mjs [board]
 
@@ -17,11 +17,13 @@ import { isMain } from "../../is-main.mjs";
 /**
  * The open, ready PRs of a card that "Review up for grabs" shows ([] for none), from the card's PRs
  * (prFacts records) and its assignees, for the developer me (a lower-case GitHub login; known maps
- * it to their YouTrack login). [] when the card is the developer's own or has a reviewer.
+ * it to their YouTrack login): each PR that has no reviewer of its own. [] when the card is the
+ * developer's own.
  */
 export function grabbable(prs, assignees, me, known) {
-  if (isAssignee(me, "", assignees, known) || cardReviewers(prs, assignees, known).length) return [];
-  return prs.filter(p => !p.merged && !p.closed && !p.draft && p.author !== me && !(p.requested.length && !p.requested.includes(me)));
+  if (isAssignee(me, "", assignees, known)) return [];
+  return prs.filter(p => !p.merged && !p.closed && !p.draft && p.author !== me && !(p.requested.length && !p.requested.includes(me))
+    && !cardReviewers([p], assignees, known).length);
 }
 
 /**

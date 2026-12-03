@@ -44,12 +44,12 @@
   <div id="groups"></div>
 
   <section class="group" id="requests" hidden>
-    <h2>Review Requested <span class="info" tabindex="0" role="button" aria-label="About this list" aria-describedby="requests-tip"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg><span class="tip" role="tooltip" id="requests-tip">Open PRs in BloomBooks and sillsdev that ask you, by name, for a review, the one that has waited longest first. A PR leaves the list when you submit a review, and comes back when its author asks again. "Claimed" marks a request that you added yourself; Unclaim takes it back. Read every minute while this window shows.</span></span></h2>
+    <h2>Yours to review <span class="info" tabindex="0" role="button" aria-label="About this list" aria-describedby="requests-tip"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg><span class="tip" role="tooltip" id="requests-tip">Open PRs in BloomBooks and sillsdev that ask you, by name, for a review, and the ones you claimed from "Review up for grabs", the one that has waited longest first. Drafts are left out. A PR leaves the list when you submit a review, and comes back when its author asks again. A request that you added yourself has an Unclaim button, which takes it back. Read every minute while this window shows.</span></span></h2>
     <ul class="lines" id="requests-list"></ul>
   </section>
 
   <section class="group" id="grabs" hidden>
-    <h2>Review up for grabs <span class="info" tabindex="0" role="button" aria-label="About this list" aria-describedby="grabs-tip"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg><span class="tip" role="tooltip" id="grabs-tip">Cards in Ready For Code Review on this board that nobody reviews yet, the one that has waited longest first: no one but the card's assignees, bots and agents has commented or reviewed on any of its PRs. The first comment or review makes that person the card's reviewer, and the card moves to their "Back with you for review". A PR that asks someone else, by name, for a review is theirs. Claim adds you as the PR's reviewer on GitHub, so the PR moves to your "Review Requested" and leaves everyone else's list at their next read. Read every 15 minutes while this window shows.</span></span></h2>
+    <h2>Review up for grabs <span class="info" tabindex="0" role="button" aria-label="About this list" aria-describedby="grabs-tip"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg><span class="tip" role="tooltip" id="grabs-tip">PRs of cards in Ready For Code Review on this board that nobody reviews yet, the card that has waited longest first: no one but the card's assignees, bots and agents has commented or reviewed on the PR. The first comment or review makes that person the PR's reviewer, and the card moves to their "Back with you for review"; the card's other PRs stay here until someone reviews them too. A PR that asks someone else, by name, for a review is theirs. Claim adds you as the PR's reviewer on GitHub, so the PR moves to your "Yours to review" and leaves everyone else's list at their next read. Read every 15 minutes while this window shows.</span></span></h2>
     <ul class="lines" id="grabs-list"></ul>
   </section>
 
@@ -303,6 +303,7 @@ connect();
 setInterval(showChecked, 30000);
 setInterval(() => {
   for (const e of document.querySelectorAll(".elapsed[data-since]")) e.textContent = elapsedText(Number(e.dataset.since));
+  for (const e of document.querySelectorAll(".when[data-day]")) e.textContent = daysAgo(e.dataset.day);
   for (const e of document.querySelectorAll("small[data-ago]")) e.textContent = ` ${e.dataset.source}, read ${agoText(Number(e.dataset.ago))}`;
   if (!document.getElementById("service-pop").hidden) renderService();
 }, 15000);
@@ -314,11 +315,10 @@ const FOLLOW_UP = {
   forgot: { text: "Move to Has Comments?", title: "In Ready For Code Review, but the author hasn't responded since your last comment on this PR" },
   merged: { text: "Move to Ready For Testing?", title: "You merged the card's last PR and it has no open one, but the card is still in Ready For Code Review" },
   grab: { text: "No reviewer yet", title: "Nobody has commented or reviewed on any of this card's PRs" },
-  claimed: { text: "Claimed", title: "You added yourself as a reviewer of this PR on GitHub" },
 };
 // The follow-ups whose next step is reviewing the PR, rather than moving the card.
-const REVIEW_NEXT = new Set(["responded", "new", "requested", "grab", "claimed"]);
-// Claim or Unclaim, at the end of a line under "Review up for grabs" or "Review Requested":
+const REVIEW_NEXT = new Set(["responded", "new", "requested", "grab"]);
+// Claim or Unclaim, at the end of a line under "Review up for grabs" or "Yours to review":
 // GitHub's request for the developer's own review of the PR, added or taken back.
 function claimButton(pr, claim) {
   const [title, text] = claim
@@ -353,7 +353,7 @@ function lineItem(f, time, timeTitle, end = null) {
   const prState = f.prState || (f.merged ? "merged" : "");
   return el("li", f.followUp ? { class: "fu-" + f.followUp } : {},
     f.kind ? kindIcon(f.kind) : null,
-    // A line under "Review Requested" carries no label, the heading already says it, unless the
+    // A line under "Yours to review" carries no label, the heading already says it, unless the
     // developer asked for the review themselves.
     FOLLOW_UP[f.followUp] ? el("span", { class: "fu", title: FOLLOW_UP[f.followUp].title }, FOLLOW_UP[f.followUp].text) : null,
     el("span", { class: "title", title: f.summary }, f.summary),
@@ -361,7 +361,7 @@ function lineItem(f, time, timeTitle, end = null) {
     // A PR back with you to review carries Reviewable's rabbit too.
     f.pr && !isPr ? el("span", { class: "id pr-by" }, f.author ? authorAvatar(f.author, f.byWorker) : null, REVIEW_NEXT.has(f.followUp) ? prLinks(f.pr, PR_TONE[prState]) : markMerged(toned(f.pr, "PR " + f.pr.split("/").pop(), PR_TONE[prState]), prState)) : null,
     prSize({ prAdditions: f.additions, prDeletions: f.deletions }),
-    time ? el("span", { class: "when", title: timeTitle + " " + new Date(time).toLocaleString() }, localTime(time)) : null,
+    time ? el("span", { class: "when", "data-day": time, title: timeTitle + " " + new Date(time).toLocaleString() }, daysAgo(time)) : null,
     ...[end].flat());
 }
 // Why each list could not be read in full, from the latest gather: { reviewRequests,
@@ -381,18 +381,18 @@ let requestedPrs = new Set();
 function renderRequests(items) {
   requestedPrs = new Set((items || []).map(f => f.pr));
   const ul = document.getElementById("requests-list");
-  ul.replaceChildren(...(items || []).map(f => lineItem({ ...f, url: f.url === f.pr ? null : f.url, followUp: f.claimed ? "claimed" : "requested" },
+  ul.replaceChildren(...(items || []).map(f => lineItem({ ...f, url: f.url === f.pr ? null : f.url, followUp: "requested" },
     f.openedAt, `Opened by ${f.author}`, [f.claimed ? claimButton(f.pr, false) : null, reviewOrcaButton(f.pr)])));
   document.getElementById("requests").hidden = !showUnreadable(ul, unavailable.reviewRequests) && !ul.childNodes.length;
 }
-// A PR that asks for the developer's review is listed only under "Review Requested".
+// A PR that asks for the developer's review is listed only under "Yours to review".
 function renderBack(items) {
   const ul = document.getElementById("back-list");
   ul.replaceChildren(...(items || []).filter(f => !requestedPrs.has(f.pr)).map(f => lineItem(f, f.commentedAt, "You last commented", REVIEW_NEXT.has(f.followUp) ? reviewOrcaButton(f.pr) : null)));
   document.getElementById("back").hidden = !showUnreadable(ul, unavailable.backForReview) && !ul.childNodes.length;
 }
-// The cards nobody reviews yet (up-for-grabs.mjs); one that asks for the developer's review is
-// listed only under "Review Requested".
+// The PRs nobody reviews yet (up-for-grabs.mjs); one that asks for the developer's review is
+// listed only under "Yours to review".
 function renderGrabs(items) {
   const ul = document.getElementById("grabs-list");
   ul.replaceChildren(...(items || []).filter(f => !requestedPrs.has(f.pr)).map(f => lineItem({ ...f, followUp: "grab" }, f.readyAt, `By ${f.author}; in Ready For Code Review since`, [claimButton(f.pr, true), reviewOrcaButton(f.pr)])));

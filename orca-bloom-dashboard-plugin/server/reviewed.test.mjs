@@ -124,7 +124,11 @@ const grabs = (prs, assignees = []) => grabbable(prs, assignees, ME, {}).map(p =
 test("grabbable: an open PR nobody has commented on is up for grabs; once anyone has, it is not", () => {
   assert.deepEqual(grabs([pr(1, { people: {} })]), [1]);
   assert.deepEqual(grabs([pr(1, { people: said("stephenmcconnel") })]), []);
-  assert.deepEqual(grabs([merged(1, "hatton", "2026-11-01T00:00:00Z", { people: said("stephenmcconnel") }), pr(2, { people: {} })]), []);
+});
+
+test("grabbable: a review of one of the card's PRs leaves its other PRs up for grabs", () => {
+  // BL-17113: John approved the merged bloom-player PR, Stephen reviewed the Bloom Reader PR, and nobody the Bloom Library one.
+  assert.deepEqual(grabs([merged(1, "hatton", "2026-11-01T00:00:00Z", { people: said("johnthomson") }), pr(2, { people: said("stephenmcconnel") }), pr(3, { people: {} })]), [3]);
 });
 
 test("grabbable: the assignee's own comments don't make them its reviewer", () => {

@@ -250,7 +250,6 @@ ul.lines button.orca-icon svg { width: 24px; height: 14px; }
 ul.lines .when { font-family: var(--font-mono); font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; flex: none; }
 ul.lines .yt { flex: none; }
 ul.lines button.claim { flex: none; font-size: 12px; }
-ul.lines li.fu-claimed .fu { color: var(--accent); }
 ul.lines .pr-by { display: inline-flex; align-items: center; gap: 5px; }
 ul.lines .avatar { flex: none; width: 20px; height: 20px; border-radius: 50%; background: var(--line); }
 ul.lines .avatar.worker { border-radius: 0; background: none; }

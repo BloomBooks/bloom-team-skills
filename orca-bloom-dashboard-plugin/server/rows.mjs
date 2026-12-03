@@ -546,7 +546,7 @@ export function allowAction(action, row, activity, anyway = false) {
 // the card (reviewed.mjs, followUp).
 export const REVIEW_FOLLOW_UPS = ["responded", "new"];
 /**
- * The line that offers the developer a review of `pr`, under "Review Requested", "Review up for
+ * The line that offers the developer a review of `pr`, under "Yours to review", "Review up for
  * grabs", or "Back with you for review" with a REVIEW_FOLLOW_UPS followUp, or null. Its Orca
  * button opens the PR in a worktree (orca-worktrees.mjs, openPrWorktree), and the service acts only
  * on a PR that one of these lists offers.
@@ -562,10 +562,10 @@ export function reviewLine(lists, pr) {
 
 /**
  * The review lists with the claims and unclaims that GitHub has taken, ahead of the gathers that
- * will show them. "Review Requested" comes from GitHub's search, which can go on answering with
+ * will show them. "Yours to review" comes from GitHub's search, which can go on answering with
  * the old request for a minute or more after the change, and "Review up for grabs" is read only by
  * the full gather. A claim takes the PR's line out of "Review up for grabs" and puts it under
- * "Review Requested" as claimed; an unclaim takes it out of "Review Requested", and the full gather
+ * "Yours to review" as claimed; an unclaim takes it out of "Yours to review", and the full gather
  * puts it back under "Review up for grabs" when the card still belongs there.
  *   lists   { reviewRequests, upForGrabs }, each a list of lines or null
  *   claims  [{ pr, claimed, line }], one per PR; line is the PR's line when it was claimed
