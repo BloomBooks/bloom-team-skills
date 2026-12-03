@@ -2,6 +2,12 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
 
 ---
 
+## 2026-12-03 — youtrack-upload can't attach a Playwright trace (HTTP 413)
+
+- **Cut:** `tools.mjs youtrack-upload BL-17296 trace.zip test-failed-1.png` got HTTP 413 from Cloudflare in front of the tool server, because the e2e trace was 172 MB. Nothing was attached, not even the small screenshot, and node then crashed with `Assertion failed: !(handle->flags & UV_HANDLE_CLOSING), file src\win\async.c`. Uploading the screenshot alone worked.
+- **Idea:** Have youtrack-upload check each file's size first, upload the ones that fit and name the ones that don't; and say in `youtrack-api` what the limit is and where a big trace should go instead.
+- **Context:** BloomDesktop BL-17175 (PR 8936), filing the e2e hang as BL-17296; Claude Opus 5.5 from Steve McConnel's machine during youtrack-create-issue.
+
 ## 2026-12-02 — BloomLibrary2's install fails in a git worktree, and then every commit fails
 
 - **Cut:** BloomLibrary2's `postinstall` (`husky install && shx rm -rf .git/hooks && shx ln -s ../.husky .git/hooks`) fails in an Orca worktree, where `.git` is a file, not a folder (`ln: ENOENT ... .git/hooks`). pnpm then sees the install as unfinished, so `pnpm build`, `vp run build` and the lint-staged pre-commit hook each re-run the install and die the same way; no commit can be made. Workaround: `pnpm install --frozen-lockfile --ignore-scripts` (husky has already set `core.hooksPath=.husky`).
