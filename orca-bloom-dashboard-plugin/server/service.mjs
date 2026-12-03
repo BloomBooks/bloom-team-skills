@@ -52,7 +52,7 @@ import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { PORT, ORIGIN, serviceDir, dashboardDir, repoDir, dataDir, dataFile, serviceKey, readJsonFile, writeJsonFile, ownEnvironment, orcaRunning, log } from "./env.mjs";
 import { emptyState, applyHook, applyProgress, applyInterrupt, checkLiveness, openRun, latestRun, sessionsIn, prune, isOpen, SKILLS } from "./runs.mjs";
-import { computeRow, allowAction, orderOf, wantsRow, prSets, prRowTitle, sequenceOf, sequencePosition, sequenceViews, originalBranch, splittingWorktree, cardRows, splitOffCheck, splitOffBrief, originalPrNote, reviewLine, withClaims, claimShown, GROUPS, ROW_STATES, IN_REVIEW } from "./rows.mjs";
+import { computeRow, allowAction, orderOf, wantsRow, prSets, prRowTitle, sequenceOf, sequencePosition, sequenceViews, originalBranch, splittingWorktree, cardRows, splitOffCheck, splitOffBrief, originalPrNote, reviewLine, withClaims, claimShown, readyForWork, GROUPS, ROW_STATES, IN_REVIEW } from "./rows.mjs";
 import { readGit, gitWatcher, checkoutNow } from "./git.mjs";
 import { commentRunSteps, unchanged, WORKING } from "./comment-runs.mjs";
 import { callService } from "../../bloom-services/sources.mjs";
@@ -658,7 +658,7 @@ function buildState() {
   const { rows, inReview, deciders } = buildRows();
   return {
     service: status(), board: remote?.board ?? boardWanted() ?? "", boards, developer: (dev.name || "").split(" ")[0],
-    rows, inReview, deciders, ...reviewLists(),
+    rows, inReview, deciders, ...reviewLists(), readyForWork: readyForWork(remote?.cards || [], worktrees().values()),
     backForReview: extras.backForReview ?? null, standup: extras.standup ?? null, standupAt: STANDUP,
     staleWorktrees: extras.staleWorktrees?.filter(w => !removedWorktrees.has(norm(w.path))) ?? null,
     tasks: readTasks(dataFile("tasks.json")), checkedAt: sources.gather.at, gathering: sources.gather.running,
@@ -823,6 +823,7 @@ async function act(b) {
   if (action === "set-board") { writeJsonFile(dataFile("board.json"), { board: String(b.board || "") }); remote = null; gather(true); return {}; }
   if (action === "split-off") return splitOff(String(b.card || ""), Number(b.place), b.front === true);
   if (action === "review-pr") return openReviewPr(String(b.pr || ""), b.front === true);
+  if (action === "work-on-card") return workOnCard(String(b.card || ""));
   // Everything else acts on a card's worktree, by the rule that set the button's enabled state,
   // run again on what Orca says now.
   await readPs();
@@ -918,6 +919,24 @@ async function openReviewPr(pr, front) {
   readPsSoon();
   if (opened.created) gather(false);
   return { message: opened.message };
+}
+// The "Work on it" button of a line under "Ready for work": runs work-on-youtrack on the card,
+// which moves the card to In Progress, opens or creates its Orca worktree with Claude in it, brings
+// Orca to the front and asks this service to gather again. Only a card that the list shows can be
+// started this way.
+async function workOnCard(card) {
+  if (!readyForWork(remote?.cards || [], worktrees().values()).some(c => c.id === card)) throw new Error(`the dashboard does not list ${card} as ready for work; press Refresh`);
+  const script = path.join(repoDir, "work-on-youtrack", "work-on-youtrack.mjs");
+  let out;
+  // The script exits 1 on failure, with the reason in the JSON it prints.
+  try { out = (await execFileP(process.execPath, [script, card, "--json"], { windowsHide: true, timeout: 2 * 60_000, maxBuffer: 4 << 20 })).stdout; }
+  catch (e) { out = e.stdout; if (!out) throw e; }
+  const r = JSON.parse(out);
+  if (!r.ok) throw new Error(r.error);
+  const message = `${r.action === "create" ? "Created" : "Opened"} ${r.worktree} for ${card}`;
+  note(norm(r.worktree), `${card}: work-on-youtrack from the dashboard: ${message}`);
+  gather(false);
+  return { message };
 }
 // Claim: asks GitHub for the developer's own review of a PR that "Review up for grabs" lists, so
 // that it leaves everyone else's list and joins the developer's "Yours to review". Unclaim takes

@@ -22,6 +22,20 @@ import { HAND_OFF, isOpen } from "./runs.mjs";
 
 export const IN_REVIEW = "Ready For Code Review";
 export const ROW_STATES = ["In Progress", "Has Comments"];
+export const READY_FOR_WORK = "Ready For Work";
+
+/**
+ * The dashboard's "Ready for work" list: the cards (gather.mjs records, already limited to the
+ * board) that are assigned to the developer and in Ready For Work, the oldest card first, as
+ * [{ id, url, summary, state, worktree }]. worktree is the path of a worktree that `worktrees`
+ * (an iterable of { path, card }) has for the card, or null.
+ */
+export function readyForWork(cards, worktrees) {
+  const wts = [...worktrees];
+  return cards.filter(c => c.state === READY_FOR_WORK && c.assignedToDeveloper)
+    .sort((a, b) => Number(a.id.split("-")[1]) - Number(b.id.split("-")[1]))
+    .map(c => ({ id: c.id, url: c.url, summary: c.summary, state: c.state, worktree: wts.find(w => w.card === c.id)?.path ?? null }));
+}
 export const GROUPS = ["near", "nopr", "large", "cleanup"];
 // A PR over either of these counts as large.
 export const LARGE_FILES = 30;
