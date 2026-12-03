@@ -135,11 +135,12 @@ test("grabbable: the assignee's own comments don't make them its reviewer", () =
   assert.deepEqual(grabs([pr(1, { people: said("someone", "John Thomson") })], JOHN), [1]);
 });
 
-test("grabbable: not the developer's own card, nor a draft, nor a PR that asks someone else", () => {
+test("grabbable: not the developer's own card, nor a draft, nor a PR that asks anyone by name for a review", () => {
   assert.deepEqual(grabs([pr(1, { people: {} })], [{ login: ME, fullName: "" }]), []);
   assert.deepEqual(grabs([pr(1, { people: {}, draft: true })]), []);
   assert.deepEqual(grabs([pr(1, { people: {}, requested: ["stephenmcconnel"] })]), []);
-  assert.deepEqual(grabs([pr(1, { people: {}, requested: [ME] })]), [1]);
+  // BL-17241: the developer claimed PR 8905 and merged it; the request stays on the PR.
+  assert.deepEqual(grabs([pr(1, { people: {}, requested: [ME] })]), [], "it is on the developer's Yours to review");
 });
 
 test("graphqlBatches asks again in halves when GitHub times out, and gives up on any other error", () => {

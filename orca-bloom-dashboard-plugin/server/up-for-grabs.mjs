@@ -6,7 +6,10 @@
 // applies to a card (cardReviewers): a PR is up for grabs when nobody reviews it. A review of one of
 // the card's PRs leaves its other PRs up for grabs, so such a PR can also be on that reviewer's
 // "Back with you" as a new PR to review. The developer's own cards (is or was assigned) are left
-// out, and so is a PR that asks someone else, by name, for a review: it is theirs.
+// out, and so is a PR that asks anyone, by name, for a review, the developer included: it is on that
+// person's "Yours to review". The two lists are read at different times, so a PR that one of them
+// shows must never be held, unseen, by the other: it would appear here as soon as it left "Yours to
+// review", such as when the developer merges a PR they claimed.
 //
 // Run on its own to see the list: node up-for-grabs.mjs [board]
 
@@ -22,7 +25,7 @@ import { isMain } from "../../is-main.mjs";
  */
 export function grabbable(prs, assignees, me, known) {
   if (isAssignee(me, "", assignees, known)) return [];
-  return prs.filter(p => !p.merged && !p.closed && !p.draft && p.author !== me && !(p.requested.length && !p.requested.includes(me))
+  return prs.filter(p => !p.merged && !p.closed && !p.draft && p.author !== me && !p.requested.length
     && !cardReviewers([p], assignees, known).length);
 }
 
