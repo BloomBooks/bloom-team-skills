@@ -105,6 +105,12 @@ body.rail-beside .worker-head { position: fixed; left: 0; bottom: 0; width: var(
 .meter .you { background: var(--you-fill); }
 .meter .worker { background: var(--worker-fill); text-align: right; }
 .meter .supervisor { background: var(--supervisor-fill); }
+/* What was used is dimmer than what is allocated, as in the Greenhouse's own app: each color at 40%
+   over the surface, with the text in ink. */
+.meter .used { color: var(--ink); }
+.meter .used.you { background: color-mix(in srgb, var(--you-fill) 40%, var(--surface)); }
+.meter .used.supervisor { background: color-mix(in srgb, var(--supervisor-fill) 40%, var(--surface)); }
+.meter .used.worker { background: color-mix(in srgb, var(--worker-fill) 40%, var(--surface)); }
 .meter .unused { background: color-mix(in srgb, var(--grey) 14%, var(--surface)); color: var(--ink-2); text-align: center; }
 /* The sliders lie over the allocation and run right to left: the worker's slider's value is the
    worker's share, and the Greenhouse Supervisor's slider's value is the worker's and the
@@ -491,10 +497,10 @@ function drawWeek() {
   const p = state.plan, byWorker = workerUsed();
   const bySupervisor = Math.min(p.weekUsage - byWorker, state.supervisor?.used ?? 0);
   const parts = [
-    ["you", p.weekUsage - byWorker - bySupervisor, "Used by you"],
-    ["supervisor", bySupervisor, "Used by the Greenhouse Supervisor"],
+    ["used you", p.weekUsage - byWorker - bySupervisor, "Used by you"],
+    ["used supervisor", bySupervisor, "Used by the Greenhouse Supervisor"],
     ["unused", p.left, "Not used yet"],
-    ["worker", byWorker, "Used by the worker"],
+    ["used worker", byWorker, "Used by the worker"],
   ];
   $("week-bar").setAttribute("aria-label", parts.map(([, part, name]) => `${name} ${pct(part)}`).join(", "));
   $("week-bar").innerHTML = meterParts(parts.map(([cls, part, name]) => [cls, part, name, pct(part)]));
