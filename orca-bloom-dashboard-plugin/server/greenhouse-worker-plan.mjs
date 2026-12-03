@@ -426,3 +426,19 @@ export function plan(settings, usage, now = new Date()) {
     workerHours: span ? { now: span.start <= now, start: span.start.toISOString(), end: span.end.toISOString() } : null,
   };
 }
+
+/**
+ * The share of the plan's week that the worker may still use, for the dashboard page's Status pill:
+ * its share of the week (`p.weekShare`, from plan()) less what it has used this week (`workerUsed`,
+ * from the plan's offer on the Greenhouse), and never more than what is left of the week (`p.left`).
+ * While the worker may use the rest of the week (`rest`, from restNow()), it is what is left of the
+ * week less the share the developer keeps. Null when it cannot be told: no usage read, or the
+ * worker's use not known while it has a share.
+ */
+export function workerWeekLeft(p, workerUsed, rest = null) {
+  if (!p) return null;
+  if (rest) return Math.max(0, p.left - rest.kept);
+  if (p.weekShare <= 0) return 0;
+  if (workerUsed == null) return null;
+  return Math.max(0, Math.min(p.weekShare - workerUsed, p.left));
+}

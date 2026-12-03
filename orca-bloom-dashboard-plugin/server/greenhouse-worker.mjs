@@ -15,10 +15,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
-import { dataFile, readJsonFile, writeJsonFile, log } from "./env.mjs";
+import { dataFile, readJsonFile, writeJsonFile, log, TRIAL } from "./env.mjs";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { cleanSettings, withValues, plan, shutDownReason, hoursBegan, restBegan, restWindow, restNow, supervisorOf, workerShareBeside, workerGate, mayWorkBeforeUsage, workToTake, startDecision, startsInFlight, slept } from "./greenhouse-worker-plan.mjs";
+import { cleanSettings, withValues, plan, shutDownReason, hoursBegan, restBegan, restWindow, restNow, supervisorOf, workerShareBeside, workerGate, mayWorkBeforeUsage, workToTake, startDecision, startsInFlight, slept, workerWeekLeft } from "./greenhouse-worker-plan.mjs";
 
 const settingsFile = () => dataFile("greenhouse-worker.json");
 const historyFile = () => dataFile("greenhouse-history.jsonl");
@@ -28,7 +28,7 @@ const TOOL_SERVER = process.env.BLOOM_BOT_WORKER_URL || "https://bloom-bot-tools
 let greenhouseAddress = null;
 /** The Greenhouse, whose own app the page's Greenhouse Status tab shows: GREENHOUSE_URL when set,
  * otherwise what the tool server says, asked once per run of the service. Null when it cannot say. */
-async function greenhouseUrl() {
+export async function greenhouseUrl() {
   if (process.env.GREENHOUSE_URL) return process.env.GREENHOUSE_URL.replace(/\/$/, "");
   if (greenhouseAddress) return greenhouseAddress;
   try {
@@ -109,6 +109,7 @@ const restAt = now => restNow(ownSettings(), weekResetsAt(), now);
  * machines, and the Greenhouse Supervisor when it runs on their plan, follow them. Throws with the
  * Greenhouse's reason when it refuses. */
 export async function saveDeveloperSettings(changes) {
+  if (TRIAL) throw new Error("a trial copy of the dashboard service does not change your settings on the Greenhouse");
   const url = await greenhouseUrl();
   if (!url) throw new Error("Bloom's tool server did not say where the Greenhouse runs");
   if (!login) await readBoard();
@@ -256,7 +257,7 @@ async function everyMinute() {
 /** Shuts the machine down when shutDownReason() gives a reason, once for the life of the service.
  * Windows shows its warning for SHUT_DOWN_WARNING_S first, and `shutdown /a` cancels it. */
 async function checkShutDown(event, since) {
-  if (shutDownStarted) return;
+  if (shutDownStarted || TRIAL) return;
   const settings = savedSettings();
   if (!settings || !settings.shutDownAfterWorker) return;
   const now = new Date();
@@ -430,7 +431,7 @@ let starting = false;
  * the gate checks lets it work: first what it checks before the plan's usage, then the gate itself.
  * `why` goes in the log, each time the reason not to start changes. Every start goes through here. */
 async function startIfMayWork(why) {
-  if (starting) return;
+  if (starting || TRIAL) return;
   starting = true;
   try {
     const now = new Date();
@@ -487,6 +488,7 @@ async function presence() {
 
 /** The answer to the worker's `gate`: workerGate() for this moment, with the usage read now. */
 export async function workerGateNow() {
+  if (TRIAL) return { mayWork: false, stopNow: false, reason: "this is a trial copy of the dashboard service, which never lets the worker work" };
   await readUsage();
   const { settings } = current();
   const values = withValues(settings);
@@ -530,6 +532,7 @@ const workerOn = () => {
  * is Off asks the Greenhouse nothing on its own: it learns that the developer turned on the use of
  * the rest of the week from another machine when the Bloom Greenhouse window is next opened here. */
 export function startRecording() {
+  if (TRIAL) { log("greenhouse worker: a trial copy of the service does none of the worker's work"); return; }
   prune();
   const readIfWorking = () => {
     if (!savedSettings()) return;
@@ -577,6 +580,20 @@ export async function workerState({ read = true } = {}) {
     supervisor: board.supervisor,
     restFrom: restWindow(ownSettings(), last.usage?.weekResetsAt)?.from.toISOString() ?? null,
   };
+}
+
+/** What the dashboard page's rail shows beside Status, as the week's bar on My Worker shows it:
+ * { share, weekShare, workerUsed, supervisorUsed, weekLeft, rest, weekResetsAt }, where `share` is
+ * workerWeekLeft(), or null when it cannot be told. Reads nothing:
+ * it uses the plan's usage and the Greenhouse's answer as last read. */
+export function workerLeftNow() {
+  if (!last.usage) return null;
+  const now = new Date();
+  const p = plan(withValues(current().settings), last.usage, now);
+  const workerUsed = board.ok ? ownOffer(last.usage.weekResetsAt)?.used ?? 0 : null;
+  const rest = restAt(now);
+  const share = workerWeekLeft(p, workerUsed, rest);
+  return share == null ? null : { share, weekShare: p.weekShare, workerUsed, supervisorUsed: board.supervisor?.used ?? 0, weekLeft: p.left, rest: rest ? { kept: rest.kept, until: rest.until } : null, weekResetsAt: p.weekResetsAt };
 }
 
 /** The status bar button's text. Never waits: it shows the last read, and starts a new read in

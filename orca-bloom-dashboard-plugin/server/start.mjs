@@ -53,7 +53,7 @@ if (!was) {
   for (let i = 0; i < 60 && !(await running()); i++) await new Promise(r => setTimeout(r, 250));
 }
 const now = await running();
-if (!now) { console.log("the dashboard service did not start; see ~/.claude/bloom-dashboard/service.log"); process.exit(1); }
+if (!now) { console.log(`the dashboard service did not start; see ${dataFile("service.log")}`); process.exit(1); }
 console.log(`${was ? "already running" : "started"}: ${ORIGIN}/ (process ${now.pid}, code in ${now.code.dir})`);
 if (boardAt >= 0) await tell({ kind: "board" }).catch(() => {});
 if (args.includes("--show")) await tell({ kind: "show" }).catch(e => console.log("could not show the window: " + e.message));

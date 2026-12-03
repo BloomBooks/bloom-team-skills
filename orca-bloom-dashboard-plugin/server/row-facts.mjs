@@ -4,15 +4,14 @@
 // record is kept. Every rule here is a plain function of its arguments, apart from the readers of
 // the dashboard's files, so row-facts.test.mjs tests them.
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { agentState, norm } from "../../orca-worktrees.mjs";
+import { dataDir } from "./env.mjs";
 
-export { agentState, norm };
+export { agentState, norm, dataDir };
 
 // The folders are worked out each time they are used, so that a test can point the home folder
 // at a temporary one.
-export const dataDir = () => path.join(os.homedir(), ".claude", "bloom-dashboard");
 export const progressDir = () => path.join(dataDir(), "progress");
 export const CARD = /\bBL-\d+/i;
 

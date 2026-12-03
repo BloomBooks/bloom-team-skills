@@ -44,13 +44,20 @@
 //                          GET /greenhouse-worker/summary is the status bar button's text (x-bloom-key)
 //                          GET /greenhouse-worker/gate: whether the Greenhouse worker may claim an
 //                          item now (x-bloom-key; greenhouse.mjs's `gate` asks it)
+//   GET  /greenhouse-needs  { count, greenhouseUrl, workerLeft }: how many work items wait for a
+//                          person's help on the Greenhouse, read when the page asks, and the share of
+//                          the plan's week that the worker may still use, from what the service last
+//                          read (x-dashboard-token)
+//   POST /greenhouse-needs/change  { path, body }: a change that the Greenhouse's framed needs page
+//                          asks to send, under /api/help/ only, with the developer's GitHub token
+//                          (x-dashboard-token)
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
-import { PORT, ORIGIN, serviceDir, dashboardDir, repoDir, dataDir, dataFile, serviceKey, readJsonFile, writeJsonFile, ownEnvironment, orcaRunning, log } from "./env.mjs";
+import { PORT, ORIGIN, serviceDir, dashboardDir, repoDir, dataDir, dataFile, serviceKey, readJsonFile, writeJsonFile, ownEnvironment, orcaRunning, log, TRIAL, trialRefusal } from "./env.mjs";
 import { emptyState, applyHook, applyProgress, applyInterrupt, checkLiveness, openRun, latestRun, sessionsIn, prune, isOpen, SKILLS } from "./runs.mjs";
 import { computeRow, allowAction, orderOf, wantsRow, prSets, prRowTitle, sequenceOf, sequencePosition, sequenceViews, originalBranch, splittingWorktree, cardRows, splitOffCheck, splitOffBrief, originalPrNote, reviewLine, withClaims, claimShown, readyForWork, GROUPS, ROW_STATES, IN_REVIEW } from "./rows.mjs";
 import { readGit, gitWatcher, checkoutNow } from "./git.mjs";
@@ -67,7 +74,8 @@ import { unconfirmed } from "./stale-worktrees.mjs";
 import { orca, norm, setLog, bringOrcaToFront, openWorktree, createWorktree, runSkill, sendPrompt, openInVsCode, launchClaude, openPrWorktree } from "../../orca-worktrees.mjs";
 import { developer } from "../../developer.mjs";
 import { openChange, openCommit } from "./open-change.mjs";
-import { workerState, workerSummary, workerGateNow, saveSettings, saveDeveloperSettings, recordHook, startRecording } from "./greenhouse-worker.mjs";
+import { workerState, workerSummary, workerGateNow, saveSettings, saveDeveloperSettings, recordHook, startRecording, workerLeftNow } from "./greenhouse-worker.mjs";
+import { readNeeds, passChange } from "./greenhouse-needs.mjs";
 
 const execFileP = promisify(execFile);
 const args = process.argv.slice(2);
@@ -754,6 +762,8 @@ function watchCode() {
 }
 let pluginTimer = null;
 function reloadPluginSoon() {
+  // Orca's development plugins include the one that the developer's own service serves.
+  if (TRIAL) return;
   clearTimeout(pluginTimer);
   pluginTimer = setTimeout(() => orca("plugin", "dev", "reload").then(() => log("asked Orca to reload its development plugins"), e => log("plugin reload: " + String(e.message).split("\n")[0])), 1500);
 }
@@ -1031,6 +1041,13 @@ function page(file = "board.html") {
   return html.replace(/<head[^>]*>/i, m => `${m}<script>window.DASHBOARD_TOKEN=${JSON.stringify(TOKEN)};window.DASHBOARD_ASSETS=${assets};</script>`);
 }
 // A request from one of the service's own pages carries the token that the page was served with.
+// What the rail shows of the plan's week beside My Worker. A service that has not read the plan's
+// usage yet (it just started, or it is a trial copy, which reads nothing by itself) reads the worker's
+// state once, as the My Worker page does when it opens.
+async function weekSoFar() {
+  if (!workerLeftNow()) await workerState().catch(() => {});
+  return workerLeftNow();
+}
 const fromPage = req => req.headers["x-dashboard-token"] === TOKEN && (!req.headers.origin || req.headers.origin === ORIGIN);
 const STATIC = { ".css": "text/css", ".js": "text/javascript", ".png": "image/png", ".svg": "image/svg+xml" };
 
@@ -1075,6 +1092,7 @@ const server = http.createServer(async (req, res) => {
       if (pathname === "/greenhouse") return send(res, 200, page("greenhouse.html"), "text/html");
       if (pathname === "/greenhouse-worker/summary") return keyed ? send(res, 200, workerSummary()) : send(res, 403, { ok: false });
       if (pathname === "/greenhouse-worker/gate") return keyed ? send(res, 200, await workerGateNow()) : send(res, 403, { ok: false });
+      if (pathname === "/greenhouse-needs") return fromPage(req) ? send(res, 200, { ...(await readNeeds()), workerLeft: await weekSoFar() }) : send(res, 403, { ok: false, error: "forbidden" });
       if (pathname === "/greenhouse-worker/state") return keyed || fromPage(req) ? send(res, 200, await workerState()) : send(res, 403, { ok: false, error: "forbidden" });
       if (pathname === "/state" || pathname === "/worktree") {
         if (!keyed) return send(res, 403, { ok: false, error: "forbidden" });
@@ -1172,11 +1190,17 @@ const server = http.createServer(async (req, res) => {
       catch (e) { return send(res, 200, { ok: false, error: String(e.message).split("\n")[0], ...(await workerState({ read: false })) }); }
       return send(res, 200, { ok: true, ...(await workerState({ read: false })) });
     }
+    if (pathname === "/greenhouse-needs/change") {
+      if (!fromPage(req)) return send(res, 403, { ok: false, error: "forbidden" });
+      return send(res, 200, await passChange(json(await readBody(req, 1e6))));
+    }
     if (pathname === "/action") {
       // The page's own token, or the key when the Orca plugin relays a panel's button.
       if (!keyed && !fromPage(req)) return send(res, 403, { ok: false, error: "forbidden" });
       const body = await readBody(req, 1e5);
       log("action " + body.slice(0, 300));
+      const refusal = trialRefusal(String(json(body).action || ""));
+      if (refusal) return send(res, 200, { ok: false, error: refusal });
       try { return send(res, 200, { ok: true, ...((await act(json(body))) || {}) }); }
       catch (e) { log("action failed: " + e.message); return send(res, 200, { ok: false, error: String(e.message).split("\n")[0] }); }
     }
@@ -1200,7 +1224,7 @@ server.on("error", e => {
 });
 server.on("listening", () => {
   writeJsonFile(dataFile("service.json"), { pid: process.pid, port: PORT, startedAt, dir: repoDir });
-  log(`listening on ${ORIGIN}, pid ${process.pid}, code in ${repoDir}`);
+  log(`listening on ${ORIGIN}, pid ${process.pid}, code in ${repoDir}${TRIAL ? ", a trial copy" : ""}`);
   console.log(`DASHBOARD_SERVICE ${ORIGIN}/`);
   readCode();
   watchCode();

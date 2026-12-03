@@ -392,3 +392,67 @@ button.peer-line:hover .yours, button.peer-line:hover .theirs { text-decoration:
 button.peer-line svg { width: 14px; height: 14px; margin-right: 5px; vertical-align: -2px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
 button.peer-line, button.peer-line .theirs { color: var(--agent); }
 button.peer-line.yours, button.peer-line .yours { color: var(--you); }
+/* The dashboard page's rail down the left, beside what it chose: a part of the board, which scrolls
+   on its own, or a page of the Greenhouse in a frame that fills the rest of the window. The
+   Greenhouse's items sit at the foot of the rail. */
+body.with-rail { display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
+.layout { flex: 1; min-height: 0; display: grid; grid-template-columns: 200px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+.rail { display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow-y: auto; padding: 14px 8px; border-right: 1px solid var(--line); }
+.rail-group { display: flex; flex-direction: column; gap: 2px; }
+.rail-divider { width: 100%; margin: 0; border: 0; border-top: 1px solid var(--line); }
+.rail-bottom { margin-top: auto; }
+.rail-heading { display: flex; align-items: center; gap: 8px; margin: 0 0 4px; padding: 0 10px; font-size: 11.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); cursor: default; user-select: none; }
+.rail-icon { width: 16px; height: 16px; flex: none; }
+.rail-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 7px 10px; font: inherit; font-size: 14px; text-align: left; color: var(--muted); background: none; border: 0; border-radius: var(--radius-sm); cursor: pointer; }
+.rail-item:hover { color: var(--fg); background: var(--idle-bg); }
+.rail-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.rail-item[aria-current="page"] { color: var(--fg); background: var(--idle-bg); font-weight: 600; }
+.rail-count { min-width: 20px; padding: 0 6px; font-size: 12px; font-weight: 600; line-height: 20px; text-align: center; font-variant-numeric: tabular-nums; color: var(--fg); background: var(--line); border-radius: 10px; }
+/* The Greenhouse's items are a green block: dark steps of the leaf greens in the Greenhouse app's
+   dark theme (its index.css), with that theme's ink and its needs-help lavender. */
+.rail-bottom {
+  --gh-page: #16231a; --gh-surface: #24382a; --gh-frame: #355a3d; --gh-ink: #f2ead8; --gh-ink-2: #c9d8c2; --gh-muted: #8cba68;
+  --gh-needs-help: #b294e6; --gh-needs-help-ink: #1a1027;
+  padding: 10px 6px 8px; background: var(--gh-page); border: 1px solid var(--gh-frame); border-radius: 6px;
+}
+.rail-bottom .rail-heading { color: var(--gh-muted); }
+.rail-bottom .rail-item { color: var(--gh-ink-2); }
+.rail-bottom .rail-item:hover, .rail-bottom .rail-item[aria-current="page"] { color: var(--gh-ink); background: var(--gh-surface); }
+.rail-bottom .rail-item:focus-visible { outline-color: var(--gh-needs-help); }
+.rail-bottom .rail-count { color: var(--gh-ink); background: var(--gh-frame); }
+/* Needs Help, while work items wait for a person: bold, with its pill in the Greenhouse's needs-help
+   color. It has a background only when it is the chosen item. */
+.rail-bottom .rail-item.wanted { color: var(--gh-ink); font-weight: 600; }
+.rail-bottom .rail-item.wanted[aria-current="page"] { background: color-mix(in srgb, var(--gh-needs-help) 22%, var(--gh-page)); }
+.rail-bottom .rail-item.wanted .rail-count { color: var(--gh-needs-help-ink); background: var(--gh-needs-help); }
+.rail-count[hidden] { display: none; }
+.main { min-width: 0; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
+.main > .wrap { width: 100%; box-sizing: border-box; margin-inline: 0; padding-left: 24px; }
+.wrap.page-note { padding-bottom: 0; }
+.wrap.page-note:has(#note[hidden]) { display: none; }
+.main > .view[hidden], .view-frame[hidden] { display: none; }
+.view-empty { margin: 0; color: var(--muted); }
+.view-empty[hidden] { display: none; }
+.frames { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.view-frame { flex: 1; width: 100%; min-height: 0; border: 0; display: block; background: var(--bg); }
+.needs-note { margin: 24px 16px; color: var(--you); }
+@media (max-width: 720px) {
+  .layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .rail { flex-direction: row; flex-wrap: wrap; align-items: center; overflow: visible; padding: 8px 16px; border-right: 0; border-bottom: 1px solid var(--line); }
+  .rail-group { flex-direction: row; flex-wrap: wrap; align-items: center; }
+  .rail-divider { display: none; }
+  .rail-bottom { margin-top: 0; }
+  .rail-heading { margin: 0; }
+  .rail-item { width: auto; }
+}
+/* Beside My Worker: a small copy of the worker page's "This week so far" bar, in its colors. */
+.rail-week { display: flex; flex: none; width: 64px; height: 10px; border-radius: 3px; overflow: hidden; background: var(--gh-surface); }
+.rail-week[hidden] { display: none; }
+.rail-week > i { display: block; height: 100%; }
+.rail-week > i + i { border-left: 1px solid var(--gh-page); }
+.rail-week .used.you { background: color-mix(in srgb, #4f7e4a 55%, var(--gh-surface)); }
+.rail-week .used.supervisor { background: color-mix(in srgb, #a8781f 60%, var(--gh-surface)); }
+.rail-week .used.worker { background: #6c5cc2; }
+.rail-week .unused { background: color-mix(in srgb, #6b665a 30%, var(--gh-surface)); }
+/* Beside a rail, the tool bar runs the whole width: its name starts at the left edge, over the rail. */
+body.with-rail .toolbar-row { max-width: none; margin: 0; }

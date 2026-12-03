@@ -62,6 +62,7 @@ flowchart TB
 | `server/deciders.mjs` | the decider forms that wait for answers |
 | `page/row.js`, `page/dashboard.css` | drawing a row. The page and the panel both load them, and they hold no rule |
 | `worker.ts`, `panel-facts.mjs`, `panel.js` | Orca's side: the worker relays, `panel-facts.mjs` reads what only Orca knows, `panel.js` draws |
+| `server/greenhouse-needs.mjs` | the count of work items that wait for a person's help on the Greenhouse, and which changes a Greenhouse frame may have the service send (`helpPath`) |
 | `server/greenhouse-worker-plan.mjs` | how much of the developer's Claude plan the Greenhouse worker may use (`plan`), and which settings are valid (`cleanSettings`) |
 
 `rows.mjs` and `runs.mjs` are plain functions of their arguments, tested in `server/*.test.mjs`.
@@ -282,6 +283,20 @@ error, never another session.
   the code that runs, hook and plugin traffic, the prose model with today's calls and tokens, and
   Restart service.
 
+- **A second copy, to try a change**: `BLOOM_DASHBOARD_PORT` gives it another port and
+  `BLOOM_DASHBOARD_DATA` another data folder, and `BLOOM_DASHBOARD_TRIAL=1` stops it doing what only
+  the developer's own service may do (`TRIAL` in `server/env.mjs`): it starts no session of the
+  Greenhouse worker, shuts no machine down, answers the worker's gate with no, saves nothing to the
+  developer's settings on the Greenhouse, reads nothing of the worker's on a timer, pulls no update
+  of bloom-team-skills, runs no `claude -p` for prose, and has Orca reload no plugin. Hooks, skills
+  and the Orca plugin keep talking to the developer's own service on 47600. Its page's buttons that
+  act on the developer's worktrees, Orca sessions, cards or GitHub answer "this is a trial copy"
+  (`trialRefusal`); Refresh, the board picker, the to-do items and opening VS Code still work.
+
+  ```powershell
+  $env:BLOOM_DASHBOARD_PORT='47611'; $env:BLOOM_DASHBOARD_DATA="$HOME\.claude\bloom-dashboard-trial"; $env:BLOOM_DASHBOARD_TRIAL='1'; node orca-bloom-dashboard-plugin\server\service.mjs
+  ```
+
 Its files in `~/.claude/bloom-dashboard/` are listed at the top of `server/env.mjs`.
 
 ## Prose
@@ -312,6 +327,37 @@ panel. Orca lets a panel load only
 files inside its plugin's folder, which is why `page/row.js` and `page/dashboard.css` live in this
 one. `orca-plugins.mjs` loads the plugin, and first takes out of Orca the two plugins that the
 `dashboard/` folder used to hold.
+
+## The rail
+
+A rail down the left of the dashboard page chooses what it shows, and the page remembers the choice.
+Its top items split the board: **My Issues** (the rows of cards with their stacks and groups,
+"Waiting for your answers", "Ready for work", "In peer review", "Worktrees you can probably
+remove"), **My TODOs/History** (the to-do items and History) and **PRs** ("Back with you for
+review", "Yours to review", "Review up for grabs"). At the foot of the rail, under "Greenhouse", each
+item shows a page of the Greenhouse's own app in a frame, chosen by `bloom-window` in its address:
+**Needs Help** (`needs#/needs-help`), **Status** (`status-page#/`), **Orders** (`orders`), **Data**
+(`data`) and **How Greenhouse Works** (`how#/how-it-works`). **My Worker** frames this service's
+`/greenhouse?only=worker`: the Bloom Greenhouse window's worker page alone, without the
+Greenhouse's app. Each frame is made the first time its item is chosen and kept, hidden, after. As
+in the Bloom Greenhouse window, `?app=http://localhost:<port>` frames an app served on this machine.
+
+Needs Help has a pill with how many work items wait for a person's help, and the whole item is
+tinted while any do. Status has a pill with the share of the plan's week that the worker may still
+use (`workerWeekLeft` in `server/greenhouse-worker-plan.mjs`): its share of the week less what it
+used, and never more than what is left of the week; while it may use the rest of the week, what is
+left less the share the developer keeps. The service works that out from the usage and the
+Greenhouse's answer that it last read, and reads nothing for it, so the pill is missing until both
+have been read. The page asks the service for both (`GET /greenhouse-needs`) when it opens, when it
+shows again and after it passed a change on, never on a timer, since every read of the Greenhouse
+counts against its database's daily limit. The service reads the Greenhouse's `GET /api/help` with
+the ETag of its last answer, so an unchanged list costs a 304 (`server/greenhouse-needs.mjs`).
+
+A Greenhouse frame sends each change as a message to the dashboard page, which accepts it only from
+one of its Greenhouse frames and the Greenhouse's origin and posts it to `POST
+/greenhouse-needs/change`. The service sends it to the Greenhouse with the developer's
+`gh auth token`, only for a path under `/api/help/` (`helpPath`), and the page posts the answer, or
+the Greenhouse's error, back to the frame that sent it.
 
 ## The Bloom Greenhouse window
 

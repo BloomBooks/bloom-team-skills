@@ -13,13 +13,15 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { execFile } from "node:child_process";
-import { dataDir, dataFile, log, readJsonFile } from "./env.mjs";
+import { dataDir, dataFile, log, readJsonFile, TRIAL } from "./env.mjs";
 
 export const MODEL = "claude-haiku-5-5";
 // The facts must stay as they are this long before a call is made about them.
 export const SETTLE_MS = 2 * 60_000;
 
-export const config = () => ({ model: MODEL, prose: true, ...readJsonFile(dataFile("config.json"), {}) });
+// A trial copy of the service writes no prose: the hooks of its `claude -p` sessions would reach
+// the developer's own service, which would count them as the developer's prompts.
+export const config = () => ({ model: MODEL, prose: true, ...readJsonFile(dataFile("config.json"), {}), ...(TRIAL ? { prose: false } : {}) });
 
 // The folder that the headless sessions run in; the service ignores hook payloads from it.
 export const llmDir = () => path.join(dataDir(), "llm");
