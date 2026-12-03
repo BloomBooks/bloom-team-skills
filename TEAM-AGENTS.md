@@ -217,6 +217,26 @@ code declares is not behavior. A change to how something looks has nothing to fa
 declaration itself. Check it by looking at it,
 and show the developer a screenshot.
 
+## Every test run keeps the evidence of its failures
+
+Run every test as if it is about to fail, because that run may be the only one that does, and a
+race that passes the next time leaves nothing but what this run kept. So, for every run of any
+suite, the first run included and not only a rerun:
+
+- **Give the run its own output folder**, outside the repo, named for the run (for Playwright,
+  `--output "$TEMP/e2e-runs/<spec>-<n>"`). Most runners empty their default folder as they start,
+  so a second run there deletes the first run's traces and screenshots.
+- **Keep the whole console output in a file** of the run's own (`> "<folder>/run.log" 2>&1`), not
+  only a `tail` of it: the line that says what went wrong is rarely the last one.
+- **Runs at the same time never share a log file.** Two test runs, or a test run and a developer's
+  app, writing one log (Bloom's `%TEMP%\SIL\Bloom\Log.txt` is one) interleave or overwrite each
+  other, and the log a failure carries is then some other process's. When a run's evidence names
+  another worktree, another process or another time, it is not evidence of this failure: say so,
+  and make the run keep its own.
+- **Keep the folders until the cause is known**, then delete them.
+
+A failure without its evidence costs a rerun to understand, and a rerun that passes costs the bug.
+
 ## A required quality step that cannot run stops the work
 
 The developer relies on knowing that the reviews, the walkaround, `/simplify` and the test suites
