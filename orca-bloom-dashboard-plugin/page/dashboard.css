@@ -32,6 +32,23 @@ body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--fo
 /* The page's one column is never wider than the window: a list line's long title, whose text
    does not wrap, would otherwise widen it and the page would scroll sideways. */
 .wrap { grid-template-columns: minmax(0, 1fr); }
+/* The rail down the left with the page's tabs, My Work and Tools, laid out like the Greenhouse
+   app's rail; the tab shown fills the rest. A narrow window puts the rail across the top. */
+.shell { display: grid; grid-template-columns: 180px minmax(0, 1fr); }
+.rail { position: sticky; top: 0; align-self: start; height: 100vh; box-sizing: border-box; display: flex; flex-direction: column; gap: 1px; padding: 22px 10px; border-right: 1px solid var(--line); }
+.rail a { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 6px; color: var(--muted); text-decoration: none; font-size: 14.5px; line-height: 1.3; }
+.rail a:hover { color: var(--fg); background: color-mix(in srgb, var(--fg) 6%, transparent); }
+.rail a[aria-current="page"] { color: var(--fg); font-weight: 600; background: color-mix(in srgb, var(--accent) 20%, transparent); }
+.rail .rail-icon { flex: none; width: 20px; height: 20px; }
+@media (max-width: 700px) {
+  .shell { grid-template-columns: minmax(0, 1fr); }
+  .rail { position: static; height: auto; flex-direction: row; padding: 8px 16px; border-right: 0; border-bottom: 1px solid var(--line); }
+}
+/* .wrap's display would otherwise show a tab that is hidden. Its auto margins would shrink a tab with
+   little in it to that content's width, in the middle of the column. */
+.wrap[hidden] { display: none; }
+.shell > .wrap { width: 100%; box-sizing: border-box; }
+.tab-empty { margin: 0; color: var(--muted); }
 header h1 { margin: 0; font-size: 22px; font-weight: 600; text-wrap: balance; }
 header p { margin: 4px 0 0; color: var(--muted); }
 #note { color: var(--you); }
