@@ -13,6 +13,7 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
 - **Cut:** BloomLibrary2's `postinstall` (`husky install && shx rm -rf .git/hooks && shx ln -s ../.husky .git/hooks`) fails in an Orca worktree, where `.git` is a file, not a folder (`ln: ENOENT ... .git/hooks`). pnpm then sees the install as unfinished, so `pnpm build`, `vp run build` and the lint-staged pre-commit hook each re-run the install and die the same way; no commit can be made. Workaround: `pnpm install --frozen-lockfile --ignore-scripts` (husky has already set `core.hooksPath=.husky`).
 - **Idea:** Drop the `.git/hooks` symlink from `postinstall` in BloomLibrary2 (husky's `core.hooksPath` already does the job), or make it skip when `.git` is not a directory.
 - **Context:** BloomLibrary2 PR #634 (branch sentry-release); Claude Opus 5.5 from Andrew Polk's machine during preflight.
+- seen again 2026-10-08: BL-17000-relogin worktree, PR BloomBooks/BloomLibrary2#625. The re-run comes from pnpm's verify-deps-before-run, and `husky install` also rewrites `.husky/.gitignore` each time. Another workaround: `export npm_config_verify_deps_before_run=false pnpm_config_verify_deps_before_run=false` (pnpm 11 needs both), and call `node_modules/.bin/*` directly.
 
 
 ## 2026-12-02 — devin-review's poll loop takes a `pending` job as finished
@@ -101,12 +102,6 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
 - **Cut:** `add-human-test-ideas` finds its comment by the substring `test-ideas` and updates the most recent match. On BL-16741 a later reply ("I rewrote the test-ideas comment above") matched too, so the most recent match was that reply, not the test-ideas comment. Caught only because the anchored edits failed.
 - **Idea:** Match comments whose body starts with the marker line (`<!-- test-ideas -->` or the older `<!-- bloom-test-ideas -->`), not any comment containing the word.
 - **Context:** BloomDesktop PR 8463, Claude Opus 5.5 during preflight.
-
-## 2026-10-08 — BloomLibrary2 worktrees: postinstall fails, and pnpm then breaks every `pnpm exec` (incl. the pre-commit hook)
-
-- **Cut:** In a BloomLibrary2 git worktree, `pnpm install`'s postinstall (`shx rm -rf .git/hooks && shx ln -s ../.husky .git/hooks`) fails because `.git` is a file there. pnpm's verify-deps-before-run then re-runs that failing install on every `pnpm exec`, including the husky pre-commit hook's `pnpm exec pretty-quick` / `lint-staged`, so `git commit` fails. `husky install` also rewrites `.husky/.gitignore` each time.
-- **Idea:** Make the postinstall skip the hooks symlink when `.git` is not a directory (or drop it; `prepare: husky install` already exists), or document `export npm_config_verify_deps_before_run=false pnpm_config_verify_deps_before_run=false` (both are needed with pnpm 11; hooks still run) plus calling `node_modules/.bin/*` directly.
-- **Context:** BL-17000-relogin worktree, PR BloomBooks/BloomLibrary2#625, Claude Opus 5.5 during preflight.
 
 ## 2026-07-23 — nx test runner hangs with no output; direct vitest is instant
 
