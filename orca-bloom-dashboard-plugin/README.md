@@ -337,7 +337,7 @@ in three, and the Tools:
 | --- | --- | --- |
 | **My Work** | the rows of cards with their stacks and groups, "Waiting for your answers", "Yours to start", "Work up for grabs", "In peer review", "Worktrees you can probably remove" | the developer's cards in progress or with comments |
 | **My TODOs/History** | the to-do items and History | the to-do items not done |
-| **PRs** | "Back with you for review", "Yours to review", "Review up for grabs" | the PRs in those three lists |
+| **PRs** | "Back with you for review", "Yours to review", "Review up for grabs" | the PRs that wait on the developer's review (every one under "Yours to review", and the ones under "Back with you for review" whose author responded or that are new to them); then the item is bold and its pill is in the "needs you" orange. With none, the PRs in the three lists |
 | **Tools** | Update harvester and Release readiness | |
 
 At the foot of the rail, under "Greenhouse" and in its green, each item shows a page of the
