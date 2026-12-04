@@ -557,8 +557,8 @@ Return a summary:
 ## Recording a developer decision ("leave as is")
 
 Findings that crossed the caller's autonomy line go to the developer (e.g. via `preflight`'s
-decision report) with their thread left **open**. When the decision comes back — typically the
-developer pasting the report's copy-back block into a session — whoever processes it closes the
+decision report) with their thread left **open**. When the decision comes back (typically as the
+answers to preflight's decider form) whoever processes it closes the
 loop **in that same session**, per finding:
 
 1. Find the finding's thread: the step-5 GraphQL query, matched by title (the decision-report
@@ -572,8 +572,8 @@ loop **in that same session**, per finding:
    instead.
 
 This reply-and-resolve is **unconditional** — it happens for every decided finding, whatever
-the decision. (If the developer also ticked the report's `Leave comment` box, that additionally
-means recording the decision as a **code comment in the repo** near the relevant code — the
+the decision. (If the answers also ask for the decision to be recorded as a code comment, that
+additionally means a **code comment in the repo** near the relevant code — the
 caller handles that; it is separate from, not instead of, the thread reply.)
 
 ## Worked examples

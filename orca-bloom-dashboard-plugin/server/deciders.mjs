@@ -4,6 +4,12 @@
 // to the waiting session when the developer presses Send to Claude. Any number of sessions can
 // have forms waiting at once, and no session runs a web server for its form.
 //
+// A decider shown in a chat has no page here: the chat shows it, and its watcher
+// (decider/watcher.mjs) gets the answers to the chat. The watcher registers it with the chat's
+// Orca session and title, so that the dashboard can say where it waits, and keeps it alive by
+// waiting on it like a served form's process. When the watcher has delivered the answers, or ends
+// for another reason, it tells the service (endDecider), and the record goes at once.
+//
 // Each form is a file in dataDir()/deciders/, so one that was waiting when the service restarted
 // is still there afterwards.
 import crypto from "node:crypto";
@@ -36,23 +42,44 @@ function all() {
   return names.filter(n => n.endsWith(".json")).map(n => readJsonFile(path.join(dir(), n))).filter(Boolean);
 }
 
-/** Registers a form: { name, topic, html, session, worktree }. Returns its record without the html. */
-export function addDecider({ name, topic, html, session = null, worktree = null }, now = Date.now()) {
-  if (typeof html !== "string" || !html) throw new Error("a decider needs its page");
+/**
+ * Registers a form: { name, topic, html, session, worktree }, or for a decider shown in a chat
+ * { name, topic, chat: { orcaSession, title }, worktree } with no html. Returns { id, path }, where
+ * `path` is the page's address, or null for a decider shown in a chat.
+ */
+export function addDecider({ name, topic, html, session = null, worktree = null, chat = null }, now = Date.now()) {
+  const page = typeof html === "string" && html ? html : null;
+  const orcaSession = String(chat?.orcaSession || "");
+  if (!page && !/^[\w-]{1,80}$/.test(orcaSession)) throw new Error("a decider needs its page, or the Orca session of the chat that shows it");
   fs.mkdirSync(dir(), { recursive: true });
   const id = crypto.randomBytes(12).toString("hex");
-  writeJsonFile(fileOf(id), { id, name: String(name || "form").slice(0, 60), topic: String(topic || "").slice(0, 80), html, session, worktree, createdAt: now, answeredAt: null, answers: null });
-  return { id, path: "/decide/" + id };
+  writeJsonFile(fileOf(id), {
+    id, name: String(name || "form").slice(0, 60), topic: String(topic || "").slice(0, 80), html: page, session, worktree,
+    chat: page ? null : { orcaSession, title: String(chat.title || "").slice(0, 120) },
+    createdAt: now, answeredAt: null, answers: null,
+  });
+  return { id, path: page ? "/decide/" + id : null };
 }
 
 export function getDecider(id) {
   return validId(id) ? readJsonFile(fileOf(id)) : null;
 }
 
-/** The form's page, with the address its Send to Claude button posts to. */
+/**
+ * Where the developer finds a decider shown in a chat: "In the chat '<title>' of <worktree>", with
+ * the worktree's folder name. Empty for a decider with a page.
+ */
+export function chatPlace(d) {
+  if (!d?.chat) return "";
+  const chat = d.chat.title ? `the chat '${d.chat.title}'` : "a chat";
+  const folder = String(d.worktree || "").split("/").filter(Boolean).pop();
+  return `In ${chat}${folder ? " of " + folder : ""}`;
+}
+
+/** The form's page, with the address its Send to Claude button posts to. Null for a decider shown in a chat. */
 export function deciderPage(id) {
   const d = getDecider(id);
-  if (!d) return null;
+  if (!d?.html) return null;
   return d.html.replace(/window\.DECIDER_ENDPOINT\s*=\s*"[^"]*"/, `window.DECIDER_ENDPOINT=${JSON.stringify(`/decide/${id}/answers`)}`);
 }
 
@@ -82,13 +109,20 @@ export function waitForAnswers(id, ms) {
   });
 }
 
-/** The forms still waiting, oldest first, for the page: { id, name, topic, worktree, url, createdAt }. */
+/**
+ * The forms still waiting, oldest first, for the page: { id, name, topic, worktree, session, url,
+ * chat, place, createdAt }. A decider shown in a chat has no `url`; its `chat` is { orcaSession,
+ * title } and `place` says where it is (chatPlace).
+ */
 export function waitingDeciders(now = Date.now()) {
   const out = [];
   for (const d of all()) {
     const old = d.answeredAt ? now - d.answeredAt > KEEP_ANSWERED_MS : now - d.createdAt > KEEP_WAITING_MS;
     if (old) { try { fs.rmSync(fileOf(d.id)); } catch {} continue; }
-    if (!d.answeredAt) out.push({ id: d.id, name: d.name, topic: d.topic, worktree: d.worktree, session: d.session, url: ORIGIN + "/decide/" + d.id, createdAt: d.createdAt });
+    if (!d.answeredAt) out.push({
+      id: d.id, name: d.name, topic: d.topic, worktree: d.worktree, session: d.session,
+      url: d.html ? ORIGIN + "/decide/" + d.id : null, chat: d.chat ?? null, place: chatPlace(d), createdAt: d.createdAt,
+    });
   }
   return out.sort((a, b) => a.createdAt - b.createdAt);
 }
@@ -107,4 +141,17 @@ export function dropDecider(id) {
   if (validId(id)) try { fs.rmSync(fileOf(id)); } catch {}
   waiters.delete(id);
   waitedAt.delete(id);
+}
+
+/**
+ * Ends a decider shown in a chat, when its watcher has delivered the answers or stops waiting:
+ * the watcher's own wait returns with no answers, and the record goes. False when there is no such
+ * decider, or it has a page, whose answers come through answerDecider.
+ */
+export function endDecider(id) {
+  const d = getDecider(id);
+  if (!d?.chat) return false;
+  for (const give of waiters.get(id) || []) give(null);
+  dropDecider(id);
+  return true;
 }

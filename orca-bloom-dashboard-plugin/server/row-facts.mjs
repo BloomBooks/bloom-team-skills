@@ -61,10 +61,15 @@ export function checksState(rollup) {
 // The preflight report that preflight links from a PR's description ("Preflight report: <url>").
 export const reportOf = body => (String(body || "").match(/Preflight report:[^\n]*?(https:\/\/[^\s)\]>]+)/) || [])[1] ?? null;
 
-// The number of decision items in a preflight report's HTML. Each item's options end with a
-// "Leave as is" option (preflight's references/report-artifact.md), so this counts those labels;
-// the report's own wording of "nothing is waiting" varies from run to run.
-export const countDecisions = html => String(html).split(/<[^>]*>/).filter(t => /^\s*Leave as is\s*$/i.test(t)).length;
+// The number of open decisions in a preflight report's HTML. The report lists each one in an
+// element that has a `data-decision` attribute (preflight's references/report-artifact.md), so this
+// counts those elements; the report's own wording of "nothing is waiting" varies from run to run.
+// A report with no such element may be one that holds a form, whose every item ends with a
+// "Leave as is" option, so there those labels are counted.
+export function countDecisions(html) {
+  const marked = String(html).match(/<[a-z][^>]*\sdata-decision(?=[\s=>\/])[^>]*>/gi)?.length ?? 0;
+  return marked || String(html).split(/<[^>]*>/).filter(t => /^\s*Leave as is\s*$/i.test(t)).length;
+}
 
 // The GitHub organizations whose PRs the dashboard searches for the developer's reviews and
 // stand-up. GitHub's search treats several org: qualifiers as "any of these".

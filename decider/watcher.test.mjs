@@ -1,0 +1,305 @@
+// Tests for the watcher (watcher.mjs): what it does with what the clipboard reports, when it ends,
+// and what it tells the dashboard service. Run: node --test decider/watcher.test.mjs
+//
+// The last test runs clipboard.ps1 against the real clipboard of this machine for a few seconds,
+// and puts back the text that was on it. It runs only on Windows with DECIDER_CLIPBOARD_TRIAL=1.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawn, execFileSync } from "node:child_process";
+import path from "node:path";
+import readline from "node:readline";
+import { fileURLToPath } from "node:url";
+import { watch, serviceClient, parseArgs, eventQueue } from "./watcher.mjs";
+import { blockStart, BLOCK_END } from "./decider-format.mjs";
+
+const MIN = 60_000, HOUR = 60 * MIN;
+const block = id => `${blockStart(id)}\nDecisions from a decider form\n\n1. Which?\nPicked: This one\n\n${BLOCK_END}`;
+
+// Runs `watch` over `steps`: each is an event, with `at` to move the clock first. Returns what
+// happened: the result, what was sent, the answers to clipboard.ps1, the service's calls and the log.
+async function run(steps, more = {}) {
+  let clock = 1_000_000;
+  const sent = [], replies = [], calls = [], log = [];
+  async function* events() { for (const s of steps) { if (s.at !== undefined) clock = 1_000_000 + s.at; yield s.e; } }
+  const result = await watch({
+    id: "plan-5d2e", name: "plan", events: events(), now: () => clock, log: l => log.push(l),
+    send: async b => { sent.push(b); return "msg_1"; },
+    reply: async w => { replies.push(w); },
+    sessionAlive: async () => true,
+    service: { start: () => calls.push("start"), end: async delivered => { calls.push(delivered ? "end delivered" : "end"); } },
+    ...more,
+  });
+  return { result, sent, replies, calls, log };
+}
+
+test("answers of another form are ignored, clipboard.ps1 is told to carry on, and the watcher keeps waiting for its own", async () => {
+  const r = await run([{ e: { text: block("other-1") } }, { e: { tick: true }, at: MIN }, { e: { text: block("plan-5d2e") } }]);
+  assert.deepEqual(r.sent, [block("plan-5d2e")]);
+  assert.deepEqual(r.replies, ["ignore", "restore"]);
+  assert.equal(r.result.code, 0);
+});
+
+test("the text copied around the answers block is not sent", async () => {
+  const r = await run([{ e: { text: "before it\r\n" + block("plan-5d2e").replace(/\n/g, "\r\n") + "\r\nafter it" } }]);
+  assert.deepEqual(r.sent, [block("plan-5d2e")]);
+});
+
+test("clipboard.ps1 is told to restore the clipboard only after the send worked", async () => {
+  const order = [];
+  await run([{ e: { text: block("plan-5d2e") } }], { send: async () => { order.push("send"); return "m"; }, reply: async w => { order.push(w); } });
+  assert.deepEqual(order, ["send", "restore"]);
+});
+
+test("a failed send tells clipboard.ps1 to keep the answers block on the clipboard, and exits non-zero", async () => {
+  const r = await run([{ e: { text: "x " + block("plan-5d2e") + " y" } }], { send: async () => { throw new Error("no_active_sender_terminal"); } });
+  assert.deepEqual(r.replies, ["keep"]);
+  assert.equal(r.result.code, 1);
+  assert.ok(r.log.some(l => l.includes("no_active_sender_terminal")));
+  assert.deepEqual(r.calls, ["start", "end"]);
+});
+
+test("a service that cannot be reached does not stop the answers from being delivered", async () => {
+  const down = { start: () => { throw new Error("ECONNREFUSED"); }, end: async () => { throw new Error("ECONNREFUSED"); } };
+  const r = await run([{ e: { text: block("plan-5d2e") } }], { service: down });
+  assert.equal(r.result.code, 0);
+  assert.deepEqual(r.sent, [block("plan-5d2e")]);
+});
+
+test("the service is told when the answers were delivered", async () => {
+  const r = await run([{ e: { text: block("plan-5d2e") } }]);
+  assert.deepEqual(r.calls, ["start", "end delivered"]);
+});
+
+test("the watcher ends when two checks in a row find its session gone, and asks no more often than every 5 minutes", async () => {
+  let asked = 0;
+  const steps = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(m => ({ e: { tick: true }, at: m * MIN }));
+  const r = await run(steps, { sessionAlive: async () => { asked++; return false; } });
+  assert.equal(r.result.code, 3);
+  assert.match(r.result.why, /session is gone/);
+  assert.equal(asked, 2, "asked at 5 and 10 minutes");
+  assert.deepEqual(r.calls, ["start", "end"]);
+});
+
+test("a check that fails counts as the session being there", async () => {
+  const steps = [5, 10, 15, 20].map(m => ({ e: { tick: true }, at: m * MIN }));
+  const r = await run(steps, { sessionAlive: async () => { throw new Error("Orca is not running"); } });
+  assert.match(r.result.why, /clipboard.ps1 stopped/);
+});
+
+test("the watcher ends at its age limit", async () => {
+  const r = await run([{ e: { tick: true }, at: 71 * HOUR }, { e: { tick: true }, at: 72 * HOUR }, { e: { text: block("plan-5d2e") } }]);
+  assert.equal(r.result.code, 3);
+  assert.match(r.result.why, /72 hours/);
+  assert.deepEqual(r.sent, []);
+});
+
+test("the watcher logs no clipboard text", async () => {
+  const r = await run([{ e: { text: "hunter2 " + block("other-1") } }, { e: { text: "s3cret " + block("plan-5d2e") } }]);
+  assert.ok(!r.log.some(l => /hunter2|s3cret|Picked/.test(l)), r.log.join("\n"));
+});
+
+test("eventQueue gives what was pushed, in order, and ends when closed", async () => {
+  const q = eventQueue();
+  setTimeout(() => { q.push({ tick: true }); q.push({ text: "a" }); q.close(); }, 5);
+  const got = [];
+  for await (const e of q) got.push(e);
+  assert.deepEqual(got, [{ tick: true }, { text: "a" }]);
+});
+
+// A fetch that answers from `routes` (a function of method and path), recording each request.
+function fakeFetch(routes) {
+  const seen = [];
+  const fetch = async (url, opts = {}) => {
+    const p = new URL(url).pathname, method = opts.method || "GET";
+    seen.push(method + " " + p + (opts.body ? " " + opts.body : ""));
+    const [status, body] = await routes(method, p, seen.length);
+    return { ok: status === 200, status, json: async () => body };
+  };
+  return { fetch, seen };
+}
+const decider = { name: "plan", topic: "t", cwd: "D:/w", chat: { orcaSession: "s-1", title: "Chat" } };
+
+test("the service client registers the decider without a page, keeps it alive, and registers again when the service drops it", async () => {
+  let waits = 0;
+  const { fetch, seen } = fakeFetch(async (m, p) => {
+    if (m === "POST" && p === "/decider") return [200, { ok: true, id: "a".repeat(24) }];
+    if (p.endsWith("/wait")) { waits++; if (waits === 2) return [404, {}]; if (waits > 3) await new Promise(() => {}); return [200, { answered: false }]; }
+    if (p.endsWith("/done")) return [200, { ok: true }];
+    return [404, {}];
+  });
+  const client = serviceClient({ origin: "http://127.0.0.1:1", key: "k", decider, fetch, pause: async () => {} });
+  client.start();
+  await new Promise(r => setTimeout(r, 20));
+  await client.end(true);
+  const posts = seen.filter(s => s.startsWith("POST /decider "));
+  assert.equal(posts.length, 2, "registered, then again after the 404");
+  assert.deepEqual(JSON.parse(posts[0].slice("POST /decider ".length)), decider);
+  assert.ok(!("html" in JSON.parse(posts[0].slice("POST /decider ".length))));
+  assert.equal(seen.at(-1), `POST /decider/${"a".repeat(24)}/done {"delivered":true}`);
+});
+
+test("with no service, the client says so once in the log and keeps trying", async () => {
+  const log = [];
+  let tries = 0;
+  const fetch = async () => { tries++; throw new Error("fetch failed"); };
+  const client = serviceClient({ origin: "http://127.0.0.1:1", key: "k", decider, fetch, log: l => log.push(l), pause: async () => { if (tries > 3) await new Promise(() => {}); } });
+  client.start();
+  await new Promise(r => setTimeout(r, 20));
+  await client.end(true);
+  assert.equal(tries, 4);
+  assert.equal(log.filter(l => l.includes("does not answer")).length, 1);
+});
+
+test("a wait that comes back at once with something unexpected is followed by a pause, so the loop never runs flat out", async () => {
+  let waits = 0;
+  const pauses = [];
+  const { fetch } = fakeFetch(async (m, p) => {
+    if (m === "POST" && p === "/decider") return [200, { ok: true, id: "b".repeat(24) }];
+    if (p.endsWith("/wait")) { waits++; return waits % 2 ? [500, { ok: false }] : [200, { answered: true, answers: "x" }]; }
+    return [200, { ok: true }];
+  });
+  const client = serviceClient({ origin: "http://127.0.0.1:1", key: "k", decider, fetch,
+    pause: async ms => { pauses.push(ms); if (pauses.length >= 4) await new Promise(() => {}); } });
+  client.start();
+  await new Promise(r => setTimeout(r, 20));
+  await client.end(false);
+  assert.equal(waits, 4, "one wait per pause");
+  assert.deepEqual(pauses, [3000, 3000, 3000, 3000]);
+});
+
+test("a normal wait, which the service holds open, is followed by the next one with no pause", async () => {
+  let clock = 0, waits = 0;
+  const pauses = [];
+  const { fetch } = fakeFetch(async (m, p) => {
+    if (m === "POST" && p === "/decider") return [200, { ok: true, id: "c".repeat(24) }];
+    if (p.endsWith("/wait")) { waits++; if (waits > 3) await new Promise(() => {}); clock += 50_000; return [200, { answered: false }]; }
+    return [200, { ok: true }];
+  });
+  const client = serviceClient({ origin: "http://127.0.0.1:1", key: "k", decider, fetch, now: () => clock, pause: async ms => { pauses.push(ms); } });
+  client.start();
+  await new Promise(r => setTimeout(r, 20));
+  await client.end(false);
+  assert.deepEqual(pauses, []);
+});
+
+test("a service that refuses the decider is logged as a refusal, once, and asked again after a minute", async () => {
+  const log = [], pauses = [];
+  const { fetch } = fakeFetch(async () => [500, { ok: false }]);
+  const client = serviceClient({ origin: "http://127.0.0.1:1", key: "k", decider, fetch, log: l => log.push(l),
+    pause: async ms => { pauses.push(ms); if (pauses.length >= 3) await new Promise(() => {}); } });
+  client.start();
+  await new Promise(r => setTimeout(r, 20));
+  await client.end(false);
+  assert.deepEqual(log, ["the dashboard service refused the decider (HTTP 500); carrying on without it, and trying again every minute"]);
+  assert.deepEqual(pauses, [60_000, 60_000, 60_000]);
+});
+
+test("with no service key, the client sends nothing", async () => {
+  const { fetch, seen } = fakeFetch(async () => [200, {}]);
+  const client = serviceClient({ origin: "http://127.0.0.1:1", key: null, decider, fetch });
+  client.start();
+  await client.end(true);
+  assert.deepEqual(seen, []);
+});
+
+test("parseArgs takes the watcher's arguments and refuses what is missing", () => {
+  assert.deepEqual(parseArgs(["--id", "plan-5d2e", "--name", "plan", "--topic", "A topic", "--log", "x.log"]), { id: "plan-5d2e", name: "plan", topic: "A topic", log: "x.log", maxHours: 72 });
+  assert.match(parseArgs(["--name", "plan", "--log", "x"]), /--id/);
+  assert.match(parseArgs(["--id", "Bad id", "--name", "plan", "--log", "x"]), /--id/);
+  assert.match(parseArgs(["--id", "a", "--name", "plan"]), /--log/);
+});
+
+const trial = process.platform === "win32" && process.env.DECIDER_CLIPBOARD_TRIAL === "1";
+test("clipboard.ps1 on the real clipboard: reports only its own form's answers, never reads private content, and restores or keeps as it is told", { skip: !trial && "touches the real clipboard: set DECIDER_CLIPBOARD_TRIAL=1 on Windows", timeout: 180_000 }, async () => {
+  // Windows PowerShell 5.1 reads and writes its console in the OEM code page, so text crosses as base64.
+  const forms = "Add-Type -AssemblyName System.Windows.Forms; $c = [System.Windows.Forms.Clipboard]; ";
+  const ps = (command, input) => execFileSync("powershell.exe", ["-NoProfile", "-Command", forms + command], { encoding: "utf8", windowsHide: true, input });
+  const b64 = t => Buffer.from(t, "utf8").toString("base64");
+  const getText = () => ps("if ($c::ContainsText()) { [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($c::GetText())) } else { 'NONE' }").trim();
+  const text = () => { const t = getText(); return t === "NONE" ? null : Buffer.from(t, "base64").toString("utf8").replace(/\r\n/g, "\n"); };
+  const isMarked = () => ps("$c::ContainsData('ExcludeClipboardContentFromMonitorProcessing')").trim() === "True";
+  // Puts text on the clipboard; `marked` adds the format that password managers add.
+  const setClip = (t, marked = false) => ps("$t = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd().Trim())); " +
+    "$d = New-Object System.Windows.Forms.DataObject; $d.SetText($t); " +
+    (marked ? "$d.SetData('ExcludeClipboardContentFromMonitorProcessing', (New-Object IO.MemoryStream (,[byte[]](0,0,0,0)))); " : "") +
+    "$c::SetDataObject($d, $true)", b64(t));
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  const script = path.join(path.dirname(fileURLToPath(import.meta.url)), "clipboard.ps1");
+  const id = "trial-7f3a";
+
+  // Starts clipboard.ps1 and returns its output lines, `answers()` (resolves with the first ANSWERS
+  // text), `reply(word)` and `exited`.
+  async function reader() {
+    const child = spawn("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, "-Id", id, "-ParentPid", String(process.pid)], { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+    const lines = [];
+    let ready;
+    const isReady = new Promise(r => { ready = r; });
+    readline.createInterface({ input: child.stdout }).on("line", l => { lines.push(l); if (l === "READY") ready(); });
+    const exited = new Promise(r => child.on("close", r));
+    await isReady;
+    const answers = async () => {
+      for (let i = 0; i < 40 && !lines.some(l => l.startsWith("ANSWERS ")); i++) await wait(150);
+      const line = lines.find(l => l.startsWith("ANSWERS "));
+      return line ? Buffer.from(line.slice(8), "base64").toString("utf8").replace(/\r\n/g, "\n") : null;
+    };
+    return { child, lines, answers, exited, reply: w => child.stdin.write(w + "\n") };
+  }
+
+  const original = ps("$c::ContainsText()").trim() === "True" ? Buffer.from(getText(), "base64").toString("utf8") : null;
+  const children = [];
+  try {
+    // restore: the earlier text comes back; another form's block is not reported.
+    let r = await reader(); children.push(r.child);
+    setClip("text with a block of another form\n" + block("other-9c1b"));
+    await wait(1000);
+    setClip("the text from before");
+    await wait(1000);
+    const wrapped = "copied before it\n" + block(id) + "\ncopied after it";
+    setClip(wrapped);
+    assert.equal(await r.answers(), wrapped);
+    assert.equal(r.lines.filter(l => l.startsWith("ANSWERS ")).length, 1, r.lines.join("\n"));
+    await wait(600);
+    assert.equal(text(), wrapped, "the block stays until the watcher answers");
+    r.reply("restore");
+    assert.equal(await r.exited, 0);
+    assert.equal(text(), "the text from before");
+    assert.deepEqual(r.lines.filter(l => l.startsWith("ERROR")), []);
+
+    // keep: the block stays.
+    r = await reader(); children.push(r.child);
+    setClip(block(id));
+    assert.equal(await r.answers(), block(id));
+    r.reply("keep");
+    assert.equal(await r.exited, 0);
+    assert.equal(text(), block(id));
+
+    // restore after a newer copy: the newer content stays.
+    r = await reader(); children.push(r.child);
+    setClip("older text");
+    await wait(800);
+    setClip(block(id));
+    assert.equal(await r.answers(), block(id));
+    setClip("a newer copy");
+    await wait(400);
+    r.reply("restore");
+    assert.equal(await r.exited, 0);
+    assert.equal(text(), "a newer copy");
+
+    // Marked content: never reported, never put back; restore clears the clipboard.
+    r = await reader(); children.push(r.child);
+    setClip("hunter2 " + block(id), true);
+    await wait(1500);
+    assert.deepEqual(r.lines.filter(l => l.startsWith("ANSWERS ")), [], "marked content is not read");
+    setClip(block(id));
+    assert.equal(await r.answers(), block(id));
+    r.reply("restore");
+    assert.equal(await r.exited, 0);
+    assert.equal(text(), null, "the clipboard is cleared");
+    assert.equal(isMarked(), false);
+    assert.deepEqual(r.lines.filter(l => l.startsWith("ERROR")), []);
+  } finally {
+    for (const c of children) c.kill();
+    if (original) setClip(original);
+    else ps("$c::Clear()");
+  }
+});

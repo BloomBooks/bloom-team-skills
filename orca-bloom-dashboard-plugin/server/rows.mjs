@@ -622,7 +622,9 @@ export function claimShown(lists, { pr, claimed }) {
  *   activity  { working, asking, question, since, orcaOk, orcaError } for the worktree
  *   launch    { skill, at, failed } when a button was pressed and its run has not begun yet
  *   prose     { next, at, model } or null
- *   deciders  the decider forms that sessions in the worktree wait on: [{ path, name, topic }]
+ *   deciders  the decider forms that sessions in the worktree wait on, as deciders.mjs's
+ *             waitingDeciders gives them: [{ id, name, topic, url, place }], where a decider
+ *             shown in a chat has no `url` and `place` says which chat
  *   ages      { git, github, youtrack, review, comments, orca }: when each was last read (ms), and
  *   failing   { github: "error text", ... } for the sources whose last read failed
  */
@@ -698,9 +700,11 @@ export function computeRow(input, now = Date.now()) {
   for (const s of steps) if (s.state === "running") { s.since = runningSince; s.runningNote = runningNote; }
 
   // A decider form that a session in the worktree is waiting on comes before a report's count:
-  // it is the form to answer.
+  // it is the form to answer. A served form's badge links to its page; a decider shown in a chat
+  // has none, so its badge names the decider, whose button shows the chat's worktree, and the chat.
+  const waiting = deciders[0];
   const badge = act.asking ? { kind: "asking", text: "Claude has a question", question: activity.question || "" }
-    : deciders.length ? { kind: "you", text: "Needs your decision", url: deciders[0].url }
+    : waiting ? { kind: "you", text: "Needs your decision", url: waiting.url || null, decider: waiting.url ? null : { id: waiting.id, place: waiting.place || "" } }
     : state === "decision" ? { kind: "you", text: "Needs your decision", url: pr?.report || null } : null;
   const reportOld = !!pr?.report && ["preflight-needed", "preflight-stopped", "code"].includes(state);
   const failed = launchFailedText(launch);

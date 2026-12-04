@@ -34,7 +34,8 @@
 //   GET  /state            the same state, for the Orca plugin (x-bloom-key); with ?since=<v> it
 //                          answers when the state is newer than v, or after 25 s
 //   GET  /worktree?path=   the row and checkout of one worktree, for the panel (x-bloom-key)
-//   POST /decider, GET /decide/<id>, POST /decide/<id>/answers, GET /decider/<id>/wait
+//   POST /decider, GET /decide/<id>, POST /decide/<id>/answers, GET /decider/<id>/wait,
+//                          POST /decider/<id>/done (a chat's watcher ends its decider; x-bloom-key)
 //   GET  /status           what the page's service indicator shows; no key
 //   GET  /hooks            the newest hook payloads, for checking what sessions send (x-bloom-key)
 //   GET  /greenhouse       the Bloom Greenhouse page; GET /greenhouse-worker/state and
@@ -63,7 +64,7 @@ import { readGit, gitWatcher, checkoutNow } from "./git.mjs";
 import { commentRunSteps, unchanged, WORKING } from "./comment-runs.mjs";
 import { callService } from "../../bloom-services/sources.mjs";
 import { writeProse, writeStanding, digestOf, proseUsage, config, llmDir, SETTLE_MS } from "./prose.mjs";
-import { addDecider, deciderPage, answerDecider, waitForAnswers, waitingDeciders, dropDecider, isAbandoned } from "./deciders.mjs";
+import { addDecider, getDecider, deciderPage, answerDecider, waitForAnswers, waitingDeciders, dropDecider, endDecider, isAbandoned } from "./deciders.mjs";
 import { cardOf, questionOf, agentState, readProgress, progressDir } from "./row-facts.mjs";
 import { ownReview, pool } from "./own-review.mjs";
 import { prComments } from "./pr-comments.mjs";
@@ -864,6 +865,7 @@ async function act(b) {
   if (action === "split-off") return splitOff(String(b.card || ""), Number(b.place), b.front === true);
   if (action === "review-pr") return openReviewPr(String(b.pr || ""), b.front === true);
   if (action === "work-on-card") return workOnCard(String(b.card || ""));
+  if (action === "show-decider") return showDeciderChat(String(b.id || ""), b.front === true);
   if (action === "readiness") return checkReadiness(readinessTarget(String(b.target || "")));
   if (action === "release-merge") return releaseMerge(readinessTarget(String(b.target || "")));
   if (action === "harvester-check") return checkHarvester(harvesterTarget(String(b.target || "")));
@@ -926,6 +928,25 @@ async function act(b) {
   readPsSoon();
   recompute();
   return { message };
+}
+// Shows where a decider shown in a chat waits. Orca has no command that shows one chat (`terminal
+// switch` takes only a terminal's handle, and a chat has none), so this brings the chat's worktree
+// forward with `worktree activate`, which starts nothing, and the message names the chat to open.
+// openWorktree is not used here: in a worktree that has only a chat it starts a Claude terminal.
+async function showDeciderChat(id, front) {
+  const d = getDecider(id);
+  if (!d?.chat) throw new Error("that decider is no longer waiting");
+  let place = null;
+  try { place = (await orca("agent", "show", "orca_session_id:" + d.chat.orcaSession)).places?.[0] ?? null; }
+  catch (e) { log("show-decider: " + String(e.message).split("\n")[0]); }
+  const chat = place?.title || d.chat.title;
+  const look = chat ? `The decider is in the chat '${chat}'.` : "The decider is in a chat there.";
+  // A worktree's id is "<repo id>::<path>"; a folder workspace's ("folder:<id>") cannot be activated from the CLI.
+  const wt = String(place?.worktreeId || "").split("::")[1];
+  if (!wt) return { message: place ? `${look} Orca cannot bring its workspace '${place.workspace}' forward; open it from the sidebar.` : `Orca shows no such chat any more. ${look}` };
+  await orca("worktree", "activate", "--worktree", "path:" + wt);
+  if (front) await bringOrcaToFront().catch(e => log("front: " + e.message));
+  return { message: `Showing ${place.workspace || wt} in Orca. ${look}` };
 }
 // Split off PR n of a card's one-at-a-time PR sequence: starts Claude in the worktree on the card's
 // original branch with splitOffBrief's brief as its first message (orca-worktrees.mjs, launchClaude,
@@ -1500,6 +1521,16 @@ const server = http.createServer(async (req, res) => {
       if (ok) { note(null, "a decider was answered"); recompute(); }
       return send(res, ok ? 200 : 404, { ok });
     }
+    // A chat's watcher delivered the answers of its decider, or stopped waiting for them.
+    const done = pathname.match(/^\/decider\/([a-f0-9]+)\/done$/);
+    if (done) {
+      if (!keyed) return send(res, 403, { ok: false, error: "forbidden" });
+      const b = json(await readBody(req, 1000));
+      const d = getDecider(done[1]);
+      const ok = endDecider(done[1]);
+      if (ok) { note(d.worktree, `decider "${d.name}" ${b.delivered ? "was answered in its chat" : "no longer waits: its watcher ended"}`); recompute(); }
+      return send(res, ok ? 200 : 404, { ok });
+    }
 
     // From local programs, which can read service.key; a web page cannot send the header.
     if (["/hook", "/tell", "/orca", "/decider"].includes(pathname)) {
@@ -1514,10 +1545,12 @@ const server = http.createServer(async (req, res) => {
       }
       if (pathname === "/decider") {
         const worktree = worktreeOf(b.cwd || "");
-        const d = addDecider({ name: b.name, topic: b.topic, html: b.html, session: b.session || null, worktree });
-        note(worktree, `decider "${b.name}" is waiting for answers`);
+        let d;
+        try { d = addDecider({ name: b.name, topic: b.topic, html: b.html, session: b.session || null, worktree, chat: b.chat || null }); }
+        catch (e) { return send(res, 400, { ok: false, error: e.message }); }
+        note(worktree, `decider "${b.name}" is waiting for answers${d.path ? "" : " in a chat"}`);
         recompute();
-        return send(res, 200, { ok: true, id: d.id, url: ORIGIN + d.path });
+        return send(res, 200, { ok: true, id: d.id, url: d.path ? ORIGIN + d.path : null });
       }
       // /tell: a skill's script says that something changed.
       if (b.kind === "progress") readProgressRecords();

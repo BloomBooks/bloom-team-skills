@@ -187,7 +187,13 @@ function render(s) {
   if (!s.found) { title.textContent = ""; main.replaceChildren(el("p", { class: "quiet" }, s.reason)); return; }
   title.textContent = projectName(s.repo);
   const gone = s.connected ? null : el("p", { class: "quiet" }, "The dashboard service is not answering, so this worktree's card and checkout are not shown. The plugin is starting it.");
-  const forms = (s.deciders || []).map(d => { const a = link(d.url, "Needs your decision: " + (d.topic || d.name)); a.className = "chip you pill-link"; return a; });
+  // A served form links to its page; a decider shown in a chat has none, so its chip shows the
+  // chat's worktree and a line under it names the chat.
+  const forms = (s.deciders || []).map(d => {
+    const text = "Needs your decision: " + (d.topic || d.name);
+    if (!d.url) return el("div", {}, deciderButton(d, "chip you pill-link", text), el("p", { class: "quiet" }, d.place));
+    const a = link(d.url, text); a.className = "chip you pill-link"; return a;
+  });
   main.replaceChildren(el("div", { class: "panel-main" }, gone, ...forms, s.row ? rowBox(s) : null, checkout(s), session(s)), recentPrompts(s));
 }
 

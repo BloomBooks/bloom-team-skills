@@ -138,6 +138,13 @@ test("a decider form that a session waits on is the decision to answer", () => {
   assert.equal(row.badge.url, "http://127.0.0.1:47600/decide/abc");
 });
 
+test("a decider shown in a chat marks the row Needs your decision, and its badge names the decider and the chat instead of a page", () => {
+  const waiting = { id: "a".repeat(24), url: null, name: "plan", topic: "t", chat: { orcaSession: "s-1", title: "Plan" }, place: "In the chat 'Plan' of BL-1-x" };
+  const row = computeRow({ ...base, deciders: [waiting] });
+  assert.deepEqual(row.badge, { kind: "you", text: "Needs your decision", url: null, decider: { id: "a".repeat(24), place: "In the chat 'Plan' of BL-1-x" } });
+  assert.equal(step(row, "request").buttons[0].enabled, false, "the steps wait for the answers");
+});
+
 test("a card with no PR and no run is on Code, and Preflight is offered once the worktree holds work", () => {
   const fresh = { ...base, pr: null, preflight: null, review: null, comments: null };
   const empty = computeRow({ ...fresh, git: { ...git, ahead: 0 } });

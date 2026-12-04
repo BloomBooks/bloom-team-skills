@@ -1,229 +1,88 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-mode="/*MODE*/">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Decisions</title>
 <style>
-:root{--ground:#FAF9F5;--card:#FFFFFF;--line:#E8E4DA;--ink:#2F2F2F;--muted:#6B6760;--accent:#D97757;--accent-strong:#B4532F;--accent-tint:#FBEEE8}
-*{box-sizing:border-box}
-body{margin:0;background:var(--ground);color:var(--ink);font:15px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}
-::selection{background:var(--accent-tint)}
+/* The page around the decider, which build-form.mjs fills for one of three modes. In a chat
+   ("chat") the decider takes Orca's theme tokens, each with a fallback for an ordinary browser;
+   on a browser page ("served" and "static") it takes the palette below. */
+body{margin:0}
 main{max-width:760px;margin:0 auto;padding:24px 16px 64px}
-h2{font:600 19px/1.3 Georgia,"Times New Roman",serif;margin:0 0 8px}
-.ctx,.q{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px 18px;margin-bottom:18px}
-.ctx p,.q p{margin:0 0 10px}
-.ctx p:last-child{margin:0}
-a{color:var(--accent-strong)}
-code{font:13px ui-monospace,Consolas,monospace;background:#F3F0E8;padding:1px 4px;border-radius:4px}
-label.opt{display:flex;gap:10px;align-items:flex-start;padding:9px 10px;border:1px solid transparent;border-radius:8px;margin:4px 0;cursor:pointer}
-label.opt.rec{background:var(--accent-tint)}
-label.opt.chosen{outline:1px solid var(--accent)}
-label.opt input{margin-top:4px}
-.tag{display:inline-block;font-size:12px;font-weight:600;color:var(--accent-strong);background:var(--accent-tint);border:1px solid var(--accent);border-radius:999px;padding:0 8px;margin-left:6px}
-.eff{color:var(--muted);font-size:13.5px}
-.row{display:flex;gap:8px 16px;align-items:center;flex-wrap:wrap}
-.row label.opt{margin:0}
-.row .comment{margin-left:auto;display:flex;gap:6px;align-items:center;cursor:pointer;padding:0 10px}
-input[type=radio],input[type=checkbox]{accent-color:var(--accent-strong)}
-input:focus-visible,textarea:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-textarea.notes{width:100%;min-height:54px;margin-top:8px;border:1px solid var(--line);border-radius:8px;padding:8px;font:inherit;background:var(--ground);color:var(--ink)}
-.count{text-align:right;color:var(--muted);font-size:13.5px;min-height:20px}
-.bar{display:flex;align-items:center;gap:10px}
-.status{flex:1;color:var(--muted);font-size:13.5px}
-button{font:inherit;padding:8px 14px;border-radius:8px;border:1px solid var(--accent-strong);cursor:pointer}
-button.secondary{background:var(--card);color:var(--accent-strong)}
-button.primary{background:var(--accent-strong);color:#fff}
-button:disabled{opacity:.5;cursor:default}
-button svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;vertical-align:-3px}
-button.done svg{margin-right:6px}
-#copy:not(.done){padding:8px 10px}
-#out{width:100%;min-height:200px;margin-top:10px;font:13px ui-monospace,Consolas,monospace}
+html:not([data-mode=chat]){--ground:#FAF9F5;--card:#FFFFFF;--line:#E8E4DA;--ink:#2F2F2F;--muted:#6B6760;--accent:#D97757;--accent-strong:#B4532F;--accent-tint:#FBEEE8;--code:#F3F0E8}
+html:not([data-mode=chat]) body{background:var(--ground);color:var(--ink)}
+html:not([data-mode=chat]) .decider{
+  --decider-font-size:15px;--decider-font-heading:Georgia,"Times New Roman",serif;--decider-radius:10px;
+  --decider-bg:var(--ground);--decider-fg:var(--ink);--decider-surface:var(--card);--decider-option:var(--card);
+  --decider-border:var(--line);--decider-input:var(--line);--decider-muted:var(--code);--decider-muted-fg:var(--muted);
+  --decider-primary:var(--accent-strong);--decider-primary-fg:#FFFFFF;--decider-secondary:var(--card);--decider-secondary-fg:var(--accent-strong);
+  --decider-ring:var(--accent);--decider-chosen:var(--accent-tint);--decider-tag:var(--accent-tint);--decider-tag-fg:var(--accent-strong);
+  --decider-link:var(--accent-strong);--decider-meter-off:var(--line);--decider-meter-on:var(--muted)}
+html:not([data-mode=chat]) .decider-button{border-color:var(--accent-strong)}
+html[data-mode=chat] main{max-width:none;padding:16px}
+html[data-mode=chat] body{background:var(--background,#ffffff);color:var(--foreground,#171717)}
+html[data-mode=chat] .decider{
+  --decider-font:var(--font-sans,system-ui,sans-serif);--decider-font-mono:var(--font-mono,ui-monospace,monospace);--decider-radius:var(--radius,8px);
+  --decider-bg:var(--background,#ffffff);--decider-fg:var(--foreground,#171717);--decider-surface:var(--background,#ffffff);--decider-option:var(--card,#fafafa);
+  --decider-border:var(--border,#d4d4d4);--decider-input:var(--input,#d4d4d4);--decider-muted:var(--muted,#f0f0f0);--decider-muted-fg:var(--muted-foreground,#666666);
+  --decider-primary:var(--primary,#171717);--decider-primary-fg:var(--primary-foreground,#ffffff);--decider-secondary:var(--secondary,#e5e5e5);--decider-secondary-fg:var(--secondary-foreground,#171717);
+  --decider-ring:var(--ring,#2563eb);--decider-chosen:var(--accent,#eef3ff);--decider-tag:var(--secondary,#e5e5e5);--decider-tag-fg:var(--secondary-foreground,#171717);
+  --decider-link:var(--primary,#2563eb);--decider-low:var(--chart-2,#16a34a);--decider-medium:var(--chart-4,#d97706);--decider-high:var(--destructive,#dc2626);
+  --decider-meter-off:var(--border,#e2e2e2);--decider-meter-on:var(--chart-1,#2563eb);--decider-ok:var(--chart-2,#16a34a);--decider-error:var(--destructive,#dc2626)}
 </style>
-<!-- build-form.mjs puts the form's JSON here; see SKILL.md, "The form's JSON". -->
+<style data-decider-css>/*DECIDER_CSS*/</style>
+<!-- build-form.mjs puts the decider here as JSON, with every less-than sign escaped so that no text in it can end the element. -->
 <script type="application/json" id="decider-form">/*FORM*/</script>
+<script type="application/json" id="decider-page">/*PAGE*/</script>
+<!-- Markdown. When it fails to load, the view's own renderer draws the Markdown. -->
+<script src="https://cdn.jsdelivr.net/npm/marked@17.0.6/lib/marked.umd.js" integrity="sha384-BzyiKpbsEpROKue4oNI8o3hOzbw5sfWXi9SZMqKJV0nfntf/MvFRw5N23fKFYHKi" crossorigin="anonymous"></script>
 </head>
 <body>
-<main>
-<div id="questions"></div>
-<div id="copyback">
-<div class="count" id="count"></div>
-<div class="bar">
-<div class="status" id="status"></div>
-<button class="secondary" id="copy" type="button" title="Copy answers" aria-label="Copy answers"></button>
-<button class="primary" id="send" type="button" disabled>Send to Claude</button>
-</div>
-<textarea id="out" readonly hidden></textarea>
-</div>
-</main>
+<main id="decider"></main>
 <script>
-(async () => {
-const FORM = JSON.parse(document.getElementById("decider-form").textContent);
-const Q = FORM.questions;
-let sending = false;
-let sent = false;   // the answers as they stand went to Claude; any change to them clears it
-const CHECK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
-const COPY = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></svg>';
-const host = document.getElementById("questions");
-const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
-
-if (FORM.context && FORM.context.length) {
-  const block = document.createElement("section");
-  block.className = "ctx";
-  block.innerHTML = FORM.context.map(p => `<p>${p}</p>`).join("");
-  host.appendChild(block);
-}
-
-// Context paragraphs are HTML that the agent wrote; labels and the rest are plain text.
-Q.forEach((q, qi) => {
-  const card = document.createElement("section");
-  card.className = "q";
-  const name = "q" + qi;
-  let h = `<h2>${esc(q.title)}</h2>` + (q.context || []).map(p => `<p>${p}</p>`).join("");
-  if (q.leaveAsIsRecommended) h += `<p>${q.leaveAsIsRecommended}</p>`;
-  (q.options || []).forEach((o, i) => {
-    h += `<label class="opt${o.recommended ? " rec" : ""}"><input type="radio" name="${name}" value="${i}" data-q="${qi}">` +
-      `<span>${esc(o.label)}${o.recommended ? '<span class="tag">Recommended</span>' : ""}` +
-      `${o.why ? " " + esc(o.why) : ""}${o.effort ? ` <span class="eff">(${esc(o.effort)})</span>` : ""}</span></label>`;
+/*DECIDER_CODE*/
+(() => {
+  const decider = JSON.parse(document.getElementById("decider-form").textContent);
+  const page = JSON.parse(document.getElementById("decider-page").textContent);
+  const marked = window.marked;
+  const options = { markdown: marked && typeof marked.parse === "function" ? s => marked.parse(s, { async: false }) : undefined };
+/*if chat*/
+  // A chat's frame refuses the network and the clipboard API, so Send copies the answers block
+  // with execCommand, and the watcher (or the person, by pasting) takes it to the session. The
+  // watcher puts the clipboard's earlier content back once it has the answers, so after Send a
+  // Copy answers button copies them again for a paste.
+  Object.assign(options, {
+    paged: true,
+    copy: "after",
+    sentLabel: page.watcher ? "✓ Sent" : "✓ Copied",
+    send: async block => {
+      if (!(await copyText(block, { execFirst: true }))) throw new Error("The copy was refused, so nothing was sent. Answer in the chat in your own words.");
+      const time = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      return page.watcher ? `Sent at ${time}. If the session does not answer, press Copy answers and paste them into the chat.` : "Copied. Paste into the chat.";
+    },
   });
-  h += `<div class="row"><label class="opt${q.leaveAsIsRecommended ? " rec" : ""}"><input type="radio" name="${name}" value="leave" data-q="${qi}">` +
-    `<span>Leave as is${q.leaveAsIsRecommended ? '<span class="tag">Recommended</span>' : ""}</span></label>` +
-    `<label class="opt"><input type="radio" name="${name}" value="other" data-q="${qi}"><span>Other:</span></label>`;
-  if (q.codeComment) h += `<label class="comment"><input type="checkbox" data-q="${qi}" data-kind="comment"> Leave comment</label>`;
-  h += `</div><textarea class="notes" data-q="${qi}" data-kind="notes" placeholder="Notes"></textarea>`;
-  card.innerHTML = h;
-  host.appendChild(card);
-});
-
-const chosen = qi => { const r = document.querySelector(`input[name="q${qi}"]:checked`); return r ? r.value : null; };
-const notes = qi => document.querySelector(`textarea[data-q="${qi}"]`).value.trim();
-const answered = qi => { const c = chosen(qi); return c !== null && !(c === "other" && !notes(qi)); };
-
-function serialize() {
-  const lines = ["Decisions from a decider form", `About: ${FORM.about}`, `Date: ${FORM.date}`];
-  if (FORM.url) lines.push(`Form: ${FORM.url}`);
-  lines.push("");
-  Q.forEach((q, qi) => {
-    lines.push(q.title);
-    const c = chosen(qi), n = notes(qi);
-    if (!answered(qi)) {
-      lines.push(`No decision yet — ask again later about: ${q.title}`);
-      if (n) lines.push(`Notes: ${n}`);
-    } else if (c === "other") {
-      lines.push(`Other: ${n}`);
-    } else {
-      lines.push(c === "leave" ? `Leave as is — take no action on: ${q.leaveAsIs}` : q.options[+c].instruction);
-      if (n) lines.push(`Notes: ${n}`);
-    }
-    const cb = document.querySelector(`input[data-kind="comment"][data-q="${qi}"]`);
-    if (cb && cb.checked) lines.push("Also record this decision as a code comment near the code it concerns.");
-    lines.push("");
-  });
-  return lines.join("\n").trim();
-}
-
-const statusEl = document.getElementById("status");
-const countEl = document.getElementById("count");
-const sendBtn = document.getElementById("send");
-function refresh() {
-  const left = Q.filter((_, qi) => !answered(qi)).length;
-  countEl.textContent = left ? `${left} unanswered` : "";
-  sendBtn.disabled = sending || (!sent && Q.every((_, qi) => chosen(qi) === null));
-  document.querySelectorAll("label.opt").forEach(l => l.classList.toggle("chosen", l.querySelector("input").checked));
-}
-// After a copy or a send, the buttons say so ("Copied", an outlined "Sent") until the answers
-// change, when they go back to copying and sending the new answers.
-const copyBtn = document.getElementById("copy");
-function showCopy(done) {
-  copyBtn.classList.toggle("done", done);
-  copyBtn.innerHTML = done ? CHECK + "Copied" : COPY;
-}
-function showSent(done) {
-  sent = done;
-  sendBtn.className = done ? "secondary done" : "primary";
-  sendBtn.innerHTML = done ? CHECK + "Sent" : "Send to Claude";
-}
-function answersChanged() {
-  showCopy(false);
-  if (sent) showSent(false);
-}
-showCopy(false);
-document.addEventListener("change", e => {
-  answersChanged();
-  const t = e.target;
-  if (t.type !== "radio") { refresh(); return; }
-  const ta = document.querySelector(`textarea[data-q="${t.dataset.q}"]`);
-  ta.placeholder = t.value === "other" ? "What should happen instead?" : "Notes";
-  if (t.value === "other") ta.focus();
-  refresh();
-});
-document.addEventListener("input", e => { if (e.target.id !== "out") answersChanged(); refresh(); });
-
-document.getElementById("copy").addEventListener("click", async () => {
-  try {
-    const out = document.getElementById("out");
-    out.value = serialize();
-    out.hidden = false;
-    out.select();
-    try { await navigator.clipboard.writeText(out.value); statusEl.textContent = ""; showCopy(true); return; } catch {}
-    out.select();
-    if (document.execCommand("copy")) { statusEl.textContent = ""; showCopy(true); return; }
-    statusEl.textContent = "Couldn't copy automatically — the text is selected below; press Ctrl+C (⌘C on Mac).";
-  } catch {
-    statusEl.textContent = "Couldn't copy automatically — select the text below and copy it.";
+/*end*/
+/*if served static*/
+  Object.assign(options, { paged: false, copy: true });
+/*end*/
+/*if served*/
+  // Whoever serves the page sets window.DECIDER_ENDPOINT; without it the page behaves as static.
+  const endpoint = window.DECIDER_ENDPOINT;
+  if (endpoint) {
+    options.send = async block => {
+      let r;
+      try {
+        r = await fetch(endpoint, { method: "POST", headers: { "content-type": "text/plain; charset=utf-8" }, body: block });
+      } catch (e) {
+        throw new Error(`The answers could not be sent (${e.message}). Copy them and paste them into the chat.`);
+      }
+      if (!r.ok) throw new Error(`The answers could not be sent (HTTP ${r.status}). Copy them and paste them into the chat.`);
+      return "The session has your answers.";
+    };
   }
-});
-
-// Two ways back to the session: claude-decider.mjs's endpoint when it serves the page, or the
-// Artifact comments capability when the page is a published Artifact. Neither: Copy only.
-const endpoint = window.DECIDER_ENDPOINT;
-let comments = null;
-if (!endpoint) { try { comments = await window.claude?.use?.("comments"); } catch {} }
-if (!endpoint && !comments) sendBtn.hidden = true;
-const COMMENT_ERRORS = {
-  consent_required: "This page hasn't been allowed to comment yet.",
-  forbidden: "This page may not post comments.",
-  claude_unavailable: "Claude couldn't be reached, and nothing was posted.",
-};
-const UNAVAILABLE = {
-  writers_only: "Only an editor of this page can send to Claude.",
-  no_session: "No Claude session is watching this page.",
-  off: "Sending to Claude is turned off for this page.",
-};
-
-sendBtn.addEventListener("click", async () => {
-  if (sent) return;
-  const text = serialize();
-  sending = true;
-  sendBtn.disabled = true;
-  sendBtn.textContent = "Sending…";
-  statusEl.textContent = "Sending your answers to Claude…";
-  try {
-    if (endpoint) {
-      const r = await fetch(endpoint, { method: "POST", headers: { "content-type": "text/plain; charset=utf-8" }, body: text });
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      statusEl.textContent = "";
-      showSent(true);
-    } else {
-      const bytes = new TextEncoder().encode(text).length;
-      if (bytes > 4096) { statusEl.textContent = `The answers are ${bytes} bytes, over the 4096 a comment holds. Shorten your notes, or use the copy button.`; return; }
-      const state = await comments.canSendToClaude();
-      if (state !== "available") { statusEl.textContent = `${UNAVAILABLE[state] || "Can't send: " + state + "."} Use the copy button.`; return; }
-      const anchor = await comments.anchorFor(document.getElementById("copyback"));
-      await comments.sendToClaude({ anchor, text });
-      statusEl.textContent = "Claude's reply will appear in the comment on this section.";
-      showSent(true);
-    }
-  } catch (e) {
-    if (e && e.code === "forbidden") sendBtn.hidden = true;
-    statusEl.textContent = `${(e && COMMENT_ERRORS[e.code]) || "Couldn't send (" + ((e && (e.code || e.message)) || e) + ")."} Use the copy button.`;
-  } finally {
-    sending = false;
-    if (!sent) showSent(false);
-    refresh();
-  }
-});
-refresh();
+/*end*/
+  mountDecider(document.getElementById("decider"), decider, options);
 })();
 </script>
 </body>

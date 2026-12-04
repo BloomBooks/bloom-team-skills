@@ -1,0 +1,153 @@
+// Run: node --test decider/decider-format.test.mjs
+import test from "node:test";
+import assert from "node:assert/strict";
+import { deciderOr, isAnswered, answersBlock, answersIn, blockStart, BLOCK_END, DECIDER_SHAPE } from "./decider-format.mjs";
+
+const option = (more = {}) => ({
+  label: "Keep undo history",
+  why: "Recommended because the editor works this way.",
+  risk: { level: "low", why: "memory grows" },
+  code: { lines: 40, why: "the undo stack" },
+  instruction: "In src/undo.ts, keep the history for the whole session.",
+  ...more,
+});
+const question = (more = {}) => ({ question: "Should undo survive a page turn?", context: "Today it does not.", options: [option(), option({ label: "Ask first" })], ...more });
+const reminder = {
+  goal: "Let a teacher fix a typo",
+  steps: [{ label: "Code", state: "done" }, { label: "Decisions", state: "now" }, { label: "Review", state: "next" }],
+  status: "Preflight finished.",
+  after: "I will make the changes.",
+};
+const refused = (d, where) => { const r = deciderOr(d, where); assert.equal(typeof r, "string", "expected a refusal"); return r; };
+
+test("a well-formed decider is kept with its text trimmed and nothing unknown", () => {
+  const kept = deciderOr({ about: " bloom ", extra: 1, questions: [question({ extra: 2, options: [option({ extra: 3, recommended: true }), option()] })] });
+  assert.equal(kept.about, "bloom");
+  assert.equal("extra" in kept, false);
+  assert.equal("extra" in kept.questions[0], false);
+  assert.deepEqual(Object.keys(kept.questions[0].options[0]), ["label", "why", "risk", "code", "recommended", "instruction"]);
+  assert.equal("recommended" in kept.questions[0].options[1], false);
+});
+
+test("one question by itself is a decider with that question", () => {
+  const kept = deciderOr(question());
+  assert.equal(kept.questions.length, 1);
+  assert.equal(kept.questions[0].question, "Should undo survive a page turn?");
+});
+
+test("a refusal names the question and the fault, and ends with the shape", () => {
+  const r = refused({ questions: [question(), question({ question: "Second?", options: [option({ risk: { level: "tiny", why: "x" } })] })] });
+  assert.match(r, /^Question 2 \("Second\?"\): option 1 needs `risk`/);
+  assert.ok(r.endsWith(DECIDER_SHAPE));
+});
+
+test("each missing part of an option is refused", () => {
+  for (const [more, says] of [
+    [{ label: " " }, /no `label`/], [{ why: "" }, /no `why`/], [{ instruction: undefined }, /no `instruction`/],
+    [{ risk: undefined }, /needs `risk`/], [{ risk: { level: "low", why: "" } }, /needs `risk`/],
+    [{ code: { lines: 1.5, why: "x" } }, /needs `code`/], [{ code: { lines: -1, why: "x" } }, /needs `code`/], [{ code: { lines: 3 } }, /needs `code`/],
+    [{ effect: "maybe" }, /`effect`/],
+  ]) assert.match(refused(question({ options: [option(more)] })), says);
+});
+
+test("a question needs its question, its context and something to pick", () => {
+  assert.match(refused(question({ question: "" })), /no `question`/);
+  assert.match(refused(question({ context: ["<p>old</p>"] })), /`context` is a Markdown text/);
+  assert.match(refused(question({ options: [] })), /no options/);
+  assert.match(refused(question({ options: [option({ recommended: true }), option({ recommended: true })] })), /more than one/);
+});
+
+test("the format that deciders had before is refused with what changed", () => {
+  const r = refused({ about: "x", questions: [{ title: "Old?", context: ["<p>x</p>"], options: [], leaveAsIs: "x" }] });
+  assert.match(r, /`title` is now `question`/);
+  assert.match(r, /`effort` is now `risk` and `code`/);
+});
+
+test("leaving it as it is may be the recommendation, with no option recommended and even no options", () => {
+  const kept = deciderOr(question({ options: [], leaveAsIs: "undo stops at the page", leaveAsIsRecommended: "Nobody asked for it." }));
+  assert.equal(kept.questions[0].leaveAsIsRecommended, "Nobody asked for it.");
+  assert.match(refused(question({ leaveAsIsRecommended: "why" })), /no `leaveAsIs`/);
+  assert.match(refused(question({ leaveAsIs: "x", leaveAsIsRecommended: "why", options: [option({ recommended: true })] })), /recommend one/);
+});
+
+test("in a chat the reminder is required, and elsewhere it is not", () => {
+  assert.equal(typeof deciderOr({ questions: [question()] }), "object");
+  assert.match(refused({ questions: [question()] }, { chat: true }), /no `goal`, `steps`, `status`, `after`/);
+  assert.match(refused({ ...reminder, after: " ", questions: [question()] }, { chat: true }), /no `after`$|no `after`\./);
+  const kept = deciderOr({ ...reminder, questions: [question()] }, { chat: true });
+  assert.deepEqual(kept.steps.map(s => s.state), ["done", "now", "next"]);
+  assert.equal(kept.goal, "Let a teacher fix a typo");
+});
+
+test("the reminder's stages are 3 to 7, in order, with exactly one now", () => {
+  const steps = states => ({ ...reminder, steps: states.map((state, n) => ({ label: "s" + n, state })), questions: [question()] });
+  assert.equal(typeof deciderOr(steps(["now", "next", "next"])), "object");
+  assert.equal(typeof deciderOr(steps(["done", "done", "now"])), "object");
+  for (const bad of [["done", "now"], ["done", "done", "next"], ["done", "now", "now"], ["now", "done", "next"], ["next", "now", "done"], Array(8).fill("done").concat("now")])
+    assert.match(refused(steps(bad)), /`steps`/, bad.join());
+  assert.match(refused({ ...reminder, steps: [{ label: "a", state: "done" }, { label: "", state: "now" }, { label: "c", state: "next" }], questions: [question()] }), /each stage/);
+});
+
+test("a work item's decider needs an effect on every option and stays within the Greenhouse's limits", () => {
+  const ready = option({ effect: "ready" }), cancel = option({ effect: "cancel" });
+  const kept = deciderOr(question({ options: [ready, cancel] }), { workItem: true });
+  assert.deepEqual(kept.questions[0].options.map(o => o.effect), ["ready", "cancel"]);
+  assert.match(refused(question({ options: [ready, option()] }), { workItem: true }), /option 2 has no `effect`/);
+  assert.match(refused(question({ options: [ready] }), { workItem: true }), /2 to 4 options, and this has 1/);
+  assert.match(refused(question({ options: Array(5).fill(ready) }), { workItem: true }), /2 to 4 options/);
+  assert.match(refused({ questions: Array(6).fill(question({ options: [ready, cancel] })) }, { workItem: true }), /at most 5 questions/);
+  // A session's form has neither limit.
+  assert.equal(deciderOr({ questions: Array(9).fill(question({ options: [option()] })) }).questions.length, 9);
+});
+
+test("an id takes lowercase letters, digits and hyphens", () => {
+  assert.equal(deciderOr({ id: "plan-5d2e", questions: [question()] }).id, "plan-5d2e");
+  assert.match(refused({ id: "Plan 5", questions: [question()] }), /`id`/);
+});
+
+test("a question is answered by a pick, and Other only with the person's words", () => {
+  assert.equal(isAnswered(undefined), false);
+  assert.equal(isAnswered({ pick: null }), false);
+  assert.equal(isAnswered({ pick: 0 }), true);
+  assert.equal(isAnswered({ pick: "leave" }), true);
+  assert.equal(isAnswered({ pick: "discuss" }), true);
+  assert.equal(isAnswered({ pick: "other", words: "  " }), false);
+  assert.equal(isAnswered({ pick: "other", words: "do x" }), true);
+});
+
+test("the answers give each pick as its instruction, between the form's two marker lines", () => {
+  const decider = deciderOr({
+    id: "f1", about: "bloom, branch X", date: "2026-12-04",
+    questions: [question({ codeComment: true }), question({ question: "Second?", leaveAsIs: "nothing changes" }), question({ question: "Third?" }), question({ question: "Fourth?" }), question({ question: "Fifth?" })],
+  });
+  const block = answersBlock(decider, [
+    { pick: 1, notes: " and tell me ", comment: true }, { pick: "leave" }, { pick: "discuss" }, { pick: "other", words: "Do it my way" }, { pick: "other", words: "", notes: "thinking" },
+  ]);
+  assert.deepEqual(block.split("\n"), [
+    "[[bloom-decider f1]]", "Decisions from a decider form", "About: bloom, branch X", "Date: 2026-12-04",
+    "", "1. Should undo survive a page turn?", "Picked: Ask first", "Do: In src/undo.ts, keep the history for the whole session.", "Notes: and tell me", "Also record this decision as a code comment near the code it concerns.",
+    "", "2. Second?", "Leave as is. Take no action on: nothing changes",
+    "", "3. Third?", "Discuss this first: change nothing about it until you have talked it through with the developer.",
+    "", "4. Fourth?", "Other: Do it my way",
+    "", "5. Fifth?", "No decision yet. Ask again later.", "Notes: thinking",
+    "", "[[end bloom-decider]]",
+  ]);
+});
+
+test("answers with fewer entries than questions leave the rest undecided", () => {
+  const block = answersBlock(deciderOr({ id: "f2", questions: [question(), question({ question: "Second?" })] }), [{ pick: 0 }]);
+  assert.match(block, /2\. Second\?\nNo decision yet\. Ask again later\./);
+});
+
+test("a form's answers are found in clipboard text, and nothing else is", () => {
+  const block = `${blockStart("f1")}\nDecisions\n${BLOCK_END}`;
+  assert.equal(answersIn(block, "f1"), block);
+  assert.equal(answersIn(`a password\r\n${block.replace(/\n/g, "\r\n")}\r\ntrailing`, "f1"), block);
+  assert.equal(answersIn(block, "f2"), null, "another form's answers");
+  assert.equal(answersIn(`${blockStart("f1")}\ncut off`, "f1"), null, "no last line");
+  assert.equal(answersIn(`${BLOCK_END}\n${blockStart("f1")}\ncut off`, "f1"), null, "an end line before the first line");
+  const quoting = `${blockStart("f1")}\n1. Q?\nNotes: I typed ${BLOCK_END} here\n${BLOCK_END}\n\n2. Second?\nOther: mine\n\n${BLOCK_END}`;
+  assert.equal(answersIn(quoting, "f1"), quoting, "notes that hold an end line do not cut the answers short");
+  assert.equal(answersIn("just some copied text", "f1"), null);
+  for (const notText of [null, undefined, 42, { text: block }]) assert.equal(answersIn(notText, "f1"), null);
+});
