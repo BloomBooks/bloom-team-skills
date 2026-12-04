@@ -11,8 +11,9 @@ Run searches against the YouTrack REST API — see the **`youtrack-api`** skill 
 URL, and request conventions. Issues are fetched from `GET /api/issues` with the search text in
 the `query=` parameter and the fields you need in `fields=`, e.g.:
 ```bash
-node ~/.claude/skills/bloom-services/tools.mjs youtrack '/issues?fields=idReadable,summary,created&query=project:%20Bloom%20created:%20%7Bminus%2012M%7D%20..%20*&$top=200'
+node ~/.claude/skills/bloom-services/tools.mjs youtrack /issues fields=idReadable,summary,created 'query=project: Bloom created: {minus 12M} .. *' '$top=200'
 ```
+Each query parameter is its own argument, never joined with `&` (`youtrack-api`, §1, says why).
 
 ## Query rules
 The rules below describe the YouTrack **query language** that goes in the `query=` parameter.
@@ -25,8 +26,8 @@ The rules below describe the YouTrack **query language** that goes in the `query
 - If user requests "by users", they mean  `reporter: auto_report_creator`. When staff members create issues, they use their own accounts.
 
 ## Getting all the results
-The REST API returns at most `$top` issues per call; page through with `$skip` (e.g.
-`&$top=200&$skip=200` for the next batch) until a call returns fewer than `$top`.
+The REST API returns at most `$top` issues per call; page through with `$skip` (e.g. add
+`'$skip=200'` for the next batch) until a call returns fewer than `$top`.
 
 - DO NOT mention "pages" or `$top`/`$skip` of the data you analyzed. They are an implementation detail.
 - Don't stop at the first batch. Fetch all results when responding to queries that may return more than one batch. However don't ever mention paging to the user. They don't care about it. For example if they ask you for a count of something, give them the total count, not a count per batch.

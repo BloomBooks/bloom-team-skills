@@ -16,8 +16,9 @@ They need Node 22.2 or later (`problem-book` uses `zlib.crc32`).
 The commands, their arguments and what they print are listed at the top of `sources.mjs`, beside
 this file. Some that come up often:
 
-- `youtrack "/issues/BL-17064?fields=idReadable,summary,description"` reads a card (YouTrack's REST
-  API; the `youtrack-api` skill covers its fields and queries).
+- `youtrack /issues/BL-17064 fields=idReadable,summary,description` reads a card (YouTrack's REST
+  API; the `youtrack-api` skill covers its fields and queries, and why each query parameter is
+  its own `name=value` argument).
 - `sentry "/organizations/bloom-app/issues/?query=is:unresolved&limit=10"` lists Sentry issues,
   one line each.
 - `slack-history C0CE75BEJTU 7 crash` lists the last 7 days of #bloom-team-developers that mention

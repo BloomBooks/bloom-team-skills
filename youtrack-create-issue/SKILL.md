@@ -47,22 +47,22 @@ issue and setting its fields are **writes**, so start the issue **description** 
 attribution tag from `youtrack-api` §1
 (e.g. `[Claude Opus 4.8 from Hatton's machine during youtrack-create-issue]`).
 
-The paths below are as `yt` takes them, after `/youtrack/api`: `GET <path>` is `yt "<path>"`,
-and `POST <path>` with a body is `yt POST "<path>" @<body file>`.
+The commands below are `yt` (`youtrack-api`, §1): `yt <path> [name=value...]` for a GET, and
+`yt POST <path> [name=value...] @<body file>` with a body.
 
 **Look IDs up dynamically — do not trust the cached values, they change every release:**
 
-- Project: `GET /admin/projects?fields=id,shortName,name&query=Bloom` → "Bloom" is shortName
+- Project: `yt /admin/projects fields=id,shortName,name query=Bloom` → "Bloom" is shortName
   `BL` (currently id `77-0`).
-- Board + sprint for the target version: the board is **"Bloom Kanban"** (`GET /agiles?fields=id,name` →
+- Board + sprint for the target version: the board is **"Bloom Kanban"** (`yt /agiles fields=id,name` →
   currently agile id `89-5`), and each release is a **sprint** on it
-  (`GET /agiles/<agileId>/sprints?fields=id,name,archived&$top=200` → find the one named like
+  (`yt /agiles/<agileId>/sprints fields=id,name,archived '$top=200'` → find the one named like
   `Bloom 6.6`). The issue's version field is the **`Kanban Board`** single-version custom field.
 - **Never create a card on an archived board.** A finished release's sprint stays in that list with
   `archived: true` (e.g. `Bloom 6.5`); a card put there is off every board anyone is working from.
   If the requested board's sprint is archived, do not create the issue: stop and ask which current
   board it belongs on, offering the non-archived sprints from the same list.
-- State / Type values: `GET /admin/projects/<projectId>/customFields?fields=field(name),bundle(values(name))&$top=200`.
+- State / Type values: `yt /admin/projects/<projectId>/customFields 'fields=field(name),bundle(values(name))' '$top=200'`.
 
 **Order matters (workflow rule):** there is a rule *"Set Kanban Board before leaving Incoming."*
 So set the board/sprint **before** setting State to anything other than `Incoming`, or the State
