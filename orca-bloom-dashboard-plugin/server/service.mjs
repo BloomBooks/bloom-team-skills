@@ -1513,7 +1513,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method !== "POST") return send(res, 404, { ok: false });
 
-    // A form's Send to Claude: the id in its address is its own secret.
+    // A form's Send: the id in its address is its own secret.
     const answers = pathname.match(/^\/decide\/([a-f0-9]+)\/answers$/);
     if (answers) {
       const body = await readBody(req, 1 << 20);

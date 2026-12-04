@@ -1,7 +1,7 @@
 // The decider forms that wait for the developer's answers. A session that needs decisions hands
 // its form to the service (decider/claude-decider.mjs) and waits; the service serves the form at
 // a URL of its own, lists it on the dashboard beside the card it belongs to, and hands the answers
-// to the waiting session when the developer presses Send to Claude. Any number of sessions can
+// to the waiting session when the developer presses Send. Any number of sessions can
 // have forms waiting at once, and no session runs a web server for its form.
 //
 // A decider shown in a chat has no page here: the chat shows it, and its watcher
@@ -76,7 +76,7 @@ export function chatPlace(d) {
   return `In ${chat}${folder ? " of " + folder : ""}`;
 }
 
-/** The form's page, with the address its Send to Claude button posts to. Null for a decider shown in a chat. */
+/** The form's page, with the address its Send button posts to. Null for a decider shown in a chat. */
 export function deciderPage(id) {
   const d = getDecider(id);
   if (!d?.html) return null;
@@ -111,8 +111,8 @@ export function waitForAnswers(id, ms) {
 
 /**
  * The forms still waiting, oldest first, for the page: { id, name, topic, worktree, session, url,
- * chat, place, createdAt }. A decider shown in a chat has no `url`; its `chat` is { orcaSession,
- * title } and `place` says where it is (chatPlace).
+ * place, createdAt }. A decider shown in a chat has no `url`, and its `place` says where it is
+ * (chatPlace).
  */
 export function waitingDeciders(now = Date.now()) {
   const out = [];
@@ -121,7 +121,7 @@ export function waitingDeciders(now = Date.now()) {
     if (old) { try { fs.rmSync(fileOf(d.id)); } catch {} continue; }
     if (!d.answeredAt) out.push({
       id: d.id, name: d.name, topic: d.topic, worktree: d.worktree, session: d.session,
-      url: d.html ? ORIGIN + "/decide/" + d.id : null, chat: d.chat ?? null, place: chatPlace(d), createdAt: d.createdAt,
+      url: d.html ? ORIGIN + "/decide/" + d.id : null, place: chatPlace(d), createdAt: d.createdAt,
     });
   }
   return out.sort((a, b) => a.createdAt - b.createdAt);

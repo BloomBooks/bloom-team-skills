@@ -164,8 +164,9 @@ export function reminderHtml(decider) {
 }
 
 /**
- * An option's two meters: its risk in 3 steps colored by level, and its code in 5 squares. A
- * decider kept before risk and code were required may lack either, and then that meter is not drawn.
+ * An option's two meters: its risk in 3 steps colored by level, and its code in 5 squares. An
+ * option of a decider that the Greenhouse keeps may have no `risk` or no `code`, and then that
+ * meter is not drawn.
  */
 function costHtml(option) {
   const marks = (count, on) => Array.from({ length: count }, (_, k) => `<i${k < on ? ' class="decider-on"' : ""}></i>`).join("");

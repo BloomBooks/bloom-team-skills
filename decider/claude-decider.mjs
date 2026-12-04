@@ -1,6 +1,6 @@
 // Shows one decider to the developer and gets the answers back to the session that asked.
 //
-// Usage: node claude-decider.mjs --name <form-name> <form.json | page.html> [--topic "<few words>"] [--no-open] [--timeout-min N] [--browser]
+// Usage: node claude-decider.mjs --name <form-name> <form.json> [--topic "<few words>"] [--no-open] [--timeout-min N] [--browser]
 //
 // In an Orca chat (ORCA_CHAT_SCRATCH_DIR and ORCA_AGENT_SESSION_ID are set, and --browser was not
 // given), the page is shown inline in the chat. Such a page can make no network request, so its Send
@@ -17,9 +17,8 @@
 // prints the answers between "=== DECIDER ANSWERS (<name>) ===" lines, so that the agent that
 // started it in the background is notified the moment the developer sends.
 //
-// A form.json (see SKILL.md) is built into a page by build-form.mjs. A ready-made .html page is
-// served as it is; it cannot be shown in a chat. The served page POSTs the answers as plain text to
-// window.DECIDER_ENDPOINT, which whoever serves the page sets.
+// The form's JSON (see SKILL.md) is built into a page by build-form.mjs. The served page POSTs the
+// answers as plain text to window.DECIDER_ENDPOINT, which whoever serves the page sets.
 //
 // The file name and --name are what a person sees in Task Manager's "Command line" column, so keep
 // this file named claude-decider.mjs and pass a short name for the form. The bar of a served page,
@@ -34,14 +33,16 @@ import crypto from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import * as forms from "./build-form.mjs";
+import { serviceAddress } from "./watcher.mjs";
+import { escapeHtml } from "./decider-view.mjs";
 import { isMain } from "../is-main.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-export const USAGE = 'usage: node claude-decider.mjs --name <form-name> <form.json | page.html> [--topic "<few words>"] [--no-open] [--timeout-min N] [--browser]';
+export const USAGE = 'usage: node claude-decider.mjs --name <form-name> <form.json> [--topic "<few words>"] [--no-open] [--timeout-min N] [--browser]';
 
 /** The command line's options, or the reason it is wrong. The topic is checked later, once the branch is known. */
 export function parseArgs(argv) {
-  const o = { pagePath: null, name: null, topic: null, noOpen: false, timeoutMin: 115, browser: false };
+  const o = { formPath: null, name: null, topic: null, noOpen: false, timeoutMin: 115, browser: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--no-open") o.noOpen = true;
@@ -50,10 +51,10 @@ export function parseArgs(argv) {
     else if (a === "--topic") o.topic = (argv[++i] || "").trim();
     else if (a === "--timeout-min") o.timeoutMin = Number(argv[++i]);
     else if (a.startsWith("--")) return "unknown option " + a;
-    else if (o.pagePath) return `one form at a time: got ${o.pagePath} and ${a}`;
-    else o.pagePath = a;
+    else if (o.formPath) return `one form at a time: got ${o.formPath} and ${a}`;
+    else o.formPath = a;
   }
-  if (!o.pagePath) return "no form given: pass the path of the form's JSON (or of a ready-made .html page)";
+  if (!o.formPath) return "no form given: pass the path of the form's JSON";
   if (!o.name) return "--name is missing: a short name for the form";
   if (!/^[a-z0-9][a-z0-9-]*$/.test(o.name)) return "--name takes lowercase letters, digits and hyphens";
   if (!(o.timeoutMin > 0)) return "--timeout-min takes a number of minutes greater than 0";
@@ -63,9 +64,6 @@ export function parseArgs(argv) {
 /** Whether the decider is shown inline in an Orca chat. */
 export const inChat = (env, browser) => !browser && !!env.ORCA_CHAT_SCRATCH_DIR && !!env.ORCA_AGENT_SESSION_ID;
 
-/** Whether this machine can run a watcher, which needs clipboard.ps1. */
-export const canWatch = platform => platform === "win32";
-
 /** The page's file name in the chat's scratch folder: letters, digits, ".", "_" and "-" only. */
 export const pageFileName = (name, id) => `decider-${name}-${id}.html`.replace(/[^A-Za-z0-9._-]/g, "-");
 
@@ -73,7 +71,7 @@ export const pageFileName = (name, id) => `decider-${name}-${id}.html`.replace(/
 export const visualTitle = topic => ("Decisions: " + topic).replace(/["{}\\]/g, "").replace(/\s+/g, " ").trim().slice(0, 120);
 
 /** Where the watcher of the form `id` writes its log. */
-export const watcherLog = (id, tmp = os.tmpdir()) => path.join(tmp, "bloom-decider", `watcher-${id}.log`);
+const watcherLog = (id, tmp = os.tmpdir()) => path.join(tmp, "bloom-decider", `watcher-${id}.log`);
 
 /**
  * Shows the decider in the chat: writes the page into `scratchDir`, starts the watcher when it can
@@ -83,7 +81,8 @@ export function showInChat({ form, name, topic, scratchDir, platform = process.p
   let decider;
   try { decider = prepare(form, { chat: true }); }
   catch (e) { return { code: 2, err: e.message }; }
-  const watcher = canWatch(platform);
+  // A watcher needs clipboard.ps1, so it runs only on Windows.
+  const watcher = platform === "win32";
   const file = pageFileName(name, decider.id);
   fs.writeFileSync(path.join(scratchDir, file), buildPage(decider, { mode: "chat", watcher }));
   const log = watcherLog(decider.id, tmp);
@@ -107,8 +106,6 @@ function startWatcher(args) {
   }).unref();
 }
 
-const escapeHtml = s => s.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-
 // The decider's icon, a question mark on an orange circle: the tab's icon and the bar's mark. The
 // dashboard's is an orange speedometer.
 const ICON = "data:image/svg+xml,%3Csvg%20width%3D%2224%22%20height%3D%2224%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%3Cg%20clip-path%3D%22url(%23clip0_4296_95)%22%3E%3Ccircle%20cx%3D%2212.0149%22%20cy%3D%2212%22%20r%3D%2211.9851%22%20fill%3D%22%23D97757%22%2F%3E%3Cpath%20d%3D%22M13.5229%2016.5915H10.2918C10.2834%2016.1271%2010.2791%2015.8442%2010.2791%2015.7429C10.2791%2014.6958%2010.4523%2013.8345%2010.7986%2013.159C11.145%2012.4834%2011.8377%2011.7235%2012.8767%2010.8791C13.9157%2010.0346%2014.5366%209.48156%2014.7393%209.21979C15.0519%208.80603%2015.2082%208.35005%2015.2082%207.85185C15.2082%207.15943%2014.9294%206.56834%2014.3719%206.07859C13.8228%205.58038%2013.0794%205.33128%2012.1418%205.33128C11.2379%205.33128%2010.4819%205.58883%209.87366%206.10392C9.26545%206.61901%208.84731%207.40431%208.61923%208.45982L5.3501%208.05451C5.44302%206.54301%206.08502%205.25951%207.2761%204.204C8.47562%203.14848%2010.0468%202.62073%2011.9897%202.62073C14.034%202.62073%2015.6601%203.15693%2016.8681%204.22933C18.0761%205.29328%2018.68%206.53457%2018.68%207.95318C18.68%208.73848%2018.4562%209.48156%2018.0085%2010.1824C17.5692%2010.8833%2016.6231%2011.8375%2015.1702%2013.045C14.4183%2013.6698%2013.9495%2014.1723%2013.7637%2014.5522C13.5863%2014.9322%2013.506%2015.612%2013.5229%2016.5915ZM10.2918%2021.3793V17.8201H13.8524V21.3793H10.2918Z%22%20fill%3D%22%23FBF9F6%22%2F%3E%3C%2Fg%3E%3Cdefs%3E%3CclipPath%20id%3D%22clip0_4296_95%22%3E%3Crect%20width%3D%2224%22%20height%3D%2224%22%20fill%3D%22white%22%2F%3E%3C%2FclipPath%3E%3C%2Fdefs%3E%3C%2Fsvg%3E";
@@ -117,9 +114,9 @@ const PLEX = `<link rel="stylesheet" href="https://fonts.googleapis.com/css2?fam
 // A bar at the top of every served form saying which tool it came from and what the session is
 // working on (its branch, or --topic); the skill's tag sits at its far right. Inline styles, so the
 // form's own CSS can't hide it and the form needs nothing to show it. Its content row is as wide
-// as a decider form's column. Its charcoal is the ink of the icon and of the palette that the
-// decider's SKILL.md gives forms. The dashboard's board.html carries the same bar on its own dark
-// page, with its own mark.
+// as a decider form's column. Its charcoal is the ink of the icon and of a served form's palette
+// (form.html). The dashboard's board.html carries the same bar on its own dark page, with its own
+// mark.
 const servedBy = topic => `<div role="banner" style="background:#2F2F2F;color:#fff;margin:0">` +
   `<div style="box-sizing:content-box;max-width:760px;min-height:40px;margin:0 auto;` +
   `padding:10px max(16px,env(safe-area-inset-right,0px)) 10px max(16px,env(safe-area-inset-left,0px));` +
@@ -133,18 +130,13 @@ const servedBy = topic => `<div role="banner" style="background:#2F2F2F;color:#f
   `</div></div>`;
 
 /**
- * A served page: `source` with the bar, the favicon, the title (the topic first, so that a row of
- * decider tabs can be told apart) and the address that its Send button posts to.
+ * A served page: the page that build-form.mjs made, with the bar, the favicon, the title (the
+ * topic first, so that a row of decider tabs can be told apart) and the address that its Send
+ * button posts to.
  */
-export function servedPage(source, topic, endpoint) {
-  let html = source.replace(/<title>[\s\S]*?<\/title>/i, "");
+export function servedPage(page, topic, endpoint) {
   const inject = `<title>${escapeHtml(topic)} · Decider</title><script>window.DECIDER_ENDPOINT=${JSON.stringify(endpoint)};</script>${PLEX}<link rel="icon" href="${ICON}">`;
-  const bar = servedBy(topic);
-  if (!/^\s*<!doctype/i.test(html)) {
-    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${inject}<style>body{margin:0}</style></head><body>${bar}${html}</body></html>`;
-  }
-  html = html.replace(/<head[^>]*>/i, m => m + inject);
-  return /<body[^>]*>/i.test(html) ? html.replace(/<body[^>]*>/i, m => m + bar) : bar + html;
+  return page.replace(/<title>[\s\S]*?<\/title>/i, "").replace(/<head[^>]*>/i, m => m + inject).replace(/<body[^>]*>/i, m => m + servedBy(topic));
 }
 
 // Inside an Orca terminal, bring the tab of the session that started this server to the front.
@@ -169,11 +161,11 @@ function focusOrcaTab(done) {
   setTimeout(() => { child.kill(); finish("ORCA_FOCUS timed out"); }, 5000).unref();
 }
 
-/** Serves `source` in the browser through the dashboard service or by itself, waits for the answers and prints them. */
-async function serve({ source, name, topic, noOpen, timeoutMin }) {
+/** Serves `page` in the browser through the dashboard service or by itself, waits for the answers and prints them. */
+async function serve({ page, name, topic, noOpen, timeoutMin }) {
   // The token keeps other web pages from posting to this port.
   const endpoint = "/answers/" + crypto.randomBytes(16).toString("hex");
-  const html = servedPage(source, topic, endpoint);
+  const html = servedPage(page, topic, endpoint);
 
   // Prints the answers for the session that waits on this process, and exits.
   const deliver = body => focusOrcaTab(focusNote => {
@@ -194,10 +186,8 @@ async function serve({ source, name, topic, noOpen, timeoutMin }) {
   // The dashboard service, when one runs: it takes the page and this process asks it for the
   // answers, each request waiting up to 50 seconds. Returns false when no service took the page.
   async function throughService() {
-    const dataDir = process.env.BLOOM_DASHBOARD_DATA ? path.resolve(process.env.BLOOM_DASHBOARD_DATA) : path.join(os.homedir(), ".claude", "bloom-dashboard");
-    const service = `http://127.0.0.1:${Number(process.env.BLOOM_DASHBOARD_PORT || 47600)}`;
-    let key;
-    try { key = fs.readFileSync(path.join(dataDir, "service.key"), "utf8").trim(); } catch { return false; }
+    const { origin: service, key } = serviceAddress();
+    if (!key) return false;
     const headers = { "content-type": "application/json", "x-bloom-key": key };
     let made;
     try {
@@ -267,28 +257,19 @@ if (isMain(import.meta.url)) {
     console.error(USAGE + "\nStart it in the session's worktree so the page can show its branch, or pass --topic: a few words on one line, at most 60 characters");
     process.exit(2);
   }
-  const isJson = o.pagePath.toLowerCase().endsWith(".json");
-  let form = null;
-  try { if (isJson) form = JSON.parse(fs.readFileSync(o.pagePath, "utf8")); }
-  catch (e) { console.error(`could not read the form's JSON from ${o.pagePath}: ${e.message}`); process.exit(2); }
+  let form;
+  try { form = JSON.parse(fs.readFileSync(o.formPath, "utf8")); }
+  catch (e) { console.error(`could not read the form's JSON from ${o.formPath}: ${e.message}`); process.exit(2); }
 
   if (inChat(process.env, o.browser)) {
-    if (!isJson) {
-      console.error("A ready-made .html page cannot be shown in a chat: only a page built from the form's JSON puts its answers where this chat can get them. Pass the form's JSON, or add --browser to open this page in the browser.");
-      process.exit(2);
-    }
     const r = showInChat({ form, name: o.name, topic, scratchDir: process.env.ORCA_CHAT_SCRATCH_DIR, startWatcher });
     if (r.err) console.error(r.err);
     else console.log(r.out.join("\n"));
     process.exit(r.code);
   }
 
-  let source;
-  if (isJson) {
-    let decider;
-    try { decider = forms.prepare(form); }
-    catch (e) { console.error(e.message); process.exit(2); }
-    source = forms.buildPage(decider, { mode: "served" });
-  } else source = fs.readFileSync(o.pagePath, "utf8");
-  await serve({ source, name: o.name, topic, noOpen: o.noOpen, timeoutMin: o.timeoutMin });
+  let decider;
+  try { decider = forms.prepare(form); }
+  catch (e) { console.error(e.message); process.exit(2); }
+  await serve({ page: forms.buildPage(decider, { mode: "served" }), name: o.name, topic, noOpen: o.noOpen, timeoutMin: o.timeoutMin });
 }

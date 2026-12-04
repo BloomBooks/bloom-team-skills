@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { parseArgs, inChat, canWatch, pageFileName, visualTitle, showInChat, servedPage } from "./claude-decider.mjs";
+import { parseArgs, inChat, pageFileName, visualTitle, showInChat, servedPage } from "./claude-decider.mjs";
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "claude-decider-test-"));
 test.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
@@ -27,8 +27,6 @@ test("a decider is shown in a chat when the chat's scratch folder and session ar
   assert.equal(inChat(env, true), false);
   assert.equal(inChat({ ORCA_CHAT_SCRATCH_DIR: "C:/s" }, false), false);
   assert.equal(inChat({ ORCA_AGENT_SESSION_ID: "a-1" }, false), false);
-  assert.equal(canWatch("win32"), true);
-  assert.equal(canWatch("darwin"), false);
 });
 
 test("parseArgs takes --browser, and says what is wrong for each kind of mistake", () => {
@@ -96,5 +94,4 @@ test("a served page gets the bar with the topic, the favicon, the title and the 
   assert.match(html, /window\.DECIDER_ENDPOINT="\/answers\/abc"/);
   assert.match(html, /<link rel="icon" href="data:image\/svg\+xml,/);
   assert.match(html, /<body><div role="banner"[^]*BL-1 &lt;fix&gt;[^]*<main>form<\/main>/);
-  assert.match(servedPage("<p>bare</p>", "t", "/a"), /^<!doctype html>[^]*role="banner"[^]*<p>bare<\/p>/);
 });

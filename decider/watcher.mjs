@@ -21,10 +21,9 @@
 // failed, so that the developer's paste still works.
 //
 // It ends by itself when it has sent the answers (exit 0), when the send failed (exit 1, with the
-// answers block left on the clipboard), and otherwise
-// with exit 3: when its Orca session is gone, after --max-hours (72 by default), or when
-// clipboard.ps1 stops. Its log (--log) records what it did and why it ended, and never any
-// clipboard text.
+// answers block left on the clipboard), and otherwise with exit 3: when its Orca session is gone,
+// after --max-hours (72 by default), or when clipboard.ps1 stops. Its log (--log) records what it
+// did and why it ended, and never any clipboard text.
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -32,7 +31,7 @@ import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
 import { fileURLToPath } from "node:url";
-import { answersIn } from "./decider-format.mjs";
+import { answersIn, blockStart, BLOCK_END } from "./decider-format.mjs";
 import { orca } from "../orca-worktrees.mjs";
 import { isMain } from "../is-main.mjs";
 
@@ -70,7 +69,7 @@ const CLIPBOARD_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)),
 export async function watch({ id, name, events, send, reply, sessionAlive, service = {}, now = Date.now, maxAgeMs = MAX_AGE_MS, sessionCheckMs = SESSION_CHECK_MS, log = () => {} }) {
   const startedAt = now();
   let checkedAt = startedAt;
-  // A session counts as gone only when two checks in a row do not find it, since Orca lists a
+  // A session counts as gone only when two checks in a row do not find it, since Orca knows a
   // chat again only some moments after it starts up.
   let missing = 0;
   const tell = async (what, ...args) => {
@@ -107,14 +106,17 @@ export async function watch({ id, name, events, send, reply, sessionAlive, servi
     }
     if (e.tick) {
       const t = now();
-      if (t - startedAt >= maxAgeMs) return end(3, `no answers came in ${maxAgeMs >= HOUR ? Math.round(maxAgeMs / HOUR) + " hours" : Math.round(maxAgeMs / 60_000) + " minutes"}`);
+      if (t - startedAt >= maxAgeMs) {
+        const [n, unit] = maxAgeMs >= HOUR ? [Math.round(maxAgeMs / HOUR), "hour"] : [Math.max(1, Math.round(maxAgeMs / 60_000)), "minute"];
+        return end(3, `no answers came in ${n} ${unit}${n === 1 ? "" : "s"}`);
+      }
       if (t - checkedAt < sessionCheckMs) continue;
       checkedAt = t;
       let alive = true;
       try { alive = await sessionAlive(); }
       catch (err) { log("could not ask Orca whether the session is there, so it counts as there: " + err.message); }
       missing = alive ? 0 : missing + 1;
-      if (missing === 1) log("Orca does not list the session; it will look once more before ending");
+      if (missing === 1) log("Orca does not have the session; it will look once more before ending");
       if (missing >= 2) return end(3, "its Orca session is gone");
     }
   }
@@ -182,12 +184,18 @@ export function serviceClient({ origin, key, decider, fetch = globalThis.fetch, 
 }
 
 /**
+ * The command line that starts clipboard.ps1 for the form `id`. It passes the answers block's first
+ * and last lines from decider-format.mjs, the one place that defines them.
+ */
+export const clipboardReaderArgs = (id, parentPid = process.pid) =>
+  ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", CLIPBOARD_SCRIPT, "-Start", blockStart(id), "-End", BLOCK_END, "-ParentPid", String(parentPid)];
+
+/**
  * Starts clipboard.ps1 for the form `id`. Its answers come out of `onAnswers` as text; its other
  * lines go to `log`. Returns the child process and `reply`, which answers it on its stdin.
  */
 export function startClipboardReader(id, { onAnswers, onEnd, log }) {
-  const child = spawn("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", CLIPBOARD_SCRIPT, "-Id", id, "-ParentPid", String(process.pid)],
-    { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+  const child = spawn("powershell.exe", clipboardReaderArgs(id), { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
   child.stdin.on("error", e => log("could not write to clipboard.ps1: " + e.message));
   readline.createInterface({ input: child.stdout }).on("line", line => {
     if (line.startsWith("ANSWERS ")) onAnswers(Buffer.from(line.slice(8).trim(), "base64").toString("utf8"));
@@ -237,6 +245,21 @@ export async function sendToChat(orcaSession, name, block) {
   }
 }
 
+/**
+ * Whether Orca still has the chat of `orcaSession`, by `orca agent show`. Orca answers
+ * `agent_unknown` for a session it does not have, and shows no place for a chat that was closed;
+ * both count as gone. Any other failure is thrown, and the watcher counts it as the session being
+ * there.
+ */
+export async function sessionThere(orcaSession, run = orca) {
+  try {
+    return ((await run("agent", "show", "orca_session_id:" + orcaSession)).places || []).length > 0;
+  } catch (e) {
+    if (e.code === "agent_unknown") return false;
+    throw e;
+  }
+}
+
 /** The arguments of the command line, or the reason they are wrong. */
 export function parseArgs(argv) {
   const o = { maxHours: 72 };
@@ -270,25 +293,28 @@ if (isMain(import.meta.url)) {
     process.exit(2);
   }
 
-  // The chat's title and worktree, for the dashboard's "In the chat ... of ..." line.
-  let chatTitle = null;
-  try { chatTitle = (await orca("agent", "show", "orca_session_id:" + orcaSession)).places?.[0]?.title || null; }
-  catch (e) { log("could not read the chat's title from Orca: " + e.message); }
-
+  // clipboard.ps1 notes what the clipboard holds when it starts, so it starts first: the developer
+  // can press Send as soon as the page shows.
   const events = eventQueue();
   const reader = startClipboardReader(o.id, { onAnswers: text => events.push({ text }), onEnd: () => events.close(), log });
   const timer = setInterval(() => events.push({ tick: true }), TICK_MS);
+
+  // The chat's title is only for the dashboard's "In the chat ... of ..." line, so the service
+  // hears of the decider once Orca has given it, or has failed to.
+  const chat = { orcaSession, title: null };
+  const titled = orca("agent", "show", "orca_session_id:" + orcaSession)
+    .then(r => { chat.title = r.places?.[0]?.title || null; })
+    .catch(e => log("could not read the chat's title from Orca: " + e.message));
   const { origin, key } = serviceAddress();
-  const service = serviceClient({
-    origin, key, log,
-    decider: { name: o.name, topic: o.topic || "", cwd: process.cwd(), chat: { orcaSession, title: chatTitle } },
-  });
+  const client = serviceClient({ origin, key, log, decider: { name: o.name, topic: o.topic || "", cwd: process.cwd(), chat } });
+  const service = { start: () => { titled.then(() => client.start()); }, end: delivered => client.end(delivered) };
+
   const { code } = await watch({
     id: o.id, name: o.name, events, service, log,
     maxAgeMs: o.maxHours * HOUR,
     send: block => sendToChat(orcaSession, o.name, block),
     reply: reader.reply,
-    sessionAlive: async () => (await orca("agent", "list")).agents.some(a => a.orcaSessionId === orcaSession),
+    sessionAlive: () => sessionThere(orcaSession),
   });
   clearInterval(timer);
   // After "restore" or "keep", clipboard.ps1 does its part and exits by itself; it is stopped only

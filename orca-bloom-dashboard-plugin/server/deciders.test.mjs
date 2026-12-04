@@ -39,8 +39,8 @@ test("a decider shown in a chat is registered without a page and listed with the
   assert.equal(page, null);
   assert.equal(deciderPage(id), null);
   const listed = waitingDeciders().find(d => d.id === id);
-  assert.deepEqual({ url: listed.url, chat: listed.chat, place: listed.place, worktree: listed.worktree },
-    { url: null, chat: { orcaSession: "a24a272c-b9d6", title: "Plan the fix" }, place: "In the chat 'Plan the fix' of bl-1-x", worktree: "d:/bloom/bl-1-x" });
+  assert.deepEqual({ url: listed.url, place: listed.place, worktree: listed.worktree },
+    { url: null, place: "In the chat 'Plan the fix' of bl-1-x", worktree: "d:/bloom/bl-1-x" });
   const form = addDecider({ name: "f", html: "<p>x</p>" });
   const served = waitingDeciders().find(d => d.id === form.id);
   assert.match(served.url, /\/decide\/[a-f0-9]{24}$/);

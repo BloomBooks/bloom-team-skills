@@ -6,10 +6,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
-import path from "node:path";
 import readline from "node:readline";
-import { fileURLToPath } from "node:url";
-import { watch, serviceClient, parseArgs, eventQueue } from "./watcher.mjs";
+import { watch, serviceClient, parseArgs, eventQueue, sessionThere, clipboardReaderArgs } from "./watcher.mjs";
 import { blockStart, BLOCK_END } from "./decider-format.mjs";
 
 const MIN = 60_000, HOUR = 60 * MIN;
@@ -202,6 +200,22 @@ test("with no service key, the client sends nothing", async () => {
   assert.deepEqual(seen, []);
 });
 
+test("clipboard.ps1 is given the answers block's first and last lines from decider-format.mjs", () => {
+  const args = clipboardReaderArgs("plan-5d2e", 42);
+  assert.equal(args[args.indexOf("-Start") + 1], blockStart("plan-5d2e"));
+  assert.equal(args[args.indexOf("-End") + 1], BLOCK_END);
+  assert.equal(args[args.indexOf("-ParentPid") + 1], "42");
+});
+
+test("a session counts as gone when Orca does not know it or shows no place for it; any other failure is thrown", async () => {
+  const orcaSays = answer => async (...args) => { assert.deepEqual(args, ["agent", "show", "orca_session_id:s-1"]); return answer(); };
+  const fails = code => () => { const e = new Error("orca agent show: " + code); e.code = code; throw e; };
+  assert.equal(await sessionThere("s-1", orcaSays(() => ({ places: [{ kind: "chat" }] }))), true);
+  assert.equal(await sessionThere("s-1", orcaSays(() => ({ places: [] }))), false, "a closed chat");
+  assert.equal(await sessionThere("s-1", orcaSays(fails("agent_unknown"))), false);
+  await assert.rejects(sessionThere("s-1", orcaSays(fails("runtime_unavailable"))), /runtime_unavailable/);
+});
+
 test("parseArgs takes the watcher's arguments and refuses what is missing", () => {
   assert.deepEqual(parseArgs(["--id", "plan-5d2e", "--name", "plan", "--topic", "A topic", "--log", "x.log"]), { id: "plan-5d2e", name: "plan", topic: "A topic", log: "x.log", maxHours: 72 });
   assert.match(parseArgs(["--name", "plan", "--log", "x"]), /--id/);
@@ -224,13 +238,12 @@ test("clipboard.ps1 on the real clipboard: reports only its own form's answers, 
     (marked ? "$d.SetData('ExcludeClipboardContentFromMonitorProcessing', (New-Object IO.MemoryStream (,[byte[]](0,0,0,0)))); " : "") +
     "$c::SetDataObject($d, $true)", b64(t));
   const wait = ms => new Promise(r => setTimeout(r, ms));
-  const script = path.join(path.dirname(fileURLToPath(import.meta.url)), "clipboard.ps1");
   const id = "trial-7f3a";
 
   // Starts clipboard.ps1 and returns its output lines, `answers()` (resolves with the first ANSWERS
   // text), `reply(word)` and `exited`.
-  async function reader() {
-    const child = spawn("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, "-Id", id, "-ParentPid", String(process.pid)], { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+  async function reader(parentPid = process.pid) {
+    const child = spawn("powershell.exe", clipboardReaderArgs(id, parentPid), { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
     const lines = [];
     let ready;
     const isReady = new Promise(r => { ready = r; });
@@ -297,6 +310,23 @@ test("clipboard.ps1 on the real clipboard: reports only its own form's answers, 
     assert.equal(text(), null, "the clipboard is cleared");
     assert.equal(isMarked(), false);
     assert.deepEqual(r.lines.filter(l => l.startsWith("ERROR")), []);
+
+    // -ParentPid 0 watches no process and still reports the answers.
+    r = await reader(0); children.push(r.child);
+    setClip(block(id));
+    assert.equal(await r.answers(), block(id));
+    r.reply("keep");
+    assert.equal(await r.exited, 0);
+
+    // A parent that is gone already: it exits at once, without READY.
+    const gone = spawn(process.execPath, ["-e", "0"]);
+    await new Promise(res => gone.on("close", res));
+    const late = spawn("powershell.exe", clipboardReaderArgs(id, gone.pid), { windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
+    children.push(late);
+    let said = "";
+    late.stdout.on("data", d => { said += d; });
+    assert.equal(await new Promise(res => late.on("close", res)), 0);
+    assert.equal(said, "");
   } finally {
     for (const c of children) c.kill();
     if (original) setClip(original);

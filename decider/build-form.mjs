@@ -54,7 +54,7 @@ export function buildPage(decider, { mode, watcher = false } = {}) {
     MODE: mode,
     DECIDER_CSS,
     FORM: scriptJson(decider),
-    PAGE: scriptJson({ mode, watcher: !!watcher }),
+    PAGE: scriptJson({ watcher: !!watcher }),
     DECIDER_CODE: code,
   };
   return fs.readFileSync(path.join(HERE, "form.html"), "utf8")

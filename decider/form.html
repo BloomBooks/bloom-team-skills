@@ -64,7 +64,7 @@ html[data-mode=chat] .decider{
   });
 /*end*/
 /*if served static*/
-  Object.assign(options, { paged: false, copy: true });
+  options.copy = true;
 /*end*/
 /*if served*/
   // Whoever serves the page sets window.DECIDER_ENDPOINT; without it the page behaves as static.

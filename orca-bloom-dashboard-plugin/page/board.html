@@ -277,7 +277,7 @@ function renderDeciders(items) {
   ul.replaceChildren(...(items || []).map(d => el("li", { class: "fu-responded" },
     el("span", { class: "fu" }, "Needs your decision"),
     el("span", { class: "title" }, d.url ? link(d.url, d.topic || d.name) : deciderButton(d, "step-link", d.topic || d.name)),
-    el("span", { class: "when" }, (d.url ? "" : d.place + ", ") + "asked " + agoText(d.createdAt)))));
+    el("span", { class: "when" }, (d.place ? d.place + ", " : "") + "asked " + agoText(d.createdAt)))));
   document.getElementById("deciders").hidden = !ul.childNodes.length;
 }
 

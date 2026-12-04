@@ -48,7 +48,7 @@ test("each mode's page has scripts that parse, and carries the decider", () => {
       const html = buildPage(d, { mode });
       assert.doesNotMatch(html, /\/\*(MODE|DECIDER_CSS|FORM|PAGE|DECIDER_CODE|if [a-z ]+|end)\*\//, `${mode}: every placeholder is filled`);
       assert.deepEqual(jsonElement(html, "decider-form"), d);
-      assert.equal(jsonElement(html, "decider-page").mode, mode);
+      assert.match(html, new RegExp(`<html lang="en" data-mode="${mode}">`));
       const scripts = inlineScripts(html);
       assert.ok(scripts.some(s => s.includes("mountDecider(")), mode);
       scripts.forEach((script, n) => {
@@ -102,7 +102,7 @@ test("the command line writes a static page, or with --chat a chat page", () => 
     for (const [args, mode] of [[[], "static"], [["--chat"], "chat"]]) {
       const out = path.join(dir, `${mode}.html`);
       execFileSync(process.execPath, [path.join(HERE, "build-form.mjs"), SAMPLE, out, ...args], { stdio: "pipe" });
-      assert.equal(jsonElement(fs.readFileSync(out, "utf8"), "decider-page").mode, mode);
+      assert.match(fs.readFileSync(out, "utf8"), new RegExp(`<html lang="en" data-mode="${mode}">`));
     }
     const bad = path.join(dir, "bad.json");
     fs.writeFileSync(bad, JSON.stringify({ questions: [{ title: "Old?" }] }));
