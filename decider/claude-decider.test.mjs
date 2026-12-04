@@ -129,3 +129,14 @@ test("a served page gets the bar with the topic, the favicon, the title and the 
   assert.match(html, /<link rel="icon" href="data:image\/svg\+xml,/);
   assert.match(html, /<body><div role="banner"[^]*BL-1 &lt;fix&gt;[^]*<main>form<\/main>/);
 });
+
+test("a chat page too big for Orca is refused, and nothing is written or watched", () => {
+  const s = stubs("big-1");
+  s.buildPage = () => "x".repeat(600 * 1024);
+  const before = fs.readdirSync(scratch).length;
+  const r = showInChat({ form: { questions: [] }, name: "big", topic: "t", scratchDir: scratch, platform: "win32", tmp: "T", ...s });
+  assert.equal(r.code, 2);
+  assert.match(r.err, /600 KB, and Orca shows a page only under 512 KB/);
+  assert.equal(fs.readdirSync(scratch).length, before);
+  assert.deepEqual(s.calls.watcher, []);
+});

@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { deciderOr } from "./decider-format.mjs";
-import { startAnswers, startState, controls, afterTyping, questionHtml, viewHtml, markdownWith, basicMarkdown } from "./decider-view.mjs";
+import { startAnswers, startState, controls, afterTyping, questionHtml, viewHtml, markdownWith, basicMarkdown, frameDocument } from "./decider-view.mjs";
 
 const option = (more = {}) => ({
   label: "Keep undo history",
@@ -260,4 +260,37 @@ test("Copy answers set to after shows only once the send succeeded, while true s
   assert.equal(copyIn(false, "sent"), null);
   assert.equal(controls(d, startState(d), { copy: "after" }).copy, null, "with no send the form is never sent");
   assert.match(viewHtml(d, stateWith(d, [0], { send: "sent" }), { send, copy: "after", paged: true }), /data-act="copy"[\s\S]*data-act="send"/);
+});
+
+test("a Markdown picture is drawn only from a data: image or https, and the agent's own img tag stays text", () => {
+  const md = markdownWith();
+  const png = "data:image/png;base64,iVBORw0KGgo=";
+  assert.equal(basicMarkdown(`See ![the shot](${png}) here`), `<p>See <img src="${png}" alt="the shot"> here</p>`);
+  assert.match(md(`![a](${png})`), new RegExp(`<img src="${png.replace(/[+.]/g, "\$&")}" alt="a">`));
+  assert.match(md("![a](https://example.org/a.png)"), /<img src="https:\/\/example.org\/a.png" alt="a">/);
+  for (const src of ["http://example.org/a.png", "javascript:alert(1)", "file:///C:/a.png", "data:text/html;base64,PHA+"])
+    assert.doesNotMatch(md(`![a](${src})`), /<img/, src);
+  // A renderer such as marked may draw a picture with any address; the same rule holds.
+  assert.equal(markdownWith(() => '<p><img src="http://x/a.png" alt="a" onerror="x()"></p>')("x"), "<p></p>");
+  assert.doesNotMatch(md(`<img src="${png}">`), /<img/);
+});
+
+test("an option's html is drawn in a frame sandboxed with scripts only, with the frame script first in its document", () => {
+  const d = deciderOr({ questions: [question({ options: [option({ html: "<!doctype html><html><head><style>p{}</style></head><body><p>Mock</p></body></html>" }), option()] })] });
+  const h = questionHtml(d, 0, startState(d));
+  const frames = [...h.matchAll(/<iframe [^>]*>/g)].map(m => m[0]);
+  assert.equal(frames.length, 1, "only the option with html has a frame");
+  assert.match(frames[0], /sandbox="allow-scripts"/);
+  assert.doesNotMatch(frames[0], /allow-same-origin/);
+  assert.match(frames[0], /data-frame="q0-0"/);
+  const doc = frames[0].match(/srcdoc="([^"]*)"/)[1].replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&");
+  assert.match(doc, /^<!doctype html><html><head><script>\(\(\)=>\{.*?<\/script><style>/);
+});
+
+test("frameDocument puts the frame script after <head>, else after the doctype, else at the start", () => {
+  const script = frameDocument("").replace(/^(<script>[\s\S]*<\/script>)$/, "$1");
+  assert.match(script, /^<script>[\s\S]*<\/script>$/);
+  assert.equal(frameDocument('<head lang="x"><title>t</title></head>'), `<head lang="x">${script}<title>t</title></head>`);
+  assert.equal(frameDocument("<!DOCTYPE html><p>x</p>"), `<!DOCTYPE html>${script}<p>x</p>`);
+  assert.equal(frameDocument("<p>x</p>"), `${script}<p>x</p>`);
 });

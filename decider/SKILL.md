@@ -60,6 +60,14 @@ A decider shown in a chat must have all four, and the check refuses one without 
     its `why` names the gap.
   - **`code`**: `{ "lines", "why" }`: the estimated lines of code added or changed, 0 for none,
     and where they are: "2 files: 1 product, 1 test", "none". Estimate it from code that you read.
+  - **`html`** (optional): when the choice is about how something looks or behaves, show it in
+    the option itself, never in a separate gallery: the HTML of a mockup, a swatch, a diagram or
+    the real UI with the option's change, or a path to an `.html` file next to the JSON. It is
+    drawn under the label in a sandboxed frame that sizes itself to its content and receives
+    Orca's theme tokens (`--background`, `--foreground`, `--card` and the rest), so write its
+    colors as `var(--foreground, #171717)` and it shows in the developer's own theme. Clicking it
+    picks the option, so make nothing in it look clickable. Its scripts run, but they cannot
+    reach the form.
   - **`instruction`**: what the answers carry back in place of the label, so it stands alone for
     an agent that has never seen this conversation: the repository, the branch, the files, and
     the action. "In D:\repo (branch X), move the uncommitted 4-line SAMPLE_TARGET fix in
@@ -71,8 +79,11 @@ A decider shown in a chat must have all four, and the check refuses one without 
 - **`codeComment: true`**: for a question about code, offers "Leave comment", which asks for the
   decision to be recorded in a comment near that code.
 
-A picture in a `context` shows on a browser page. A chat's page can load pictures only from the
-page itself, so in a decider for a chat, link to the picture.
+A screenshot goes in any Markdown field (`context`, an option's `why`) as `![what it shows](shot.png)`,
+with a path relative to the JSON. The script reads the file into the page, because a chat's page
+can load nothing from outside itself. A chat's page must stay under 512 KB, and the script refuses
+a bigger one and names its biggest pictures and HTML: crop to what matters, and use JPEG or WebP
+about 700 pixels wide.
 
 ## Asking
 
