@@ -321,7 +321,7 @@ function show(state) {
   renderChain(state.chain);
   document.getElementById("prs-empty").hidden = !["back", "requests", "grabs"].every(id => document.getElementById(id).hidden);
   showCount("work-count", state.rows.length, "cards of yours in progress or with comments");
-  showCount("prs-count", [state.backForReview, state.reviewRequests, state.upForGrabs].reduce((n, list) => n + (list?.length ?? 0), 0), "PRs back with you, yours to review, or up for grabs");
+  showPrsCount(state);
   renderService();
   lastRows = state.rows; lastInReview = state.inReview;
 }
@@ -931,6 +931,18 @@ function showCount(id, n, what) {
   pill.hidden = !(n > 0);
   pill.textContent = n > 0 ? String(n) : "";
   pill.title = n + " " + what;
+}
+// The PRs item's count. While a PR waits on the developer's review (one under "Yours to review",
+// or one under "Back with you for review" whose author responded or that is new to them), the
+// item is marked `wanted` and its pill counts only those PRs, in the "needs you" color; otherwise
+// it counts every PR the tab lists, as the other items' pills do.
+function showPrsCount(state) {
+  const all = new Set([state.backForReview, state.reviewRequests, state.upForGrabs].flatMap(list => (list || []).map(f => f.pr)));
+  const yours = new Set([...(state.reviewRequests || []).map(f => f.pr),
+    ...(state.backForReview || []).filter(f => f.followUp === "responded" || f.followUp === "new").map(f => f.pr)]);
+  document.querySelector('.rail-item[data-view="prs"]').classList.toggle("wanted", yours.size > 0);
+  if (yours.size) showCount("prs-count", yours.size, `${yours.size === 1 ? "PR waits" : "PRs wait"} on your review`);
+  else showCount("prs-count", all.size, "PRs back with you or up for grabs");
 }
 function renderStandup(days, tasks) {
   showCount("todos-count", (tasks || []).filter(t => !t.checked).length, "to-do items not done yet");
