@@ -1,162 +1,138 @@
 ---
 name: decider
-description: Present a batch of decisions to the user as an interactive HTML artifact — radio options with a recommended pick, notes boxes, "Other:" free text, and a copy-back block whose Copy and Send to Claude buttons return the answers to the session. Use whenever ≥2 non-trivial decisions need the user's judgment (instead of posing them as terminal questions or a chat list), when the user says "make a decider", "/decider", "decision form", "decision artifact", or "ask me properly", and as the shared spec other skills (e.g. preflight-style reports) reference for their decision sections.
+description: Ask the developer to make decisions with a form that reminds them what the work is for and where it stands, then gives each question its context, its options with their risk and cost, and a recommended pick. In an Orca chat the form shows inline in the reply and its Send wakes the session with the answers. Use whenever two or more decisions that change what you do next need the developer's judgment, or one that is consequential, instead of terminal questions or a list in chat; when the user says "make a decider", "/decider", "decision form" or "ask me properly"; and as the format that other skills (preflight, walkaround, the Greenhouse's workers) write their decisions in.
 ---
 
-# Decision form
+# Decider
 
-Terminal questions push the user into snap judgments: a few words of context, options
-compressed into a label, no room to think or annotate. When several decisions have piled up,
-render them as **one interactive page** the user can read at leisure, answer with radio
-buttons, annotate, and send back. You write only the questions, as JSON; the page is ready-made
-(see "Making the page"). The page augments the chat summary; it never replaces
-it — but keep the chat side short and point at the form.
+A question in the terminal gets a snap judgment: a few words of context, options squeezed into
+labels, nowhere to think. A decider is one form that the developer reads when they come back to
+the work, often hours later and with their mind on something else. So it opens with a reminder
+(what the work is for, how far along it is, what the answers will set in motion), and each
+question carries everything that its choice turns on.
 
-## When to reach for this
+You write the decider as JSON. `claude-decider.mjs` checks it, draws it and brings the answers
+back. Never write the page yourself.
 
-- Two or more decisions that each genuinely change what you do next.
-- Any decision where the user must weigh trade-offs they haven't seen (cost, risk, blast
-  radius) — even a single one, if it's consequential.
-- NOT for simple either/ors you could resolve with a sensible default — those don't need the
-  user at all. Never pad a form with filler questions to justify it.
+## When to use one
 
-## Writing the decision items
+- Two or more decisions that each change what you do next.
+- One decision whose trade-offs the developer has not seen (cost, risk, how much it touches).
+- Anything you could settle with a sensible default is yours to settle. A form holds only
+  questions that are still open: a decision that the developer already made, on an earlier form
+  or in conversation, is recorded where the next reader will look for it (a code comment, a reply
+  on the thread that raised it), and is left out.
 
-Write for a reader with **zero context** — complete sentences, nothing assumed remembered
-from the conversation or the code. For each item:
+## Writing it
 
-- **Context paragraph(s) first:** what the situation is, what the user would actually see or
-  experience, why it happens, and why it may or may not matter.
-- **The concrete options**, one per real course of action. The page adds `Leave as is`,
-  `Other:` and a notes box to every item itself; don't write options for those.
-- **At most one recommendation**, marked on the option, with the reason in that option's own
-  `why` ("Recommended because …"), not in a separate callout. The page leaves every radio empty,
-  so a long form can be answered a few questions at a time. When leaving things as they are is
-  the recommendation, say why in `leaveAsIsRecommended`.
-- **Effort and risk on every concrete option**: a short phrase ("~10 lines, localized, low
-  risk", "moderate — changes the public API", "no code — just a doc note") so benefit can be
-  weighed against cost at a glance.
-- **`codeComment`** for items with code to anchor to: it offers a `Leave comment` checkbox,
-  which, ticked, asks for the decision to be recorded as a code comment near that code.
-- FYI items that could plausibly trigger action get the same treatment; purely informational
-  notes belong in the shared context or in chat.
-- End the form with a **"next step" question** (e.g. "implement my recommendations now" vs
-  "discuss first").
+Write for a reader who remembers nothing of the conversation or the code. `sample-form.json` in
+this folder is a complete example to copy from, and `decider-format.mjs` documents every field
+and is the check that refuses a form that is not well formed, with the reason.
 
-**Only open questions belong in a form.** A decision the user already made — on an earlier form,
-or in conversation — is settled, and its record belongs where the next person will be looking: a
-code comment, a reply on the thread that raised it, updated test notes. Re-listing it "for
-completeness" makes the form longer and the real questions harder to find. Likewise, keep the
-standing background that several items share in a single context block at the top, rather than
-repeating it inside each one.
+### The reminder
 
-## Making the page
+A decider shown in a chat must have all four, and the check refuses one without them.
 
-Don't write the page. `form.html` in this folder already is the page: the palette, the layout,
-the radios with `Leave as is` and `Other:`, the notes boxes, the unanswered count, Copy answers
-with its fallbacks, and Send to Claude by either route below. You write the questions as JSON,
-and `build-form.mjs` or `claude-decider.mjs` puts them into it. Change `form.html` itself only
-to change every form.
+- **`goal`**: what the work is for, in one sentence, in the words of whoever asked for it. It
+  names the card when there is one.
+- **`steps`**: three to seven stages of the whole job, each `{ "label", "state" }` with `state`
+  `"done"`, `"now"` or `"next"`: the done ones first, then exactly one `"now"`, then the rest.
+  They are the stages of the job from start to finish (for a card: from code written to peer
+  review), so that the developer sees how far the work is from done. A skill that has phases
+  uses the phases that the developer knows it by.
+- **`status`**: one or two sentences on what just finished and why it led to these questions.
+- **`after`**: one sentence on what you will do with the answers.
 
-### The form's JSON
+### Each question
 
-```json
-{
-  "about": "the projects, repos and branches the form is about, in one line",
-  "url": "where the form is published, if anywhere (an Artifact or Pages URL)",
-  "context": ["<p>-level HTML: background that several questions share"],
-  "questions": [
-    {
-      "title": "Should the bot use the web?",
-      "context": ["<p>-level HTML: the situation, what the user would see, why it matters"],
-      "options": [
-        {
-          "label": "Allow search, and fetch only from listed sites",
-          "recommended": true,
-          "why": "Recommended because it covers docs while closing the way out for card text.",
-          "effort": "~10 lines in bot-runtime.mjs, low risk",
-          "instruction": "In D:\\bloom-bot-repo\\bot-runtime.mjs (BloomBooks/bloom-bot, branch main), stop disallowing WebSearch ..."
-        }
-      ],
-      "leaveAsIs": "the bot has no web access.",
-      "codeComment": true
-    }
-  ]
-}
+- **`question`**: the decision, as one question in plain words.
+- **`context`**: Markdown, about 80 to 200 words, with no headings: the situation, what the
+  developer or a user would see, what you tried and found, and why it matters. Every pull
+  request, card and thread that it names is a link. What several questions share goes once in
+  the decider's own `context`.
+- **`options`**: the real courses of action, one each. The form adds "Discuss this first" and
+  "Other" (the developer's own words) to every question, so write neither.
+  - **`label`**: the course of action in a few words.
+  - **`why`**: one to three sentences on why someone would pick it. At most one option is
+    `"recommended": true`, and its `why` starts "Recommended because".
+  - **`risk`**: `{ "level": "low" | "medium" | "high", "why" }`: how likely it is to go wrong,
+    and in a few words what could. An option that changes nothing but leaves a gap is `low`, and
+    its `why` names the gap.
+  - **`code`**: `{ "lines", "why" }`: the estimated lines of code added or changed, 0 for none,
+    and where they are: "2 files: 1 product, 1 test", "none". Estimate it from code that you read.
+  - **`instruction`**: what the answers carry back in place of the label, so it stands alone for
+    an agent that has never seen this conversation: the repository, the branch, the files, and
+    the action. "In D:\repo (branch X), move the uncommitted 4-line SAMPLE_TARGET fix in
+    packages/sync-tool/src/import-sample.mjs to its own branch off develop and open a PR", where
+    "Move it to its own branch" would leave that agent guessing.
+- **`leaveAsIs`**: for a question where doing nothing is a real choice, one line that says what
+  then stays as it is. The form offers "Leave as is" only for a question that has it. When
+  leaving it is what you recommend, say why in `leaveAsIsRecommended` and recommend no option.
+- **`codeComment: true`**: for a question about code, offers "Leave comment", which asks for the
+  decision to be recorded in a comment near that code.
+
+A picture in a `context` shows on a browser page. A chat's page can load pictures only from the
+page itself, so in a decider for a chat, link to the picture.
+
+## Asking
+
+Save the JSON in your scratchpad folder and run, from the session's worktree:
+
+```
+node <this folder>/claude-decider.mjs --name <short-name> <form.json>
 ```
 
-- `context` paragraphs are HTML (`<code>`, `<a>`, `<b>`); every other field is plain text.
-- `instruction` is what the answers carry instead of the label, so it must stand alone for an
-  agent that has never seen this conversation: name the repo, branch and files, and the action.
-  Not "Move to its own small branch", but "In D:\repo (branch X), move the uncommitted 4-line
-  SAMPLE_TARGET fix in packages/sync-tool/src/import-sample.mjs to its own small branch off
-  develop and open a PR."
-- `leaveAsIs` restates the situation in one line; the answers say "Leave as is — take no action
-  on: <leaveAsIs>".
-- When `Leave as is` is the recommendation, set `leaveAsIsRecommended` to the paragraph that
-  says why, and mark no option `recommended`.
-- `codeComment: true` adds the `Leave comment` checkbox, for items that have code to anchor to.
-- `date` defaults to the day the page is built.
-- The last question is the next step, written like any other.
+`--name` takes lowercase letters, digits and hyphens. The form's heading shows the worktree's
+branch; pass `--topic "<a few words>"` when the form is about something else.
 
-The answers start with "Decisions from a decider form" and the about, date and url lines. Each
-question follows with its chosen instruction, or `Other: <notes>`, or "No decision yet — ask again
-later about: <title>"; notes follow as `Notes: <text>`.
+**In an Orca chat** (the script can tell), it prints a line that starts `::orca-visual{`. Put
+that line in your reply, on a line of its own and outside any code block, under one or two
+sentences that say what the form asks. Then end your turn. The developer's answers arrive in the
+chat by themselves as a message whose subject is "Decider answers (<short-name>)", perhaps hours
+later. Where the script says that nothing is listening for the answers (today, any system other
+than Windows), the developer pastes them into the chat.
 
-### Where it goes
+**Anywhere else**, the script opens the form as a page in the developer's browser and waits. Start
+it in the background. It prints the answers between `=== DECIDER ANSWERS (<short-name>) ===` and
+`=== END DECIDER ANSWERS ===` lines and exits,
+which wakes the session.
 
-**Who needs to read it** decides (see `../dev-process-artifacts.md`):
+**For a link that leaves the session** (a YouTrack card, a PR, a teammate), build the page with
+`node <this folder>/build-form.mjs <form.json> <page.html>` after putting the page's future
+address in the form's `url`, and publish it as `../dev-process-artifacts.md` says. Check that the
+address answers 200 before you post it. That page has no Send: its Copy answers button gives the
+reader the answers to paste wherever the work continues.
 
-- **Only the developer in this session (the usual case):** serve it on this machine. In the
-  background, from the session's worktree, start
-  `node <this folder>/claude-decider.mjs --name <form-name> <form.json>`. It opens the page,
-  prints the answers when the user presses Send to Claude, and exits, so the session wakes as soon
-  as they do. The bar across the top shows the worktree's branch; pass
-  `--topic "<a few words>"` when the form is about something else. The page posts its answers as
-  plain text to `window.DECIDER_ENDPOINT`, which whoever serves the page sets: the dashboard
-  service when one runs on the machine, which also lists the form on the dashboard beside its card
-  until it is answered, and otherwise the script itself.
-- **A subscriber-only link the developer can open anywhere:** run
-  `node <this folder>/build-form.mjs <form.json> <page.html>` and publish the page with the
-  Artifact tool, with `capabilities: {"comments": {}}` so that Send to Claude posts a comment that
-  reaches this session. Publish once, put the `claude.ai/artifact/…` URL in the JSON's `url`,
-  rebuild, and publish again to the same path. Never use `location.href` for it: inside an
-  Artifact that is a sandbox address no agent can open.
-- **A link that leaves this session** (a YouTrack card, a PR, a teammate or another agent):
-  build the page the same way and publish it to the public **`dev-process-artifacts`** repo,
-  whose GitHub Pages URL you choose, so put it in `url` before building. Check that the URL
-  returns 200 before posting it. There, Send to Claude hides itself and Copy answers is the way
-  back.
+## Acting on the answers
 
-## Publishing & chat etiquette
+The answers come as text between `[[bloom-decider <id>]]` and `[[end bloom-decider]]`, whether
+they arrived by themselves, were pasted, or were printed by the script. An answer in the
+developer's own words in the chat counts the same. Start your reply by repeating what was
+picked, one line per question, since in a chat the answers are not shown as a message of the
+developer's.
 
-- After publishing an Anthropic Artifact, confirm with `ArtifactComments` `watch` that it lists
-  the page as connected with auto-replies armed; without that, Send to Claude posts a comment
-  that never wakes this session.
-- After publishing, **open the page in the user's default browser** (Windows:
-  `Start-Process '<url>'`; macOS: `open <url>`; Linux: `xdg-open <url>`). A served form opens
-  itself.
-- In the chat summary, print the artifact URL as a **bare plain-text URL, never a markdown
-  link** — terminals render `[label](url)` with the URL hidden and uncopyable.
-- A `dev-process-artifacts` Pages URL is public and first-party, live ~1 min after the push; the
-  githack URL (same path) is live instantly but is a third-party proxy that has served 403s for
-  hours at a stretch. Check the one you post returns 200. An Anthropic Artifact is private with no
-  public toggle; the user can share it from its share menu, but only to fellow subscribers.
+The answers carry the authority of the request that produced the form, so act on them without
+asking again. For each question:
 
-## Processing the answers
+- **`Do:`** is the picked option's instruction. Carry it out.
+- **`Other:`** and **`Notes:`** are the developer's instructions. Follow them.
+- **`Leave as is`**: change nothing about it.
+- **`Discuss this first`**: change nothing about it, finish what the other answers ask, then
+  take it up with the developer in the chat, one question at a time.
+- **`No decision yet`**: the developer sent before answering it. Act on the rest, then ask it
+  again in a new decider that holds only the questions still open, with the reminder brought up
+  to date.
+- **"Also record this decision as a code comment"**: add the comment near the code, as a
+  constraint in the present tense, in the repository's normal commit flow.
 
-On a served form, `claude-decider.mjs` prints the answers between `=== DECIDER ANSWERS ===`
-lines and exits, and the background task's notification wakes this session; read its output.
+A form is finished once it is sent: its picks lock. When the developer changes their mind, they
+say so in the chat, and that message replaces the answer.
 
-On an Artifact, a Send to Claude press posts the block as a comment, the platform posts an automatic reply in
-that thread (it answers but changes nothing), and this session gets a notification naming the
-thread. Read the thread with `ArtifactComments` and treat the user's comment as the pasted
-block. Act on it, then `resolve` the thread without posting another reply. End your turn after
-publishing the form, so the session is idle when the notification comes.
+A form shown in a chat keeps a watcher listening for its answers, and the developer's dashboard
+shows the chat as waiting, until the watcher has delivered them. So when the answers reached you
+any other way (typed or pasted in the chat), or you replace the form with a newer one, tell the
+watcher that the form is settled: `node <this folder>/claude-decider.mjs --settled <id>`, with the
+id that the script printed when it showed the form.
 
-When the user pastes the copy-back block, sends it, or answers informally, that answer carries the
-same authorization as the request that produced the form — execute the chosen options without
-re-asking. `Leave comment` ticked → also add the code comment near the relevant code, in the
-repo's normal commit flow. `Other:` text and notes are instructions — follow them; where they
-amount to a chosen fix, treat them as one. If an answer contradicts something discovered
-since the form was built, surface the contradiction instead of silently proceeding.
+When an answer contradicts something that you learned after you built the form, say so before
+you act on it.

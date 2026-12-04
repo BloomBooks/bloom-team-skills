@@ -9,8 +9,8 @@ The Anthropic **Artifact** tool does not give us that: those pages are private a
 only by the developer who created them (SIL Global subscribers). There is no public toggle.
 So for anything that must leave the session, commit it to a public repo and serve it publicly.
 
-There is nothing special about these artifacts — a decider is just self-contained HTML plus a
-little clipboard JS. Hosting it is "commit a file, push, use the URL."
+There is nothing special about these artifacts: the decider page that `decider/build-form.mjs`
+writes is one self-contained HTML file. Hosting it is "commit a file, push, use the URL."
 
 ## The repo
 
@@ -89,9 +89,11 @@ ignores it.
 Make names collision-proof and self-describing — include the source repo and the branch/PR/id
 so files from different products never clash:
 
-- Decider / preflight report: `deciders/<sourceRepo>-<branch>.html` (a stable name per branch
+- Preflight report: `deciders/<sourceRepo>-<branch>.html` (a stable name per branch
   means re-running preflight republishes to the **same URL** — good, one link per branch), or
   `deciders/BL-<id>-<yyyymmdd-hhmm>.html` when you want a distinct URL per run.
+- Decider page for a branch's open decisions, when they go on a card:
+  `deciders/<sourceRepo>-<branch>-decisions.html`, stable per branch in the same way.
 - PR screenshot: `pr-screenshots/<sourceRepo>-<pr#>-<slug>.png`.
 
 **Lower-case the whole file name** — every path segment, `<sourceRepo>` included
@@ -112,8 +114,8 @@ loser after checking no card links to it.
 ## Publishing (the agent already has `git` + `gh`)
 
 Both URLs are **deterministic** — you pick the path — so unlike the Anthropic Artifact flow
-there is no publish-then-patch chicken-and-egg: bake the final URL into the page (and into a
-copy-back header) *before* you push.
+there is no publish-then-patch chicken-and-egg: bake the final URL into the page (for a decider,
+into the form's `url`) *before* you push.
 
 ```bash
 DPA="$(dirname "$SCRATCH")/dev-process-artifacts"   # any working dir; a persistent clone is fine
@@ -124,7 +126,7 @@ cp "<local-report>.html" "$DPA/deciders/<name>.html"
 git -C "$DPA" add "deciders/<name>.html"
 git -C "$DPA" commit -m "Add <name> report for <sourceRepo> <branch/PR>"
 git -C "$DPA" push
-# Default (bake this into the page/copy-back before pushing; live ~1 min after the push):
+# Default (bake this into the page before pushing; live ~1 min after the push):
 #   https://bloombooks.github.io/dev-process-artifacts/deciders/<name>.html
 # Instant alternative (same path, no deploy wait, third-party proxy):
 #   https://raw.githack.com/BloomBooks/dev-process-artifacts/main/deciders/<name>.html
@@ -181,7 +183,8 @@ Notes:
   deploy, or when Pages hasn't come up inside the ~2 minute bound above — and verify it returns
   200 first, either way. A verified githack link beats a Pages link that isn't serving yet.
 - **Anthropic Artifact tool** — fine when only the in-session developer needs to see it and a
-  subscriber-only link is acceptable (a quick interactive decider you'll act on immediately).
+  subscriber-only link is acceptable. A decider for the developer in this session is asked with
+  the `decider` skill's `claude-decider.mjs`, not published at all.
 
 ## Privacy — this repo is public
 
@@ -190,8 +193,8 @@ so a decider's root-cause analysis or a PR screenshot exposes nothing new. (gith
 `x-robots-tag: none` so its URLs aren't search-indexed, but the underlying GitHub repo still
 is — don't rely on obscurity.) **Never** publish genuine secrets (tokens, keys, customer
 data). If a specific artifact must stay private, attach it to the YouTrack card instead
-(access-controlled) and accept that a human opens the downloaded file locally — the copy-back
-button still works from `file://`.
+(access-controlled) and accept that a human opens the downloaded file locally — a decider
+page's Copy answers button still works from `file://`.
 
 ## Housekeeping
 

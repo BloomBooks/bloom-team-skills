@@ -35,7 +35,7 @@ test("a script is main when run by its own path or through a link to its folder,
 test("decider's build-form.mjs, run through a link to the decider folder, writes its page", (t) => {
   const { dir, linked } = linkInTempDir(t, path.join(import.meta.dirname, "decider"));
   const form = path.join(dir, "form.json");
-  fs.writeFileSync(form, JSON.stringify({ about: "is-main test", questions: [{ title: "Q", leaveAsIs: "stays", leaveAsIsRecommended: true }] }));
+  fs.writeFileSync(form, JSON.stringify({ about: "is-main test", questions: [{ question: "Q?", context: "It is as it is.", leaveAsIs: "stays", leaveAsIsRecommended: "Nothing asks for a change." }] }));
   const page = path.join(dir, "page.html");
   run(path.join(linked, "build-form.mjs"), form, page);
   assert.match(fs.readFileSync(page, "utf8"), /is-main test/);

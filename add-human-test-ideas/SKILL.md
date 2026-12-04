@@ -310,7 +310,7 @@ without the deliberation:
 > - If a collection name ends with a space, Bloom quietly drops the space. That's intentional;
 >   no need to report it.
 
-This is also how a refresh earns its keep: when the developer answers a preflight report with
+This is also how a refresh earns its keep: when the developer answers preflight's decisions with
 "leave as is" on something a tester could hit, that answer belongs here on the next update. Don't
 list decisions the tester can't observe — internal design choices are not their business.
 

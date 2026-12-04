@@ -3,8 +3,8 @@ name: process-sentry-issues
 description: '"ProcessSentryIssues N" — pick off the top N unprocessed Sentry issues for the
   project of the repo you are running in: triage each, create an attributed YouTrack card on
   the current Kanban board, fix fixable ones on their own branch and run preflight, then land
-  every card in Ready For Work — with a clean draft PR, or a self-contained decider artifact
-  for whatever still needs a human. Use when asked to "process sentry issues",
+  every card in Ready For Work — with a clean draft PR, or a public decider page for whatever
+  still needs a human. Use when asked to "process sentry issues",
   "ProcessSentryIssues", or "pick off N sentry bugs".'
 argument-hint: "N — how many of the top Sentry issues to pick off (default 5)"
 ---
@@ -143,8 +143,10 @@ archive; say in the note that it should be un-archived if it recurs).
    comments on public methods, tests where they'd catch a regression. If the "fix" is a
    Sentry filter, scope it tightly (specific exception type + mechanism + message), and put a
    comment in the code naming the Sentry short id(s) so future readers know why it exists.
-4. Run the **`preflight`** skill on the branch (default light review level). This produces a
-   tested, pushed draft PR and its report — it does **not** promote the PR or the card.
+4. Run the **`preflight`** skill on the branch (default light review level), and tell it that
+   its decisions go on the tracker card: it saves its decider form JSON rather than asking. This
+   produces a tested, pushed draft PR and its report — it does **not** promote the PR or the
+   card.
 
 ### 2e. After preflight — land the card in Ready For Work
 
@@ -170,20 +172,21 @@ any earlier card that has only one of the two — backfill the missing link).
 - Leave the PR as a draft. (No `gh pr ready`, no board promotion.)
 
 **Needs a human** (decision items remain, a reviewer timed out, or the fix stalled):
-1. Preflight already produced its report artifact with decision controls and a copy-back
-   block (per the `decider` spec). Because this link goes on a YouTrack card for a human or
-   another agent to open, it **must be publicly readable** — publish the report to the
-   **`dev-process-artifacts`** repo and use its Pages URL (see `../dev-process-artifacts.md`),
-   not a subscriber-only Anthropic Artifact. Verify the copy-back block is **fully self-contained for
-   a zero-context agent in a fresh session** — its header must name: the repo (`owner/name`),
-   the branch, the PR URL, the YouTrack id, the public artifact URL, and explicit resume
-   instructions, e.g. "In a clone of `<owner/name>`, create a worktree for branch `<branch>`
+1. Publish the preflight report to **`dev-process-artifacts`** and link it on the card, as on
+   the clean path (the pairing rule above).
+2. When preflight saved a decider form, turn it into a public page, as the `decider` skill's "For a link
+   that leaves the session" says, at `deciders/<sourceRepo>-<branch>-decisions.html` in
+   **`dev-process-artifacts`** (see `../dev-process-artifacts.md`), because the link goes on a
+   YouTrack card for a human or another agent to open. The answers that the page's Copy answers
+   button gives must be **fully self-contained for a zero-context agent in a fresh session**.
+   So, before building the page, check the form: its `about` names the repo (`owner/name`), the
+   branch, the PR URL and the YouTrack id, and each option's `instruction` starts with how to
+   resume, e.g. "In a clone of `<owner/name>`, create a worktree for branch `<branch>`
    (`git fetch origin && git worktree add <your worktrees folder>/<branch> <branch>`), read
-   PR #<n> and BL-<n>, then apply the decisions below." If the artifact's block lacks any of
-   that, regenerate/patch it.
-2. YouTrack: comment (attributed) with the public artifact URL and a one-line "what's blocked
-   on a human decision".
-3. Leave the PR draft. Personal board (if available): the "needs response" state.
+   PR #<n> and BL-<n>, then …". Add whatever is missing.
+3. YouTrack: comment (attributed) with the decider page's URL, when there is one, and a
+   one-line "what's blocked on a human decision".
+4. Leave the PR draft. Personal board (if available): the "needs response" state.
 
 ## Step 3 — Report
 

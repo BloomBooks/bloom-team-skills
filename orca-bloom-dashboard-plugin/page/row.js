@@ -80,13 +80,24 @@ function orcaButton(d) {
 function folderButton(d) {
   return serviceButton(d.actions.vscode, { action: "vscode", path: d.worktree }, "orca wt", d.worktree, "vscode:" + d.worktree);
 }
+// A decider shown in a chat ({ id, place }) has no page. Its button asks the service to bring the
+// chat's worktree forward in Orca, and the service's answer, shown as the page's note, names the
+// chat. The button's tooltip says where the chat is ("In the chat '...' of ...").
+function deciderButton(dec, cls, text) {
+  return action(cls, dec.place || "", text, async () => {
+    const answer = await act({ action: "show-decider", id: dec.id, front: FRONT });
+    if (answer?.message) showNote(answer.message);
+  }, "decider:" + dec.id);
+}
 // "Claude has a question" or "Needs your decision", above the steps. The first opens the
-// worktree's terminal; the second opens the decider form or the report that holds the decisions.
+// worktree's terminal; the second opens the decider form or the report that holds the decisions,
+// or for a decider shown in a chat, shows that chat's worktree.
 function badgeOf(d) {
   if (!d.badge) return null;
   const cls = "chip " + d.badge.kind + " process-badge";
   let e;
   if (d.badge.url) { e = link(d.badge.url, d.badge.text); e.className = cls + " pill-link"; }
+  else if (d.badge.decider) e = deciderButton(d.badge.decider, cls + " pill-link", d.badge.text);
   else if (d.worktree) e = serviceButton(d.actions.open, bodyOf(d, "open"), cls + " pill-link", d.badge.text, "badge:" + d.worktree);
   else e = el("span", { class: cls }, d.badge.text);
   return withIcon(e, d.badge.kind === "asking" ? "question" : "alert");

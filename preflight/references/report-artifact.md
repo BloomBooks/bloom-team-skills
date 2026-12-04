@@ -1,8 +1,8 @@
 # Preflight report artifact — design & behavior spec
 
 Read this when building the Phase 5 report artifact. It defines the page's design, content
-blocks, decision-item controls, and copy-back behavior. Load the `artifact-design` skill first,
-then write the page content to a file and publish it.
+blocks, and the list of open decisions. Load the `artifact-design` skill first, then write the
+page content to a file and publish it.
 
 Note on the file itself: when publishing to the public repo the page is served as-is (by GitHub
 Pages or githack), so write a **complete HTML document** — `<!doctype html>`, `<head>` with a `<title>`, and
@@ -52,8 +52,8 @@ it and republish to the *same* path so the card's link stays valid.
   link webfonts — the artifact CSP blocks them). If the project has its own design system,
   follow it.
 - **Two columns on wide screens:** the report (the PR narrative, gate table, what-changed,
-  reviewer outcomes, worth-knowing) on the left and the interactive decisions on the right;
-  collapse to one column when narrow.
+  reviewer outcomes, worth-knowing) on the left and the open decisions on the right; collapse to
+  one column when narrow.
 - **Put `min-width: 0` on the two grid children.** A grid item's automatic minimum size is its
   *content's* size, so one wide table cell expands its column until the whole page scrolls
   sideways — which pushes the entire decisions column off-screen, i.e. the user never sees the
@@ -66,14 +66,12 @@ it and republish to the *same* path so the card's link stays valid.
   sentence is the usual cause of the sideways-scroll above.
 - **Plain headings — no decorative eyebrows/kickers or numbered section labels** ("Section 1",
   "Over to you", etc.). Just the heading text.
-- **No instructional preamble** telling the user how the controls work — the questions and
-  buttons speak for themselves.
 
 ## Content blocks
 
 The page has, in this order down the left column: **what this PR is about**, the quality gate,
 what changed this run, reviewer outcomes, and (only if it earns a place) worth-knowing. The
-right column is the decision items and the copy-back.
+right column is the open decisions.
 
 (The numbers below are this spec's ordering, not heading text — the page's headings stay plain,
 per Visual style.)
@@ -218,36 +216,27 @@ accurate. **Every `<a>` must open in a new tab** (`target="_blank" rel="noopener
 
 Links are how the report stays short: a link to a thread replaces a paragraph retelling it.
 
-## Decision items and the copy-back
+## Open decisions
 
-The decision items and the copy-back card follow the **`decider` skill's spec exactly** — its
-"Writing the decision items" (zero-context prose, the option order ending `Leave as is` then
-`Other:`, the fix-complexity footnotes, the `Leave comment` checkbox, a notes box on every item,
-a closing "next step" question), its `data-q` / `data-instruction` serialization, and its
-copy-back card with the clipboard ladder. Read that skill; do not restate it here.
+The right column lists each question of the decider form that preflight writes at the end of the
+run (SKILL.md, "Asking the open decisions"), as text to read, from that form's JSON: the question,
+its context, and its options, each with its `why`, its risk and its estimated lines of code, the
+recommended one marked as recommended. A question with a `leaveAsIs` lists that too, as "Leave as
+is: <what stays as it is>". Above the list, one sentence says where the decisions are answered:
+in the developer's Claude chat, or, outside Orca, on the browser page that preflight opened, or,
+when another skill puts them on the tracker card (SKILL.md, "Asking the open decisions"), on the
+decider page that the card links. The page has nothing to fill in.
 
-**The copy-back has a Send to Claude button beside Copy**, as the decider's form does, so the
-developer can answer without pasting anything:
+**The dashboard counts the decisions from this list, so mark each one.** The developer's
+dashboard reads the published report and counts the elements that have a `data-decision`
+attribute (`countDecisions` in `orca-bloom-dashboard-plugin/server/row-facts.mjs`); while that
+count is above zero and the code has not moved, the card shows as waiting on the developer's
+decisions. So the element that holds each listed question has `data-decision`
+(`<section data-decision>`), exactly one per question, and nothing else on the page has that
+attribute. A report with no open decisions has none.
 
-- The button posts the copy-back text as plain text to `window.DECIDER_ENDPOINT`, and hides
-  itself when the page has none. Copy the code for it from the decider's `form.html` (its "Send
-  to Claude" button and the `endpoint` branch of its click handler), so the two behave alike.
-- When the report has open decisions, also serve it on this machine with the decider's
-  `claude-decider.mjs <report.html>` (its "Where it goes"), started in the background from the
-  worktree, and end the turn. The server opens the page in the developer's browser with the
-  endpoint set; Send to Claude prints the answers and wakes this session. Open this local page
-  instead of the public URL (Publishing, "open the report ... exactly once").
-- The public copy, on GitHub Pages, has no endpoint, so there the button hides and Copy is the
-  way back.
-
-Two things are specific to the preflight report:
-
-- Only **open** questions belong here. A decision the user already made on an earlier run is
-  settled: it lives on the review thread, in a code comment, or in the test ideas, and it is not
-  re-asked or re-summarized (SKILL.md, "Processing the user's decisions"). The narrative card
-  carries the shared background about the PR, so an item need not restate that — but it must
-  still stand up on its own for someone who scrolled straight to the questions.
-- The `Leave comment` checkbox does **not** gate the PR-thread reply: for items that came from a
-  bot review thread, the reply-and-resolve on the thread happens regardless of the checkbox
-  (SKILL.md, "Processing the user's decisions"). Include FYIs that could plausibly trigger
-  action as items with the same controls.
+Only **open** questions belong here. A decision the user already made on an earlier run is
+settled: it lives on the review thread, in a code comment, or in the test ideas, and it is not
+re-asked or re-summarized (SKILL.md, "Processing the user's decisions"). The narrative card
+carries the shared background about the PR, so a question need not restate that, but its context
+must still stand up on its own for someone who scrolled straight to the questions.

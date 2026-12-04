@@ -46,6 +46,14 @@ test("reportOf finds the report link in a PR description, and countDecisions cou
   assert.equal(countDecisions("<label>Fix it</label><label> Leave as is </label><p>x</p><label>Leave as is</label>"), 2);
 });
 
+test("countDecisions counts the elements that a report marks as open decisions", () => {
+  assert.equal(countDecisions('<section data-decision><h3>Keep the guard?</h3><p>Leave as is: the guard stays</p></section><section class="q" data-decision="2"><h3>Second?</h3></section>'), 2);
+  assert.equal(countDecisions("<p>Nothing is waiting on you.</p>"), 0);
+  // Text that only mentions the attribute marks nothing.
+  assert.equal(countDecisions("<p>each question has data-decision on it</p><code>&lt;section data-decision&gt;</code>"), 0);
+  assert.equal(countDecisions('<section data-decisions="x"></section>'), 0);
+});
+
 // ---- the code since preflight --------------------------------------------------------------------
 
 test("only a report that preflight published is fetched, and a redirect is not followed", async () => {

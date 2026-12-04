@@ -320,6 +320,19 @@ decision", and gives the answers to the waiting process, which prints them for i
 are files, so one that waits through a restart of the service is still answered. With no service
 running, the decider serves its form itself.
 
+A decider shown inline in an Orca chat has no page here. The page in the chat cannot reach the
+service, so its Send button puts the answers block on the clipboard, and the watcher
+(`decider/watcher.mjs`, started by `claude-decider.mjs` with the session's environment) sends
+the block into the chat. The watcher registers the decider with `POST /decider` with no `html` and
+a `chat` of `{ orcaSession, title }`, keeps it alive by waiting on `GET /decider/<id>/wait` like a
+served form's process, and ends it with `POST /decider/<id>/done` when it has delivered the
+answers or stops waiting. So its card's row says "Needs your decision" and "Waiting for your
+answers" lists it, with the chat it is in ("In the chat '<title>' of <worktree>"). Orca has no
+command that shows one chat, so the decider's button (the `show-decider` action) brings the
+chat's worktree forward with `orca worktree activate`, which starts nothing, and the answer names
+the chat to open. A folder workspace cannot be activated from the CLI; then the answer only names
+the chat.
+
 ## The Orca plugin
 
 `orca-plugin.json` describes one plugin: the Bloom Dashboard button in the status bar, which also

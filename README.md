@@ -31,9 +31,9 @@ When you're done with a fix or feature, run `/preflight`. It will:
 
 ### The preflight report
 
-Preflight's final gift is a single report, auto-opened in your browser, that is easy to scan and interact with. Live examples: [Simple](https://claude.ai/code/artifact/cf50955d-f453-4be3-8dba-463441d83f22?org=0fe551b1-bdb7-47b7-8485-186bf7fec15e), [Complex](https://claude.ai/code/artifact/a9e185bf-3367-4933-ac22-e3ddbe60806a?org=0fe551b1-bdb7-47b7-8485-186bf7fec15e) (Sorry, Anthropic limits our artifacts to SIL Global subscribers — the screenshot below shows the gist).
+Preflight's final gift is a single report, auto-opened in your browser, that is easy to scan. Live examples: [Simple](https://claude.ai/code/artifact/cf50955d-f453-4be3-8dba-463441d83f22?org=0fe551b1-bdb7-47b7-8485-186bf7fec15e), [Complex](https://claude.ai/code/artifact/a9e185bf-3367-4933-ac22-e3ddbe60806a?org=0fe551b1-bdb7-47b7-8485-186bf7fec15e) (Sorry, Anthropic limits our artifacts to SIL Global subscribers — the screenshot below shows the gist).
 
-![A preflight report: header with status chips, a quality-gate table and "what changed" list on the left, and interactive decision items with a copy-back button on the right.](preflight/references/preflight-report-sample.png)
+![A preflight report: header with status chips, a quality-gate table and "what changed" list on the left, and the decision items on the right.](preflight/references/preflight-report-sample.png)
 
  It has these parts:
 - **Header** — a one-line summary of the run and a row of status chips (PR state — draft or ready for review, read live and corrected in place when `request-peer-review` un-drafts the PR or `merge-without-peer-review` merges it — mergeability, bots clean, how many items are waiting on you).
@@ -41,8 +41,7 @@ Preflight's final gift is a single report, auto-opened in your browser, that is 
 - **Quality gate** — a table of typecheck, lint, and merge-cleanliness, with **tests broken out one row per language/runner** (TS/vitest, C#/dotnet, …) so nothing looks silently skipped; each row shows pass / fail / N/A with detail.
 - **What changed this run** — deliberately brief: a few lines on what this run did to the branch (a run being one `/preflight`, usually several commits), plus links to the commits. Not a paragraph per commit.
 - **Reviewer outcomes** — one row per reviewer, **local review first** (labeled with the level that ran and what it found), then each remote bot, Devin, and CI. Every row is in a **terminal state** — "complete" with its findings, or "timed out after N min" — never "pending."
-- **Decision items** — the things that need you, each written for a reader with zero context: what the situation is, why it happens, and why it may or may not matter. Each offers ranked choices as radio buttons (recommended one pre-selected, with a fix-complexity note), an always-present `Leave as is` option with a `Leave comment` checkbox, an `Other:` free-text box, and a notes field.
-- **Copy-back** — one button that serializes every choice, note, and `Other:` answer into a plaintext block you paste straight back into the session for preflight to act on.
+- **Decision items** — the things that need you, each written for a reader with zero context: what the situation is, why it happens, and why it may or may not matter, with its options and the recommended one marked. The page lists them to read; preflight asks them with a `decider` form, in your Claude chat in Orca or on a browser page elsewhere, and acts on your answers.
 
 ## Other skills in this repo
 
@@ -63,7 +62,7 @@ Preflight's final gift is a single report, auto-opened in your browser, that is 
 | `papercut`                 | Log small dev/agent/tooling friction to a per-repo `PAPERCUTS.md` without derailing the task; trim mode triages the backlog.                                                            |
 | `add-human-test-ideas`     | Write the test ideas that need a human tester (nothing an automated test can check): leads with a plain-language explanation of how the feature works, then do-this-expect-that ideas, then the risky parts to watch. |
 | `write-manual-test`        | Write or rewrite a manual test case in Notion: exact steps, "Verify" checkboxes, a screenshot under every verification, and a prepared test book hosted on dev.bloomlibrary.org. |
-| `decider`                  | "Make a decider": present a batch of decisions as an interactive artifact — radios with a recommended pick, notes, `Other:`, and a copy-back block — instead of snap-judgment terminal questions. |
+| `decider`                  | "Make a decider": ask for decisions with one form that reminds you what the work is for and where it stands, then gives each question its context, its options with their risk and lines of code, and a recommended pick. In an Orca chat it shows in the reply and your answers come back to the session by themselves; elsewhere it opens in your browser. |
 | `interactive-dashboard`    | A live steering board for a long multi-agent run: every work item's state and log, drag-to-reorder priority, per-item pause, the workers' questions answered with a click, and a note box, all flowing back to the controlling agent through the page's database. |
 | `card-sorter`              | A local app for sorting a release board's YouTrack cards (stay, next release, Issues We'll Live With, close), with an analysis of each card; Synchronize pulls the board and pushes the confirmed decisions and card order back to YouTrack. |
 | `work-on-youtrack`         | `/work-on-youtrack BL-16627`, or "I want to work on issue BL16627": open the card's Orca worktree with Claude running in it, or create one (on the card's PR branch, or a new `<card>-<words>` branch whose words Claude suggests). The logic is in `work-on-youtrack.mjs`, so a browser extension can run it too. |

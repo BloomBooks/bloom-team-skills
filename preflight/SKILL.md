@@ -682,7 +682,7 @@ Everything is already committed in Phase 2; this phase only pushes and opens the
 - **In a stack, look for an open PR the stack replaced.** List the ticket's open PRs
   (`gh pr list --search "<TICKET>" --state open`). Any that is not in the stack is probably the
   single PR the work was split from, and a reviewer following an old card link will review it
-  instead of the stack. Do not close it yourself; put it at the top of the report as a decision,
+  instead of the stack. Do not close it yourself; make it the first decision item,
   naming the PR and the card comments that link to it. The tracker skill's stack guidance says
   how to retire it.
 - Record PR number & URL.
@@ -895,24 +895,34 @@ publishing the report (see "Report artifact" below; its public URL is stable per
 (`---`, with a blank line on each side) between the last reviewer section and that line, so the
 link doesn't read as part of the Notion Test Suite section. Do this **before ending
 the run**: decision items may be deferred to a different human who picks up the work later, and
-the report is where the decisions live. Do **not** post the report link to the tracker card; the
+the report is where the decisions are listed. Do **not** post the report link to the tracker card; the
 team keeps bot comments on cards to a minimum, and the card already links the PR. If the
 description has no preflight markers (a human wrote it), post the link once as a PR comment
 instead, prefixed with an identifier of which model you are; check the PR's comments for that
 URL first so a re-run doesn't post it twice.
 - **If decision items remain** → (via the board skill) a "needs response / ball in the user's
-court" state, and deliver the **decision report**.
+court" state, list them in the report, and ask them with the decider ("Asking the open
+decisions" below).
 - **If nothing remains** and the run is complete → (via the board skill) the user's **"ready for my own final review
 before handing to a colleague"** state; leave the PR **draft**; deliver the summary. Never
 request a teammate's review and never mark the PR ready.
 
-### Decision report format (one block per item)
+### Decision report format (one question per item)
+
+The decision report is the set of decision items that a run ends with: the report page lists
+them, and preflight asks them with a decider ("Asking the open decisions" below). Each decision
+item is one question of that decider (the `decider` skill gives the format). Its `context`
+carries, for an item that a reviewer raised:
 
 - **Source:** which bot/human + a link to the exact comment.
 - **Comment (verbatim):** the full text.
 - **Assessment:** preflight's read of it.
-- **Recommendations (ranked):** option 1 = recommended (with why), then alternatives.
 - **Already done:** anything preflight changed related to it, if applicable.
+
+Its options are the ranked recommendations, the recommended one first. An item about code has
+`codeComment: true`, and an item that came from a review thread has a `leaveAsIs`, since leaving
+the code as it is (with a reply on the thread) is a real choice there. An FYI that could
+plausibly lead the developer to act is a decision item too.
 
 ### Final summary (always)
 
@@ -944,16 +954,42 @@ publish it **once** — never through two targets, which yields two links and tw
 **Read `references/report-artifact.md` (in this skill's folder) now and follow it exactly** — it
 defines the publish target and steps (including the single URL to open in the browser and
 printing a bare URL), the visual style, the content blocks — including the **header links row,
-led by a link to the PR's own page** —
-the decision-item controls (`Leave as is` / `Leave comment` / `Other:` conventions), and the
-copy-back with its Copy and Send to Claude buttons.
+led by a link to the PR's own page** — and the list of open decisions.
+
+### Asking the open decisions
+
+When decision items remain, ask them with one decider. Write the form as the `decider` skill's
+"Writing it" says before building the report, which lists its questions; once the report is
+published, ask with the decider's `claude-decider.mjs` as its "Asking" says, with
+`--name preflight-<PR number>`. Its reminder:
+
+- **`goal`**: the narrative's Problem or Purpose, in one sentence, naming the card when there is
+  one.
+- **`steps`**: the card's journey in the words the developer's dashboard uses: `Code` and
+  `Preflight` done, `Your decisions` now, then `Your review`, `Request Peer Review` (or `Merge
+  without Peer Review` for a card tagged "Approved Plan") and `Peer review` next.
+- **`status`**: what the run found, in one or two sentences: the gates and reviewers that came
+  back clean, and what is left for the developer.
+- **`after`**: that preflight will carry out the answers (fixes, thread replies, the records in
+  "Processing the user's decisions" below) and, when an answer changes code, run again on the
+  result.
+
+The form's own `context` links the PR and the report. Each option's `instruction` names the
+repository, the branch and the PR, and for an item from a review thread, the thread's link.
+
+Run `claude-decider.mjs` before writing the final summary. In an Orca chat, the line that it
+prints goes at the end of the final summary; anywhere else, it runs in the background while the
+summary is written, and the turn ends with the summary.
+
+When preflight runs inside another skill that says where its decisions go
+(`process-sentry-issues` puts them on the tracker card), save the form JSON and hand it to that
+skill instead of asking.
 
 ## Processing the user's decisions (after the run)
 
-When the user answers the decision report — usually with its Send to Claude button, which wakes
-this session with the answers, sometimes by pasting the copy-back block or informally in chat —
-that answer carries the same authorization as the original `/preflight` invocation for the
-writes below. For each decided item:
+The answers come back as the `decider` skill's "Acting on the answers" describes, and preflight
+acts on them as it says there, including for `Discuss this first` and `No decision yet`. What is
+particular to preflight, for each decided item:
 
 - **A fix option was chosen** → implement it (then re-run preflight's gauntlet as usual — it's
 a new commit).
@@ -963,11 +999,9 @@ decision and the reasoning (in plain English, using the user's notes where given
 resolve it — per `devin-review`'s "Recording a developer decision" section, which has the
 mechanics. Every mirrored Devin Bug/Investigate flag must end with a documented outcome on
 the PR; "we chose not to act, because …" is a valid outcome, silence is not.
-- `**Leave comment` was ticked** → additionally record the decision as a **code comment in the
-repo** near the relevant code (this is what that checkbox means — a durable record in the
-source, not a PR comment; the PR-thread reply above happens regardless of the checkbox).
-Commit it with the normal conventions.
-- `**Other:` text or notes** → follow them; if they amount to a fix, treat as a chosen fix.
+- **The answers ask for a code comment** → the PR-thread reply above happens as well, since the
+code comment and the thread reply are records for different readers.
+- **`Other:` text or notes that amount to a fix** → treat them as a chosen fix.
 - **Leaving a behavior untested** → a test chosen: write it, as a chosen fix. No test: record the
 reason the developer picked or wrote, verbatim, as `untested by developer's decision: <behavior>:
 <reason>` on the `Test of the change:` line (or in the PR comment, for a human-written
@@ -978,7 +1012,7 @@ must not reappear as prose in the next report (see "What the report is for"). It
 more of:
 
 - the **review thread** it came from — replied to and resolved (above);
-- a **code comment** next to the code, when `Leave comment` was ticked, or whenever the reason
+- a **code comment** next to the code, when the answers ask for one, or whenever the reason
 would otherwise be invisible to the next person reading that code;
 - the **PR narrative**, when the decision changed what the PR does — so the next report's
 opening reflects it;

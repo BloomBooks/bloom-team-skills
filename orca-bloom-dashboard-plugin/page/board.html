@@ -269,13 +269,15 @@ function renderInReview(items) {
   ul.replaceChildren(...items.map(reviewItem));
   document.getElementById("in-review").hidden = !items.length;
 }
-// The decider forms that sessions wait on, oldest first; each opens its form.
+// The decider forms that sessions wait on, oldest first. A served form opens its page; a decider
+// shown in a chat has no page, so its line says which chat it is in, and its name shows that
+// chat's worktree in Orca (row.js, deciderButton).
 function renderDeciders(items) {
   const ul = document.getElementById("decider-list");
   ul.replaceChildren(...(items || []).map(d => el("li", { class: "fu-responded" },
     el("span", { class: "fu" }, "Needs your decision"),
-    el("span", { class: "title" }, link(d.url, d.topic || d.name)),
-    el("span", { class: "when" }, "asked " + agoText(d.createdAt)))));
+    el("span", { class: "title" }, d.url ? link(d.url, d.topic || d.name) : deciderButton(d, "step-link", d.topic || d.name)),
+    el("span", { class: "when" }, (d.place ? d.place + ", " : "") + "asked " + agoText(d.createdAt)))));
   document.getElementById("deciders").hidden = !ul.childNodes.length;
 }
 
