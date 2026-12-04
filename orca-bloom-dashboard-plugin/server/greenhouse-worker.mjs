@@ -16,6 +16,7 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { dataFile, readJsonFile, writeJsonFile, log, TRIAL } from "./env.mjs";
+import { withoutOrcaSession, orcaFailure } from "./orca-call.mjs";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { cleanSettings, withValues, plan, shutDownReason, hoursBegan, restBegan, restWindow, restNow, supervisorOf, workerShareBeside, workerGate, mayWorkBeforeUsage, workToTake, startDecision, startsInFlight, slept, workerWeekLeft } from "./greenhouse-worker-plan.mjs";
@@ -302,7 +303,18 @@ const WORKER_EFFORT = "medium";
 // An Orca call that has not answered in this long has failed, so that a hung orca.exe cannot stop the
 // service's ticks.
 const ORCA_TIMEOUT_MS = 60_000;
-const orcaJson = async args => JSON.parse((await execFileP(orcaExe(), [...args, "--json"], { windowsHide: true, timeout: ORCA_TIMEOUT_MS })).stdout).result;
+/** The result of the Orca call `args`. It runs without an Orca session's variables, whatever the
+ * service's own environment holds, and a call that fails throws orcaFailure()'s line. */
+async function orcaJson(args) {
+  let reply;
+  try {
+    reply = JSON.parse((await execFileP(orcaExe(), [...args, "--json"], { windowsHide: true, timeout: ORCA_TIMEOUT_MS, env: withoutOrcaSession(process.env) })).stdout);
+  } catch (error) {
+    throw new Error(orcaFailure(args, error));
+  }
+  if (reply.ok === false) throw new Error(orcaFailure(args, { stdout: JSON.stringify(reply) }));
+  return reply.result;
+}
 // The states of an automation's run after it has ended. Any other state is a run still under way.
 const RUN_ENDED = new Set(["completed", "failed", "cancelled", "canceled", "skipped_precheck", "error", "timed_out"]);
 
@@ -445,7 +457,7 @@ async function startIfMayWork(why) {
     lastReason = "";
     await startWorker(why);
   } catch (error) {
-    say(why, "starting the worker failed: " + String(error.stderr || error.message).trim());
+    say(why, "starting the worker failed: " + String(error.message).trim().split("\n")[0]);
   } finally {
     starting = false;
   }
