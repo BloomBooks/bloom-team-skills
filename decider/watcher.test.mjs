@@ -7,7 +7,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
 import readline from "node:readline";
-import { watch, serviceClient, parseArgs, eventQueue, sessionThere, clipboardReaderArgs } from "./watcher.mjs";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { watch, serviceClient, parseArgs, eventQueue, sessionThere, clipboardReaderArgs, watcherFiles, takeSettled } from "./watcher.mjs";
 import { blockStart, BLOCK_END } from "./decider-format.mjs";
 
 const MIN = 60_000, HOUR = 60 * MIN;
@@ -89,6 +92,36 @@ test("the watcher ends at its age limit", async () => {
   assert.equal(r.result.code, 3);
   assert.match(r.result.why, /72 hours/);
   assert.deepEqual(r.sent, []);
+});
+
+test("a form that the session settled ends the watcher at its next tick: exit 0, the service is told it no longer waits, and clipboard.ps1 gets no answer", async () => {
+  let looks = 0;
+  const r = await run([{ e: { tick: true }, at: 2000 }, { e: { tick: true }, at: 4000 }, { e: { text: block("plan-5d2e") } }],
+    { settled: () => ++looks === 2 });
+  assert.deepEqual({ code: r.result.code, replied: r.result.replied }, { code: 0, replied: false });
+  assert.deepEqual(r.calls, ["start", "end"]);
+  assert.deepEqual(r.replies, []);
+  assert.deepEqual(r.sent, []);
+  assert.ok(r.log.includes("ended: the session settled the form another way (exit 0)"), r.log.join("\n"));
+});
+
+test("the watcher's result says whether clipboard.ps1 was told restore or keep", async () => {
+  assert.equal((await run([{ e: { text: block("plan-5d2e") } }])).result.replied, true, "restore");
+  assert.equal((await run([{ e: { text: block("plan-5d2e") } }], { send: async () => { throw new Error("x"); } })).result.replied, true, "keep");
+  assert.equal((await run([{ e: { text: block("other-1") } }])).result.replied, false, "ignore only");
+  assert.equal((await run([{ e: { text: block("plan-5d2e") } }], { reply: async () => { throw new Error("EPIPE"); } })).result.replied, false, "a reply that did not get through");
+});
+
+test("takeSettled says true once for a settled file and takes it away", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "watcher-test-"));
+  try {
+    const a = watcherFiles("form-a1", tmp);
+    fs.mkdirSync(path.dirname(a.settled), { recursive: true });
+    fs.writeFileSync(a.settled, "1");
+    assert.equal(takeSettled(a.settled), true);
+    assert.equal(fs.existsSync(a.settled), false);
+    assert.equal(takeSettled(a.settled), false);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
 test("the watcher logs no clipboard text", async () => {
@@ -192,6 +225,30 @@ test("a service that refuses the decider is logged as a refusal, once, and asked
   assert.deepEqual(pauses, [60_000, 60_000, 60_000]);
 });
 
+test("end during a registration waits for it and ends the record that it makes; no registration starts after end", async () => {
+  let answerRegistration;
+  const { fetch, seen } = fakeFetch(async (m, p) => {
+    if (m === "POST" && p === "/decider") return new Promise(r => { answerRegistration = () => r([200, { ok: true, id: "d".repeat(24) }]); });
+    if (p.endsWith("/wait")) return new Promise(() => {});
+    return [200, { ok: true }];
+  });
+  const client = serviceClient({ origin: "http://127.0.0.1:1", key: "k", decider, fetch, pause: async () => {} });
+  client.start();
+  await new Promise(r => setTimeout(r, 5));
+  const ending = client.end(false);
+  answerRegistration();
+  await ending;
+  await new Promise(r => setTimeout(r, 5));
+  assert.deepEqual(seen.map(s => s.split(" ").slice(0, 2).join(" ")), ["POST /decider", `POST /decider/${"d".repeat(24)}/done`]);
+
+  const later = fakeFetch(async () => [200, { ok: true, id: "e".repeat(24) }]);
+  const ended = serviceClient({ origin: "http://127.0.0.1:1", key: "k", decider, fetch: later.fetch, pause: async () => {} });
+  await ended.end(false);
+  ended.start();
+  await new Promise(r => setTimeout(r, 5));
+  assert.deepEqual(later.seen, []);
+});
+
 test("with no service key, the client sends nothing", async () => {
   const { fetch, seen } = fakeFetch(async () => [200, {}]);
   const client = serviceClient({ origin: "http://127.0.0.1:1", key: null, decider, fetch });
@@ -237,6 +294,14 @@ test("clipboard.ps1 on the real clipboard: reports only its own form's answers, 
     "$d = New-Object System.Windows.Forms.DataObject; $d.SetText($t); " +
     (marked ? "$d.SetData('ExcludeClipboardContentFromMonitorProcessing', (New-Object IO.MemoryStream (,[byte[]](0,0,0,0)))); " : "") +
     "$c::SetDataObject($d, $true)", b64(t));
+  // A picture of `w` by `h` pixels with one red pixel at (5, 7), and what the clipboard's picture
+  // reads back as: "<width>x<height> <red>,<green>,<blue> of (5, 7)", or "" when it holds none.
+  const setPicture = (w = 37, h = 23) => ps(`Add-Type -AssemblyName System.Drawing; $b = New-Object System.Drawing.Bitmap ${w}, ${h}; $b.SetPixel(5, 7, [System.Drawing.Color]::FromArgb(255, 0, 0)); $c::SetImage($b)`);
+  const picture = () => ps("if ($c::ContainsImage()) { $i = $c::GetImage(); $p = $i.GetPixel(5, 7); '' + $i.Width + 'x' + $i.Height + ' ' + $p.R + ',' + $p.G + ',' + $p.B }").trim();
+  // A list of files (two that exist), and the list that the clipboard holds.
+  const fileList = [path.resolve("D:/bts-decider/decider/clipboard.ps1"), path.resolve("D:/bts-decider/decider/watcher.mjs")];
+  const setFiles = () => ps("$s = New-Object System.Collections.Specialized.StringCollection; " + fileList.map(f => `[void]$s.Add('${f}'); `).join("") + "$c::SetFileDropList($s)");
+  const files = () => ps("if ($c::ContainsFileDropList()) { $c::GetFileDropList() -join '|' }").trim().split("|").filter(Boolean);
   const wait = ms => new Promise(r => setTimeout(r, ms));
   const id = "trial-7f3a";
 
@@ -309,6 +374,48 @@ test("clipboard.ps1 on the real clipboard: reports only its own form's answers, 
     assert.equal(await r.exited, 0);
     assert.equal(text(), null, "the clipboard is cleared");
     assert.equal(isMarked(), false);
+    assert.deepEqual(r.lines.filter(l => l.startsWith("ERROR")), []);
+
+    // A block that is on the clipboard already when the script starts is reported; restore leaves
+    // the clipboard empty, since nothing was there before it.
+    setClip(block(id));
+    r = await reader(); children.push(r.child);
+    assert.equal(await r.answers(), block(id));
+    r.reply("restore");
+    assert.equal(await r.exited, 0);
+    assert.equal(text(), null);
+    assert.equal(picture(), "");
+
+    // A picture on the clipboard before the block is there again after restore, put back from its
+    // device-independent bitmap: Windows Forms reads it back as a picture of the same size, with
+    // the red pixel where it was.
+    setPicture();
+    assert.equal(picture(), "37x23 255,0,0");
+    r = await reader(); children.push(r.child);
+    setClip(block(id));
+    assert.equal(await r.answers(), block(id));
+    r.reply("restore");
+    assert.equal(await r.exited, 0);
+    assert.equal(picture(), "37x23 255,0,0");
+
+    // A picture of more than 16 MB (2600 by 2600 pixels) is not kept: restore empties the clipboard.
+    setPicture(2600, 2600);
+    r = await reader(); children.push(r.child);
+    setClip(block(id));
+    assert.equal(await r.answers(), block(id));
+    r.reply("restore");
+    assert.equal(await r.exited, 0);
+    assert.equal(picture(), "");
+    assert.equal(text(), null);
+
+    // So is a list of files.
+    setFiles();
+    r = await reader(); children.push(r.child);
+    setClip(block(id));
+    assert.equal(await r.answers(), block(id));
+    r.reply("restore");
+    assert.equal(await r.exited, 0);
+    assert.deepEqual(files(), fileList);
     assert.deepEqual(r.lines.filter(l => l.startsWith("ERROR")), []);
 
     // -ParentPid 0 watches no process and still reports the answers.

@@ -128,5 +128,11 @@ asking again. For each question:
 A form is finished once it is sent: its picks lock. When the developer changes their mind, they
 say so in the chat, and that message replaces the answer.
 
+A form shown in a chat keeps a watcher listening for its answers, and the developer's dashboard
+shows the chat as waiting, until the watcher has delivered them. So when the answers reached you
+any other way (typed or pasted in the chat), or you replace the form with a newer one, tell the
+watcher that the form is settled: `node <this folder>/claude-decider.mjs --settled <id>`, with the
+id that the script printed when it showed the form.
+
 When an answer contradicts something that you learned after you built the form, say so before
 you act on it.

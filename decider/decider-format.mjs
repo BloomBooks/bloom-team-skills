@@ -57,6 +57,8 @@
 export const RISK_LEVELS = ["low", "medium", "high"];
 export const EFFECTS = ["ready", "cancel"];
 export const STEP_STATES = ["done", "now", "next"];
+/** What a form's id and its name look like: lowercase letters, digits and hyphens. */
+export const FORM_ID = /^[a-z0-9][a-z0-9-]*$/;
 
 /** How many questions the Greenhouse lets one work item ask, and how many options each may have. */
 export const WORK_ITEM_LIMITS = { questions: 5, minOptions: 2, maxOptions: 4 };
@@ -105,7 +107,7 @@ export function deciderOr(d, { chat = false, workItem = false } = {}) {
   /** @type {Decider} */
   const out = {};
   for (const key of ["id", "about", "url", "date", "goal"]) if (whole && text(d[key])) out[key] = text(d[key]);
-  if (out.id && !/^[a-z0-9][a-z0-9-]*$/.test(out.id)) return refuse("`id` takes lowercase letters, digits and hyphens");
+  if (out.id && !FORM_ID.test(out.id)) return refuse("`id` takes lowercase letters, digits and hyphens");
   if (whole && d.steps !== undefined) {
     const steps = stepsOr(d.steps);
     if (typeof steps === "string") return refuse(steps);

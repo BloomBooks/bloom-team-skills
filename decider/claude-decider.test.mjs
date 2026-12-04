@@ -5,7 +5,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { parseArgs, inChat, pageFileName, visualTitle, showInChat, servedPage } from "./claude-decider.mjs";
+import { parseArgs, inChat, pageFileName, visualTitle, showInChat, servedPage, settle } from "./claude-decider.mjs";
+import { watcherFiles, takeSettled, TICK_MS } from "./watcher.mjs";
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "claude-decider-test-"));
 test.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
@@ -39,6 +40,37 @@ test("parseArgs takes --browser, and says what is wrong for each kind of mistake
   assert.match(parseArgs(["--name", "plan", "f.json", "--wat"]), /unknown option --wat/);
 });
 
+test("--settled takes a form's id and nothing else", () => {
+  assert.deepEqual(parseArgs(["--settled", "plan-5d2e"]), { settled: "plan-5d2e" });
+  assert.match(parseArgs(["--settled"]), /--settled takes the form's id/);
+  assert.match(parseArgs(["--settled", "../x"]), /--settled takes the form's id/);
+  assert.match(parseArgs(["--settled", "a", "--name", "plan"]), /nothing else/);
+});
+
+test("settling one form stops only that form's watcher, and leaves no file behind", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "settle-test-"));
+  try {
+    const a = watcherFiles("form-a1", tmp), b = watcherFiles("form-b2", tmp);
+    const looked = { a: [], b: [] };
+    // Stands in for the two watchers' ticks: each takes only its own form's file.
+    const pause = async () => { looked.a.push(takeSettled(a.settled)); looked.b.push(takeSettled(b.settled)); };
+    assert.equal(await settle("form-a1", { tmp, pause }), "DECIDER_SETTLED form-a1: its watcher stopped listening");
+    assert.deepEqual(looked, { a: [true], b: [false] });
+    assert.equal(fs.existsSync(a.settled) || fs.existsSync(b.settled), false);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test("settling a form that no watcher takes within one and a half ticks says nothing was listening, and removes the file", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "settle-test-"));
+  try {
+    let waited = 0;
+    const said = await settle("form-c3", { tmp, pause: async ms => { waited += ms; } });
+    assert.equal(said, "DECIDER_SETTLED form-c3: nothing was listening for this form");
+    assert.equal(waited, TICK_MS * 1.5);
+    assert.equal(fs.existsSync(watcherFiles("form-c3", tmp).settled), false);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
 test("a form's own id, of any length, names the page and the watcher's log as it is", () => {
   const s = stubs("release-plan-6-5-1a2b3c4d");
   const r = showInChat({ form: { questions: [] }, name: "plan", topic: "t", scratchDir: scratch, platform: "win32", tmp: "T", ...s });
@@ -68,6 +100,8 @@ test("in a chat on Windows: the page is written for a watcher, the watcher start
   assert.deepEqual(s.calls.watcher, [["--id", "plan-5d2e", "--name", "plan", "--topic", "BL-1-x", "--log", path.join("T", "bloom-decider", "watcher-plan-5d2e.log")]]);
   assert.equal(r.out[0], "DECIDER_INLINE file=decider-plan-plan-5d2e.html id=plan-5d2e watcher=listening");
   assert.ok(r.out.includes('::orca-visual{file="decider-plan-plan-5d2e.html" title="Decisions: BL-1-x"}'));
+  const settleLine = r.out.find(l => l.includes("--settled"));
+  assert.match(settleLine, /^If the answers reach you any other way \(typed or pasted in this chat\), or you replace this form with a newer one, run `node ".*claude-decider\.mjs" --settled plan-5d2e` so that its watcher stops\.$/);
   assert.ok(r.out.some(l => l.includes("subject is 'Decider answers (plan)'")));
 });
 

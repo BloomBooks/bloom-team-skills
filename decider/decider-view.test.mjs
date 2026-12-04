@@ -189,6 +189,12 @@ test("every link opens in a new tab, and a link that is not http, https or mailt
   assert.doesNotMatch(own, /_self|data:/);
 });
 
+test("the default Markdown draws a link whose label is code, and leaves link syntax inside a code span as code", () => {
+  assert.equal(basicMarkdown("See [`FixThing`](https://github.com/x/y/pull/17) and [the **card**](https://example.org/c)."),
+    '<p>See <a href="https://github.com/x/y/pull/17"><code>FixThing</code></a> and <a href="https://example.org/c">the <strong>card</strong></a>.</p>');
+  assert.equal(basicMarkdown("Write `[label](url)` for a link."), "<p>Write <code>[label](url)</code> for a link.</p>");
+});
+
 test("the default Markdown keeps paragraphs and code spans", () => {
   assert.equal(markdownWith()("One `x`.\n\nTwo."), "<p>One <code>x</code>.</p><p>Two.</p>");
 });

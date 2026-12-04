@@ -66,15 +66,21 @@ const RISK_STEPS = { low: 1, medium: 2, high: 3 };
 
 /**
  * Markdown to HTML with no renderer at hand: paragraphs, `code` spans, **bold** and
- * [links](https://…). Everything else stays as escaped text.
+ * [links](https://…), whose label may hold code and bold. Everything else stays as escaped text.
  */
 export function basicMarkdown(markdown) {
+  // Code spans and bold, in text that holds no link.
+  const plain = text => text.split(/(`[^`]+`)/).map((part, n) => n % 2
+    ? "<code>" + escapeHtml(part.slice(1, -1)) + "</code>"
+    : escapeHtml(part).replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")).join("");
+  // A paragraph is cut at its links and its code spans, whichever starts first, so that a link
+  // whose label is code is a link, and link syntax inside a code span stays code.
+  const LINK = /^\[([^\]]+)\]\(([^)\s]+)\)$/;
   return String(markdown ?? "").split(/\n\s*\n/).filter(p => p.trim()).map(p =>
-    "<p>" + p.trim().split(/(`[^`]+`)/).map((part, n) => n % 2
-      ? "<code>" + escapeHtml(part.slice(1, -1)) + "</code>"
-      : escapeHtml(part)
-        .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-        .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, '<a href="$2">$1</a>')).join("") + "</p>").join("");
+    "<p>" + p.trim().split(/(\[[^\]]+\]\([^)\s]+\)|`[^`]+`)/).map(part => {
+      const link = LINK.exec(part);
+      return link ? `<a href="${escapeHtml(link[2])}">${plain(link[1])}</a>` : plain(part);
+    }).join("") + "</p>").join("");
 }
 
 // A character that stands in for "<" while a renderer runs, so that no tag the agent wrote reaches

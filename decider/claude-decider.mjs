@@ -10,6 +10,11 @@
 // and exits at once. The watcher sends the answers into the chat as a message, which wakes it.
 // Without a watcher, the developer pastes the answers into the chat.
 //
+//   node claude-decider.mjs --settled <id>
+//
+// tells the watcher of the form <id> that the session has the answers some other way (typed or
+// pasted in the chat), or replaced the form with a newer one, so that it stops (see watcher.mjs).
+//
 // Anywhere else, the page goes to the dashboard service on this machine when one runs
 // (orca-bloom-dashboard-plugin/server): the service serves it, lists it on the dashboard with the
 // other forms that wait, and hands the answers back here. With no service, this process serves the
@@ -33,15 +38,25 @@ import crypto from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import * as forms from "./build-form.mjs";
-import { serviceAddress } from "./watcher.mjs";
+import { serviceAddress, watcherFiles, TICK_MS } from "./watcher.mjs";
+import { FORM_ID } from "./decider-format.mjs";
 import { escapeHtml } from "./decider-view.mjs";
 import { isMain } from "../is-main.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-export const USAGE = 'usage: node claude-decider.mjs --name <form-name> <form.json> [--topic "<few words>"] [--no-open] [--timeout-min N] [--browser]';
+export const USAGE = 'usage: node claude-decider.mjs --name <form-name> <form.json> [--topic "<few words>"] [--no-open] [--timeout-min N] [--browser]\n   or: node claude-decider.mjs --settled <id>';
 
-/** The command line's options, or the reason it is wrong. The topic is checked later, once the branch is known. */
+/**
+ * The command line's options, or the reason it is wrong. The topic is checked later, once the
+ * branch is known. With --settled, only { settled: <id> }.
+ */
 export function parseArgs(argv) {
+  const at = argv.indexOf("--settled");
+  if (at >= 0) {
+    const id = argv[at + 1];
+    if (argv.length !== 2 || at !== 0) return "--settled takes the form's id and nothing else";
+    return id && FORM_ID.test(id) ? { settled: id } : "--settled takes the form's id: lowercase letters, digits and hyphens";
+  }
   const o = { formPath: null, name: null, topic: null, noOpen: false, timeoutMin: 115, browser: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -56,7 +71,7 @@ export function parseArgs(argv) {
   }
   if (!o.formPath) return "no form given: pass the path of the form's JSON";
   if (!o.name) return "--name is missing: a short name for the form";
-  if (!/^[a-z0-9][a-z0-9-]*$/.test(o.name)) return "--name takes lowercase letters, digits and hyphens";
+  if (!FORM_ID.test(o.name)) return "--name takes lowercase letters, digits and hyphens";
   if (!(o.timeoutMin > 0)) return "--timeout-min takes a number of minutes greater than 0";
   return o;
 }
@@ -70,9 +85,6 @@ export const pageFileName = (name, id) => `decider-${name}-${id}.html`.replace(/
 /** The title of the page in the chat: "Decisions: <topic>", at most 120 characters, with no `"`, `{`, `}` or backslash. */
 export const visualTitle = topic => ("Decisions: " + topic).replace(/["{}\\]/g, "").replace(/\s+/g, " ").trim().slice(0, 120);
 
-/** Where the watcher of the form `id` writes its log. */
-const watcherLog = (id, tmp = os.tmpdir()) => path.join(tmp, "bloom-decider", `watcher-${id}.log`);
-
 /**
  * Shows the decider in the chat: writes the page into `scratchDir`, starts the watcher when it can
  * run, and returns what to print and the exit code. A refusal is { code: 2, err }.
@@ -85,7 +97,7 @@ export function showInChat({ form, name, topic, scratchDir, platform = process.p
   const watcher = platform === "win32";
   const file = pageFileName(name, decider.id);
   fs.writeFileSync(path.join(scratchDir, file), buildPage(decider, { mode: "chat", watcher }));
-  const log = watcherLog(decider.id, tmp);
+  const { log } = watcherFiles(decider.id, tmp);
   if (watcher) startWatcher(["--id", decider.id, "--name", name, "--topic", topic, "--log", log]);
   const out = [
     `DECIDER_INLINE file=${file} id=${decider.id} watcher=${watcher ? "listening" : "none"}`,
@@ -95,8 +107,28 @@ export function showInChat({ form, name, topic, scratchDir, platform = process.p
       ? `End your turn after your reply. The developer's answers will arrive in this chat as a message whose subject is 'Decider answers (${name})'.`
       : "No watcher can run on this machine, so the page's Send button puts the answers on the clipboard and the developer will paste them into this chat. End your turn after your reply.",
   ];
-  if (watcher) out.push(`The watcher's log, for when the answers do not arrive: ${log}`);
+  if (watcher) out.push(
+    `If the answers reach you any other way (typed or pasted in this chat), or you replace this form with a newer one, run \`node "${path.join(HERE, "claude-decider.mjs")}" --settled ${decider.id}\` so that its watcher stops.`,
+    `The watcher's log, for when the answers do not arrive: ${log}`);
   return { code: 0, out };
+}
+
+/**
+ * Tells the watcher of the form `id` that the session settled the form: writes the form's settled
+ * file and waits for a watcher to take it away, which a watcher does at its next tick. A file that
+ * is still there after one and a half ticks has no watcher to take it: it is removed, and that is
+ * not an error. Returns the line to print.
+ */
+export async function settle(id, { tmp = os.tmpdir(), pause = ms => new Promise(r => setTimeout(r, ms)), waitMs = TICK_MS * 1.5 } = {}) {
+  const { settled } = watcherFiles(id, tmp);
+  fs.mkdirSync(path.dirname(settled), { recursive: true });
+  fs.writeFileSync(settled, String(Date.now()));
+  for (let waited = 0; waited < waitMs; waited += 250) {
+    await pause(250);
+    if (!fs.existsSync(settled)) return `DECIDER_SETTLED ${id}: its watcher stopped listening`;
+  }
+  fs.rmSync(settled, { force: true });
+  return `DECIDER_SETTLED ${id}: nothing was listening for this form`;
 }
 
 /** Starts watcher.mjs detached from this process and from the session's command, with its environment. */
@@ -246,6 +278,7 @@ async function serve({ page, name, topic, noOpen, timeoutMin }) {
 if (isMain(import.meta.url)) {
   const o = parseArgs(process.argv.slice(2));
   if (typeof o === "string") { console.error(o + "\n" + USAGE); process.exit(2); }
+  if (o.settled) { console.log(await settle(o.settled)); process.exit(0); }
   let topic = o.topic;
   if (!topic) {
     try {

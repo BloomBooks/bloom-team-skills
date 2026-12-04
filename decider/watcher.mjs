@@ -20,10 +20,18 @@
 // send that worked, so that the clipboard holds again what it held before; "keep" after one that
 // failed, so that the developer's paste still works.
 //
-// It ends by itself when it has sent the answers (exit 0), when the send failed (exit 1, with the
-// answers block left on the clipboard), and otherwise with exit 3: when its Orca session is gone,
-// after --max-hours (72 by default), or when clipboard.ps1 stops. Its log (--log) records what it
-// did and why it ended, and never any clipboard text.
+// The developer can also answer some other way, by typing or pasting in the chat, which the
+// watcher cannot see. Then the session runs `claude-decider.mjs --settled <id>`, which writes the
+// file watcherFiles(id).settled; the watcher looks for it every few seconds, takes it away, and
+// ends with exit 0 without touching the clipboard. A file that goes away therefore means that a
+// watcher took it, and one that stays means that nothing listens for the form. Each form has its
+// own file, so settling one form never stops the watcher of another.
+//
+// It ends by itself when it has sent the answers (exit 0), when the session settled the form
+// another way (exit 0), when the send failed (exit 1, with the answers block left on the
+// clipboard), and otherwise with exit 3: when its Orca session is gone, after --max-hours (72 by
+// default), or when clipboard.ps1 stops. Its log (--log) records what it did and why it ended, and
+// never any clipboard text.
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -31,7 +39,7 @@ import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
 import { fileURLToPath } from "node:url";
-import { answersIn, blockStart, BLOCK_END } from "./decider-format.mjs";
+import { answersIn, blockStart, BLOCK_END, FORM_ID } from "./decider-format.mjs";
 import { orca } from "../orca-worktrees.mjs";
 import { isMain } from "../is-main.mjs";
 
@@ -40,9 +48,31 @@ const HOUR = 3600e3;
 export const MAX_AGE_MS = 72 * HOUR;
 /** How often a watcher asks Orca whether its session is still there. */
 export const SESSION_CHECK_MS = 5 * 60_000;
-/** How often the watcher looks at its age and its session; the session check keeps its own pace. */
-const TICK_MS = 30_000;
+/**
+ * How often the watcher looks whether the session settled its form, and at its age; the session
+ * check keeps its own pace (SESSION_CHECK_MS).
+ */
+export const TICK_MS = 2000;
 const CLIPBOARD_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), "clipboard.ps1");
+
+/** The folder in the OS temp folder that holds the watchers' files and the answers they send. */
+const deciderTemp = (tmp = os.tmpdir()) => path.join(tmp, "bloom-decider");
+
+/**
+ * The files of the watcher of the form `id`, in the OS temp folder: its log, and the file by which
+ * the session settles the form (see the top of this file).
+ */
+export function watcherFiles(id, tmp = os.tmpdir()) {
+  const base = path.join(deciderTemp(tmp), "watcher-" + id);
+  return { log: base + ".log", settled: base + ".settled" };
+}
+
+/** Whether the session settled the form: the file `settledFile` is there. It takes the file away. */
+export function takeSettled(settledFile) {
+  if (!fs.existsSync(settledFile)) return false;
+  fs.rmSync(settledFile, { force: true });
+  return true;
+}
 
 /**
  * Waits for this form's answers and delivers them. Every effect comes in as an argument, so that
@@ -58,15 +88,17 @@ const CLIPBOARD_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)),
  * @param {(word: "restore" | "keep" | "ignore") => void | Promise<void>} o.reply Answers
  *   clipboard.ps1 about the text it reported (see clipboard.ps1).
  * @param {() => Promise<boolean>} o.sessionAlive Whether the watcher's Orca session is still there.
+ * @param {() => boolean} [o.settled] Whether the session settled the form another way (takeSettled).
  * @param {{ start?: () => void, end?: (delivered: boolean) => Promise<void> }} [o.service] The
  *   dashboard service; anything it throws is logged and changes nothing else.
  * @param {() => number} [o.now]
  * @param {number} [o.maxAgeMs]
  * @param {number} [o.sessionCheckMs]
  * @param {(line: string) => void} [o.log]
- * @returns {Promise<{ code: number, why: string }>}
+ * @returns {Promise<{ code: number, why: string, replied: boolean }>} `replied`: whether
+ *   clipboard.ps1 was told "restore" or "keep", after which it does its part and exits by itself.
  */
-export async function watch({ id, name, events, send, reply, sessionAlive, service = {}, now = Date.now, maxAgeMs = MAX_AGE_MS, sessionCheckMs = SESSION_CHECK_MS, log = () => {} }) {
+export async function watch({ id, name, events, send, reply, sessionAlive, settled = () => false, service = {}, now = Date.now, maxAgeMs = MAX_AGE_MS, sessionCheckMs = SESSION_CHECK_MS, log = () => {} }) {
   const startedAt = now();
   let checkedAt = startedAt;
   // A session counts as gone only when two checks in a row do not find it, since Orca knows a
@@ -76,14 +108,15 @@ export async function watch({ id, name, events, send, reply, sessionAlive, servi
     try { await service[what]?.(...args); }
     catch (e) { log(`could not tell the dashboard service (${what}): ${e.message}`); }
   };
+  let replied = false;
   const answer = async word => {
-    try { await reply(word); }
+    try { await reply(word); if (word === "restore" || word === "keep") replied = true; }
     catch (e) { log(`could not answer clipboard.ps1 (${word}): ${e.message}`); }
   };
-  const end = async (code, why) => {
-    log(`ended (exit ${code}): ${why}`);
-    await tell("end", code === 0);
-    return { code, why };
+  const end = async (code, why, delivered = code === 0) => {
+    log(`ended: ${why} (exit ${code})`);
+    await tell("end", delivered);
+    return { code, why, replied };
   };
 
   log(`started for the form ${id} ("${name}")`);
@@ -105,6 +138,10 @@ export async function watch({ id, name, events, send, reply, sessionAlive, servi
       return end(0, "the answers were delivered");
     }
     if (e.tick) {
+      let isSettled = false;
+      try { isSettled = settled(); }
+      catch (err) { log("could not look whether the session settled the form: " + err.message); }
+      if (isSettled) return end(0, "the session settled the form another way", false);
       const t = now();
       if (t - startedAt >= maxAgeMs) {
         const [n, unit] = maxAgeMs >= HOUR ? [Math.round(maxAgeMs / HOUR), "hour"] : [Math.max(1, Math.round(maxAgeMs / 60_000)), "minute"];
@@ -143,6 +180,8 @@ export function serviceAddress(env = process.env) {
 export function serviceClient({ origin, key, decider, fetch = globalThis.fetch, log = () => {}, pause = ms => new Promise(r => setTimeout(r, ms).unref?.()), now = Date.now }) {
   const headers = { "content-type": "application/json", "x-bloom-key": key || "" };
   let sid = null, stopped = false, said = "";
+  // The registration in flight, which `end` waits for, so that the record it makes is ended too.
+  let registering = null;
   const say = (state, line) => { if (said !== state) { said = state; log(line); } };
   async function register() {
     const r = await fetch(origin + "/decider", { method: "POST", headers, body: JSON.stringify(decider), signal: AbortSignal.timeout(4000) });
@@ -154,7 +193,11 @@ export function serviceClient({ origin, key, decider, fetch = globalThis.fetch, 
   async function keepAlive() {
     while (!stopped) {
       try {
-        if (!sid) await register();
+        if (!sid) {
+          registering = register();
+          try { await registering; } finally { registering = null; }
+        }
+        if (stopped) return;
         if (!sid) { await pause(60_000); continue; }
         const askedAt = now();
         const r = await fetch(`${origin}/decider/${sid}/wait`, { headers, signal: AbortSignal.timeout(70_000) });
@@ -176,6 +219,7 @@ export function serviceClient({ origin, key, decider, fetch = globalThis.fetch, 
     },
     async end(delivered) {
       stopped = true;
+      await registering?.catch(() => {});
       if (!sid) return;
       await fetch(`${origin}/decider/${sid}/done`, { method: "POST", headers, body: JSON.stringify({ delivered }), signal: AbortSignal.timeout(4000) });
       log("told the dashboard service that the decider " + (delivered ? "was answered" : "no longer waits"));
@@ -231,7 +275,7 @@ export function eventQueue() {
 
 /** Sends the answers block into the chat of `orcaSession`; resolves with Orca's message id. */
 export async function sendToChat(orcaSession, name, block) {
-  const dir = path.join(os.tmpdir(), "bloom-decider");
+  const dir = deciderTemp();
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, `answers-${crypto.randomBytes(6).toString("hex")}.txt`);
   fs.writeFileSync(file, block, { mode: 0o600 });
@@ -272,8 +316,8 @@ export function parseArgs(argv) {
     else if (a === "--max-hours") { o.maxHours = Number(v); i++; }
     else return "unknown argument " + a;
   }
-  if (!o.id || !/^[a-z0-9][a-z0-9-]*$/.test(o.id)) return "--id takes the form's id: lowercase letters, digits and hyphens";
-  if (!o.name || !/^[a-z0-9][a-z0-9-]*$/.test(o.name)) return "--name takes lowercase letters, digits and hyphens";
+  if (!o.id || !FORM_ID.test(o.id)) return "--id takes the form's id: lowercase letters, digits and hyphens";
+  if (!o.name || !FORM_ID.test(o.name)) return "--name takes lowercase letters, digits and hyphens";
   if (!o.log) return "--log takes the file that the watcher writes its events to";
   if (!(o.maxHours > 0)) return "--max-hours takes a number of hours";
   return o;
@@ -293,8 +337,11 @@ if (isMain(import.meta.url)) {
     process.exit(2);
   }
 
-  // clipboard.ps1 notes what the clipboard holds when it starts, so it starts first: the developer
-  // can press Send as soon as the page shows.
+  // A settled file that comes while the watcher is ending does not outlive it.
+  const files = watcherFiles(o.id);
+  process.on("exit", () => { try { fs.rmSync(files.settled, { force: true }); } catch {} });
+
+  // clipboard.ps1 starts first, so that the developer can press Send as soon as the page shows.
   const events = eventQueue();
   const reader = startClipboardReader(o.id, { onAnswers: text => events.push({ text }), onEnd: () => events.close(), log });
   const timer = setInterval(() => events.push({ tick: true }), TICK_MS);
@@ -309,17 +356,19 @@ if (isMain(import.meta.url)) {
   const client = serviceClient({ origin, key, log, decider: { name: o.name, topic: o.topic || "", cwd: process.cwd(), chat } });
   const service = { start: () => { titled.then(() => client.start()); }, end: delivered => client.end(delivered) };
 
-  const { code } = await watch({
+  const { code, replied } = await watch({
     id: o.id, name: o.name, events, service, log,
     maxAgeMs: o.maxHours * HOUR,
     send: block => sendToChat(orcaSession, o.name, block),
     reply: reader.reply,
     sessionAlive: () => sessionThere(orcaSession),
+    settled: () => takeSettled(files.settled),
   });
   clearInterval(timer);
   // After "restore" or "keep", clipboard.ps1 does its part and exits by itself; it is stopped only
-  // when it has not done so within 10 seconds, or when it was never answered.
-  if (code <= 1 && reader.child.exitCode === null) await new Promise(r => { reader.child.once("close", r); setTimeout(r, 10_000).unref(); });
+  // when it has not done so within 10 seconds, or when it was never answered, which leaves the
+  // clipboard as it is.
+  if (replied && reader.child.exitCode === null) await new Promise(r => { reader.child.once("close", r); setTimeout(r, 10_000).unref(); });
   reader.child.kill();
   process.exit(code);
 }
