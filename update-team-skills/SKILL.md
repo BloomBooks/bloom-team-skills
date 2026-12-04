@@ -72,9 +72,10 @@ overwrites an existing link or touches skills that aren't part of this repo.
    - Run `node ~/.claude/greenhouse-repo/bots/install.mjs greenhouse-worker` and act on its exit code:
      - **0**: installed. Pass on each line of its output that starts with `Next:`, with any path in
        it in full. On the first install there are two: set the bot's avatar in Orca's bot settings
-       to the picture it names (no `orca` command sets an avatar), and press Bloom Greenhouse in
-       Orca's status bar to set how much of the plan to allocate and when; the worker stays Off until
-       the developer does.
+       to the picture it names (no `orca` command sets an avatar), and set how much of the plan to
+       allocate and when. They set that under My Worker on the Bloom Dashboard (the Bloom Dashboard
+       button in Orca's status bar), whatever the `Next:` line says; the worker stays Off until the
+       developer does.
      - **3**: there is no Orca bot named "Greenhouse Worker". Orca makes a bot only when its owner
        creates it, so tell the developer to create one in Orca, named exactly `Greenhouse Worker`,
        and then run `/update-team-skills` again. Do not ask whether they want the worker; this

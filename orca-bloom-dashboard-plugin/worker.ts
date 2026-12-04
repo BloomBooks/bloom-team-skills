@@ -10,8 +10,7 @@
 // - The panel's requests ("worktree.state", "action") are passed to the service, since a panel
 //   cannot reach the network. What only Orca knows about the focused worktree (its Claude
 //   sessions, the selected pane, the transcript's last prompts) is read here, in panel-facts.mjs.
-// - The Bloom Dashboard button asks the service to show the dashboard window, and the Bloom
-//   Greenhouse button the window with the Greenhouse worker's settings and the Greenhouse's status.
+// - The Bloom Dashboard button asks the service to show the dashboard window.
 // - A service that does not answer is started (server/start.mjs); nothing else starts one.
 //   Each request for the state names Orca's process (this worker's parent), and the service exits
 //   once that process is gone.
@@ -104,24 +103,6 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
   }
   orca.commands.register('dashboard.show', () => show('show', 'the dashboard'))
-  orca.commands.register('greenhouseWorker.show', () => show('show-greenhouse', 'Bloom Greenhouse'))
-
-  // The Bloom Greenhouse button says how much of the developer's Claude plan is allocated to the
-  // Greenhouse now. The service works that out; it is asked once a minute.
-  let workerText = ''
-  async function followGreenhouseWorker(): Promise<void> {
-    for (;;) {
-      try {
-        const { text } = await service('/greenhouse-worker/summary')
-        if (text !== workerText) {
-          workerText = text
-          orca.host.call('statusBar.update', { id: 'greenhouse-worker', text }).catch(() => {})
-        }
-      } catch {}
-      await sleep(60_000)
-    }
-  }
-  void followGreenhouseWorker()
 
   // The panel's state: what Orca knows about the focused worktree, then the service's row for it.
   orca.panels.handle('worktree.state', async (input: any) => {

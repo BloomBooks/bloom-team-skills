@@ -323,8 +323,7 @@ running, the decider serves its form itself.
 ## The Orca plugin
 
 `orca-plugin.json` describes one plugin: the Bloom Dashboard button in the status bar, which also
-says how many cards wait for the developer, the Bloom Greenhouse button beside it, and the Worktree
-panel. Orca lets a panel load only
+says how many cards wait for the developer, and the Worktree panel. Orca lets a panel load only
 files inside its plugin's folder, which is why `page/row.js` and `page/dashboard.css` live in this
 one. `orca-plugins.mjs` loads the plugin, and first takes out of Orca the two plugins that the
 `dashboard/` folder used to hold.
@@ -345,9 +344,9 @@ At the foot of the rail, under "Greenhouse" and in its green, each item shows a 
 Greenhouse's own app in a frame, chosen by `bloom-window` in its address: **Status**
 (`status-page#/`), **Needs Help** (`needs#/needs-help`), **Orders** (`orders`), **Data** (`data`)
 and **How Greenhouse Works** (`how#/how-it-works`). **My Worker**, first among them, frames this
-service's `/greenhouse?only=worker`: the Bloom Greenhouse window's worker page alone, without the
-Greenhouse's app. Each frame is made the first time its item is chosen and kept, hidden, after. As
-in the Bloom Greenhouse window, `?app=http://localhost:<port>` frames an app served on this machine.
+service's `/greenhouse?only=worker`: the worker page of `page/greenhouse.html` alone, without the
+Greenhouse's app. Each frame is made the first time its item is chosen and kept, hidden, after.
+`?app=http://localhost:<port>` frames an app served on this machine.
 
 The item shown is in the address (`#work`, `#todos`, `#prs`, `#tools`, `#worker`, `#status`,
 `#needs`, `#orders`, `#data`, `#how`), so the browser's Back works, and the page always opens on My
@@ -371,10 +370,9 @@ one of its Greenhouse frames and the Greenhouse's origin and posts it to `POST
 `gh auth token`, only for a path under `/api/help/` (`helpPath`), and the page posts the answer, or
 the Greenhouse's error, back to the frame that sent it.
 
-## The Bloom Greenhouse window
+## The Greenhouse worker's page
 
-The Bloom Greenhouse button in the status bar shows a window (`page/greenhouse.html`, served at
-`/greenhouse`) filled by the Greenhouse's own app, from `GREENHOUSE_URL` or else the address that
+`page/greenhouse.html`, served at `/greenhouse`, is filled by the Greenhouse's own app, from `GREENHOUSE_URL` or else the address that
 bloom-bot's tool server gives (`GET /greenhouse`), as the greenhouse repository's `greenhouse.mjs`
 does. "My Greenhouse worker", first in the app's rail, shows the developer's settings for the
 worker. The first bar, Allocation, is the worker's share of each week, which the developer drags; it
@@ -416,7 +414,7 @@ The Greenhouse worker, an Orca bot, follows these settings through the service
   their machines and the workers on all of them follow it. While the worker on a machine is on (it has a share of the week there, or the plan's
   settings as last read let it use the rest of the week), its service asks the Greenhouse every 15 minutes what the worker holds and could take
   (`GET /api/workers/<login>/<machine>`, a read of a few rows that brings the plan's settings and offer too), so a change reaches that machine
-  within that time. A machine whose worker is Off asks nothing on its own, and learns of a change when the Bloom Greenhouse window is next opened there. `restWindow` works out each week's start: the last time that weekday and time come before
+  within that time. A machine whose worker is Off asks nothing on its own, and learns of a change when My Worker is next opened on the dashboard there. `restWindow` works out each week's start: the last time that weekday and time come before
   the week resets, in the worker machine's time zone (without a saved weekday, the day before the
   reset). From then until the reset, the gate lets the worker
   work outside its hours and use all of what is left of the week but the share kept; `greenhouse.mjs`
@@ -472,9 +470,8 @@ allocatable = the smaller of weekShare and (1 - usage)
 The worker's hours are not work hours, so a 5-hour period that ends inside them gets the higher
 ceiling. The usage comes from
 `~/.config/claude-usage/claude-usage.mjs`, which the greenhouse repository's `set-claude-token.mjs`
-installs; one read is a one-token request to Claude. The page reads it when it opens, when its
-window shows again, and every five minutes while it shows. The button's text ("Bloom Greenhouse · 20%
-allocated") uses a read that is at most 15 minutes old.
+installs; one read is a one-token request to Claude. The page reads it when it opens, when it
+shows again, and every five minutes while it shows.
 
 ## Tests
 

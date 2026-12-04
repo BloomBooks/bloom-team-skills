@@ -366,7 +366,7 @@ addEventListener("focus", () => presence(true));
 // Greenhouse page with only its worker's settings. The item shown is in the address (#work, #todos,
 // #prs, #tools, #worker, #status, #needs, #orders, #data, #how), so the browser's Back works, and the
 // page always opens on My Work, whatever the address says. `?app=http://localhost:5174` frames an app
-// served on this machine instead of the Greenhouse, as the Bloom Greenhouse window does.
+// served on this machine instead of the Greenhouse, as page/greenhouse.html does.
 //
 // The Needs Help count and This week so far beside My Worker are read from the service when the page opens, when
 // it shows again and after a change was passed on, and never on a timer: every read of the
@@ -414,7 +414,7 @@ function showFrame() {
   const frame = frameOf(view);
   for (const [item, f] of frames) f.hidden = item !== view;
   document.getElementById("needs-note").hidden = !!frame || !needsAsked;
-  // The worker's page reads its state again when it shows again, as in the Bloom Greenhouse window.
+  // The worker's page reads its state again when it shows again, which a hidden frame does not see.
   if (had && view === "worker") frame.contentWindow?.postMessage({ type: "greenhouse:show-worker" }, location.origin);
 }
 const pct = share => Math.round(share * 100) + "%";

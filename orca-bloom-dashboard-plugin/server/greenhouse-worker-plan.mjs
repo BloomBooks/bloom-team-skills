@@ -1,5 +1,5 @@
 // What the developer's Greenhouse worker may use of their Claude plan: the settings that the Bloom
-// Greenhouse window edits, and the plan that follows from the worker's values and the plan's usage.
+// My Worker page edits, and the plan that follows from the worker's values and the plan's usage.
 // Plain functions of their arguments. Days and work hours are in the machine's own time zone.
 
 // The developer's preferences. The worker is off while its share of the week (`values.weekShare`)

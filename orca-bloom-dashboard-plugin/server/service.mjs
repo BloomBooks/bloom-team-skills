@@ -41,7 +41,6 @@
 //                          POST /greenhouse-worker/settings and POST /greenhouse-worker/developer-settings
 //                          ({ useRest?, useRestAt?, restKept? }, saved on the Greenhouse) are its own
 //                          (x-dashboard-token);
-//                          GET /greenhouse-worker/summary is the status bar button's text (x-bloom-key)
 //                          GET /greenhouse-worker/gate: whether the Greenhouse worker may claim an
 //                          item now (x-bloom-key; greenhouse.mjs's `gate` asks it)
 //   GET  /greenhouse-needs  { count, greenhouseUrl, workerLeft }: how many work items wait for a
@@ -74,7 +73,7 @@ import { unconfirmed } from "./stale-worktrees.mjs";
 import { orca, norm, setLog, bringOrcaToFront, openWorktree, createWorktree, runSkill, sendPrompt, openInVsCode, launchClaude, openPrWorktree, orcaRepoId, agentTerminal } from "../../orca-worktrees.mjs";
 import { developer } from "../../developer.mjs";
 import { openChange, openCommit } from "./open-change.mjs";
-import { workerState, workerSummary, workerGateNow, saveSettings, saveDeveloperSettings, recordHook, startRecording, workerLeftNow } from "./greenhouse-worker.mjs";
+import { workerState, workerGateNow, saveSettings, saveDeveloperSettings, recordHook, startRecording, workerLeftNow } from "./greenhouse-worker.mjs";
 import { readNeeds, passChange } from "./greenhouse-needs.mjs";
 import { READINESS_TARGETS, readinessTarget, mergeOffer } from "./readiness.mjs";
 import { HARVESTER_REPO, HARVESTER_TARGETS, harvesterTarget, lastSource, harvesterMergeOffer } from "./harvester.mjs";
@@ -828,8 +827,6 @@ function restart(why) {
 // other than main says so, as the status bar button does, so that its window can be told from
 // one that another checkout's dashboard opened.
 const windowTitle = () => "Bloom Dashboard" + (code.branch && !["main", "master"].includes(code.branch) ? ` [${code.branch}]` : "");
-// The Bloom Greenhouse window. No stream says whether one is open, so it is always looked for.
-const GREENHOUSE_WINDOW = { address: "/greenhouse", title: "Bloom Greenhouse", size: "1200,940", mayBeOpen: true };
 async function showWindow({ address = "/", title = windowTitle(), size = "1280,900", mayBeOpen = [...streams.values()].length > 0 } = {}) {
   if (mayBeOpen && process.platform === "win32") {
     try {
@@ -1452,7 +1449,6 @@ const server = http.createServer(async (req, res) => {
       }
       if (pathname === "/hooks") return keyed ? send(res, 200, hookTrace) : send(res, 403, { ok: false });
       if (pathname === "/greenhouse") return send(res, 200, page("greenhouse.html"), "text/html");
-      if (pathname === "/greenhouse-worker/summary") return keyed ? send(res, 200, workerSummary()) : send(res, 403, { ok: false });
       if (pathname === "/greenhouse-worker/gate") return keyed ? send(res, 200, await workerGateNow()) : send(res, 403, { ok: false });
       if (pathname === "/greenhouse-needs") return fromPage(req) ? send(res, 200, { ...(await readNeeds()), workerLeft: await weekSoFar() }) : send(res, 403, { ok: false, error: "forbidden" });
       if (pathname === "/greenhouse-worker/state") return keyed || fromPage(req) ? send(res, 200, await workerState()) : send(res, 403, { ok: false, error: "forbidden" });
@@ -1527,7 +1523,6 @@ const server = http.createServer(async (req, res) => {
       if (b.kind === "progress") readProgressRecords();
       else if (b.kind === "card-changed" || b.kind === "pr-changed" || b.kind === "refresh") { sources.gather.at = 0; if (visible()) gather(false); }
       else if (b.kind === "show") return send(res, 200, { ok: true, how: await showWindow() });
-      else if (b.kind === "show-greenhouse") return send(res, 200, { ok: true, how: await showWindow(GREENHOUSE_WINDOW) });
       else if (b.kind === "board") { remote = null; extras = {}; cacheDirty = true; gather(true); }
       return send(res, 200, { ok: true });
     }

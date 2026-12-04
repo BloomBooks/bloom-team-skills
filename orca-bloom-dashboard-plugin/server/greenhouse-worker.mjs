@@ -1,4 +1,4 @@
-// The Bloom Greenhouse window's side of the service: the developer's settings for allocating their
+// The My Worker page's side of the service: the developer's settings for allocating their
 // Claude plan to the Greenhouse (greenhouse-worker.json in the data folder), the plan's usage as
 // this machine's claude-usage.mjs reports it, the history of prompts and bot activity, and the
 // plan that follows. The Greenhouse worker itself is an Orca bot. This tells it whether it may claim
@@ -55,7 +55,7 @@ const board = { at: 0, plan: null, offer: null, holding: [], ready: [], supervis
 const BOARD_MS = 60_000;
 // While the worker on this machine is on, the service reads the Greenhouse this often, so that it
 // learns of work that became ready and of what the developer set from another machine. A machine
-// whose worker is Off reads only when the developer opens the Bloom Greenhouse window.
+// whose worker is Off reads only when the developer opens My Worker on the dashboard.
 const BOARD_EVERY_MS = 15 * 60_000;
 let login = null;
 /** Reads what the Greenhouse has for this machine's worker, unless it was read within BOARD_MS. */
@@ -140,8 +140,6 @@ function updateTeamSkills() {
 const usageScript = () => path.join(os.homedir(), ".config", "claude-usage", "claude-usage.mjs");
 // Orca keeps each bot's folder here, so a session whose folder is under it is a bot's.
 const botsDir = () => path.join(os.homedir(), ".orca", "bots");
-// How old the usage behind the status bar button's number may get. A read is one request to Claude.
-const SUMMARY_MS = 15 * 60_000;
 const KEEP_DAYS = 60;
 
 /** The saved settings, or null when the developer has saved none. */
@@ -530,7 +528,7 @@ const workerOn = () => {
 /** Drops old history once a day, reads the Greenhouse while the worker on this machine is on, and
  * checks once a minute whether to start the worker or shut the machine down. A machine whose worker
  * is Off asks the Greenhouse nothing on its own: it learns that the developer turned on the use of
- * the rest of the week from another machine when the Bloom Greenhouse window is next opened here. */
+ * the rest of the week from another machine when My Worker is next opened here. */
 export function startRecording() {
   if (TRIAL) { log("greenhouse worker: a trial copy of the service does none of the worker's work"); return; }
   prune();
@@ -594,16 +592,4 @@ export function workerLeftNow() {
   const rest = restAt(now);
   const share = workerWeekLeft(p, workerUsed, rest);
   return share == null ? null : { share, weekShare: p.weekShare, workerUsed, supervisorUsed: board.supervisor?.used ?? 0, weekLeft: p.left, rest: rest ? { kept: rest.kept, until: rest.until } : null, weekResetsAt: p.weekResetsAt };
-}
-
-/** The status bar button's text. Never waits: it shows the last read, and starts a new read in
- * the background when that one is old and the developer allocates anything. */
-export function workerSummary() {
-  const LABEL = "🐝 Bloom Greenhouse";
-  const { saved, settings } = current();
-  if (!saved) return { text: LABEL };
-  if (settings.values.weekShare <= 0 && !ownSettings()?.use_rest) return { text: `${LABEL} · worker off` };
-  if (Date.now() - Math.max(last.at, last.triedAt) > SUMMARY_MS) readUsage();
-  if (!last.usage) return { text: LABEL };
-  return { text: `${LABEL} · ${Math.round(plan(withValues(settings), last.usage, new Date()).allocatable * 100)}% allocated` };
 }
