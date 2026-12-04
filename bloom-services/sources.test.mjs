@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
-import { bookFolderName, s3Listing, unzip } from "./sources.mjs";
+import { bookFolderName, s3Listing, unzip, withQueryParameters } from "./sources.mjs";
 
 test("s3Listing reads each file's key and size whatever other elements S3 puts between them", () => {
     const xml = `<?xml version="1.0" encoding="UTF-8"?><ListBucketResult><KeyCount>2</KeyCount><IsTruncated>true</IsTruncated>`
@@ -112,4 +112,18 @@ test("unzip refuses a file that would land outside its folder", (t) => {
     const zip = makeZip([{ name: "../escaped.txt", content: Buffer.from("x"), method: 0 }]);
     assert.throws(() => unzip(zip, dir), /must be inside/);
     assert.equal(fs.existsSync(path.join(path.dirname(dir), "escaped.txt")), false);
+});
+
+test("withQueryParameters encodes each name=value argument and joins them to the path", () => {
+    const parsed = (p) => {
+        const url = new URL(p, "https://example.org");
+        return [url.pathname, [...url.searchParams]];
+    };
+    assert.deepEqual(parsed(withQueryParameters("/agiles/89-5/sprints", ["fields=id,name,archived", "$top=200"])),
+        ["/agiles/89-5/sprints", [["fields", "id,name,archived"], ["$top", "200"]]]);
+    assert.deepEqual(parsed(withQueryParameters("/issues?fields=idReadable", ["query=project: BL tag: {Found by Greenhouse} a&b=c%+"])),
+        ["/issues", [["fields", "idReadable"], ["query", "project: BL tag: {Found by Greenhouse} a&b=c%+"]]]);
+    assert.equal(withQueryParameters("/users/me", []), "/users/me");
+    assert.throws(() => withQueryParameters("/issues", ["=x"]), /name=value/);
+    assert.throws(() => withQueryParameters("/issues", ["fields"]), /name=value/);
 });

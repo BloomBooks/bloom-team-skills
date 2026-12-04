@@ -50,9 +50,21 @@ short for:
 node ~/.claude/skills/bloom-services/tools.mjs youtrack
 ```
 
-It takes `[GET|POST|DELETE] <api path> [@<body file>]`, where the path is what follows
-`/youtrack/api`. A POST's JSON body goes in a file, passed as `@<file>`. Quote a path holding `&`,
-`$` or parentheses.
+It takes `[GET|POST|DELETE] <api path> [<name>=<value>...] [@<body file>]`, where the path is what
+follows `/youtrack/api`. A POST's JSON body goes in a file, passed as `@<file>`.
+
+**Give each query parameter as its own `name=value` argument, never joined with `&`:**
+
+```bash
+yt /agiles/89-5/sprints fields=id,name,archived '$top=200'
+yt /issues 'query=project: BL tag: {Found by Greenhouse}' fields=idReadable,summary
+```
+
+The command encodes each value, so write the query as you would type it in YouTrack and quote an
+argument holding a space, `$`, braces or parentheses. Never put `&` or a `%` escape on the command
+line: on Windows, Volta's `node.exe` shim runs it through cmd.exe, which splits it at an `&` even
+inside quotes (`'$top' is not recognized as an internal or external command`, and YouTrack answers
+with its defaults, such as only the first 42 sprints) and expands `%NAME%`.
 
 **Never authenticate as a human.** Ignore any personal YouTrack token (`$YOUTRACK`) you find in the
 environment or in older docs — do not use it for reads, and not for writes, where it would make an
@@ -208,7 +220,7 @@ Pass the **login**, not the display name. Logins are not derivable from a person
 Bot, not for the developer, so search the user list:
 
 ```bash
-yt '/users?fields=id,login,name&$top=500'
+yt /users fields=id,login,name '$top=500'
 ```
 
 Then set it:

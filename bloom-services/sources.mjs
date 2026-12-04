@@ -11,8 +11,10 @@
 // worker/src/services.js). Public services (the forum, Bloom Library, TeamCity as a guest, the
 // status pages, Contentful's read-only APIs) are called directly.
 //
-//   youtrack [GET|POST|DELETE] <api path> [@<file>]     YouTrack's REST API as the Bot account
-//   youtrack-worker [GET|POST|DELETE] <api path> [@<file>]
+//   youtrack [GET|POST|DELETE] <api path> [<name>=<value>...] [@<file>]
+//                                                        YouTrack's REST API as the Bot account; each
+//                                                        name=value is a query parameter
+//   youtrack-worker [GET|POST|DELETE] <api path> [<name>=<value>...] [@<file>]
 //                                                        the same as the Greenhouse Worker account
 //                                                        (the Greenhouse's workers only), or as the
 //                                                        Bot while the tool server lacks its token
@@ -225,6 +227,20 @@ function apiPath(p) {
     p = undoGitBashPath(p);
     if (!p || !p.startsWith("/") || p.startsWith("//")) throw new Error(`expected an API path starting with /, got ${p}`);
     return p;
+}
+
+/**
+ * Adds query parameters, each given as its own "name=value" argument, to an API path, encoding
+ * them, so that no "&" or "%" has to pass through the shell (youtrack-api's SKILL.md, §1, says why).
+ */
+export function withQueryParameters(p, parameters) {
+    if (parameters.length === 0) return p;
+    const pairs = parameters.map((parameter) => {
+        const equals = parameter.indexOf("=");
+        if (equals < 1) throw new Error(`expected a query parameter as name=value, got ${parameter}`);
+        return [parameter.slice(0, equals), parameter.slice(equals + 1)];
+    });
+    return `${p}${p.includes("?") ? "&" : "?"}${new URLSearchParams(pairs)}`;
 }
 
 const json = (data) => {
@@ -563,16 +579,17 @@ async function statusSummary(url) {
 
 /** Calls YouTrack's REST API through `service`, which names the account it goes in as. */
 async function youtrackAs(service, args, body) {
-    const [method, p] = /^(GET|POST|DELETE)$/.test(args[0]) ? args : ["GET", ...args];
+    const [method, pathArg, ...parameters] = /^(GET|POST|DELETE)$/.test(args[0]) ? args : ["GET", ...args];
+    const p = withQueryParameters(apiPath(pathArg), parameters);
     if (body !== undefined) JSON.parse(body);
     let response;
     try {
-        response = await callService(service, apiPath(p), { method, body });
+        response = await callService(service, p, { method, body });
     } catch (error) {
         // Until the tool server holds the Greenhouse Worker's token, its writes go in as the Bot.
         // The tool server refuses before it reaches YouTrack, so nothing is written twice.
         if (service !== "youtrack-worker" || !/no service youtrack-worker|YOUTRACK_GREENHOUSE_WORKER is not among/.test(error.message)) throw error;
-        response = await callService("youtrack", apiPath(p), { method, body });
+        response = await callService("youtrack", p, { method, body });
     }
     // A DELETE answers with no body.
     const text = await response.text();
