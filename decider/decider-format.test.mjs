@@ -151,3 +151,11 @@ test("a form's answers are found in clipboard text, and nothing else is", () => 
   assert.equal(answersIn("just some copied text", "f1"), null);
   for (const notText of [null, undefined, 42, { text: block }]) assert.equal(answersIn(notText, "f1"), null);
 });
+
+test("an option's html is kept as it is, and an html that is not HTML is refused", () => {
+  const html = "<p>Mockup</p>";
+  assert.equal(deciderOr({ questions: [question({ options: [option({ html }), option()] })] }).questions[0].options[0].html, html);
+  assert.equal("html" in deciderOr({ questions: [question()] }).questions[0].options[0], false);
+  for (const bad of ["mockup.html", "", 3])
+    assert.match(refused({ questions: [question({ options: [option({ html: bad }), option()] })] }), /option 1 has an `html` that is not HTML/);
+});

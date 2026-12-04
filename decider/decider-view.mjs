@@ -65,23 +65,29 @@ export const sizeOf = lines => (lines <= 0 ? 0 : lines < 10 ? 1 : lines < 50 ? 2
 const RISK_STEPS = { low: 1, medium: 2, high: 3 };
 
 /**
- * Markdown to HTML with no renderer at hand: paragraphs, `code` spans, **bold** and
- * [links](https://…), whose label may hold code and bold. Everything else stays as escaped text.
+ * Markdown to HTML with no renderer at hand: paragraphs, `code` spans, **bold**,
+ * [links](https://…), whose label may hold code and bold, and ![pictures](data:image/…).
+ * Everything else stays as escaped text.
  */
 export function basicMarkdown(markdown) {
   // Code spans and bold, in text that holds no link.
   const plain = text => text.split(/(`[^`]+`)/).map((part, n) => n % 2
     ? "<code>" + escapeHtml(part.slice(1, -1)) + "</code>"
     : escapeHtml(part).replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")).join("");
-  // A paragraph is cut at its links and its code spans, whichever starts first, so that a link
-  // whose label is code is a link, and link syntax inside a code span stays code.
-  const LINK = /^\[([^\]]+)\]\(([^)\s]+)\)$/;
+  // A paragraph is cut at its pictures, links and code spans, whichever starts first, so that a
+  // link whose label is code is a link, and link syntax inside a code span stays code.
+  const IMAGE = /^!\[([^\]]*)\]\(([^)\s]+)\)$/, LINK = /^\[([^\]]+)\]\(([^)\s]+)\)$/;
   return String(markdown ?? "").split(/\n\s*\n/).filter(p => p.trim()).map(p =>
-    "<p>" + p.trim().split(/(\[[^\]]+\]\([^)\s]+\)|`[^`]+`)/).map(part => {
+    "<p>" + p.trim().split(/(!\[[^\]]*\]\([^)\s]+\)|\[[^\]]+\]\([^)\s]+\)|`[^`]+`)/).map(part => {
+      const image = IMAGE.exec(part);
+      if (image) return `<img src="${escapeHtml(image[2])}" alt="${escapeHtml(image[1])}">`;
       const link = LINK.exec(part);
       return link ? `<a href="${escapeHtml(link[2])}">${plain(link[1])}</a>` : plain(part);
     }).join("") + "</p>").join("");
 }
+
+/** A picture's address that a decider draws: one read into the form, or https. */
+const IMAGE_SOURCE = /^(data:image\/(png|jpeg|webp|gif|svg\+xml);base64,|https:)/i;
 
 // A character that stands in for "<" while a renderer runs, so that no tag the agent wrote reaches
 // the renderer, and that becomes "&lt;" in what it returns.
@@ -89,7 +95,8 @@ const LT = "\uE000";
 
 /**
  * A safe Markdown renderer made from `render`: the agent's own HTML is shown as text, every link
- * opens in a new tab, and a link that is not http, https or mailto loses its address.
+ * opens in a new tab, a link that is not http, https or mailto loses its address, and a picture
+ * whose address is not a `data:` image or https is left out.
  * @param {(markdown: string) => string} [render] Defaults to basicMarkdown.
  */
 export function markdownWith(render = basicMarkdown) {
@@ -99,7 +106,37 @@ export function markdownWith(render = basicMarkdown) {
       const kept = attrs.replace(/\s*\b(target|rel)="[^"]*"/gi, "").replace(/\bhref="([^"]*)"/i, (href, url) => (/^(https?:|mailto:)/i.test(url) ? href : ""));
       return `<${["a", kept.trim(), 'target="_blank"', 'rel="noreferrer"'].filter(Boolean).join(" ")}>`;
     })
+    .replace(/<img\s[^>]*>/gi, tag => {
+      const src = /\bsrc="([^"]*)"/i.exec(tag), alt = /\balt="([^"]*)"/i.exec(tag);
+      return src && IMAGE_SOURCE.test(src[1]) ? `<img src="${src[1]}" alt="${alt ? alt[1] : ""}">` : "";
+    })
     .split(LT).join("&lt;");
+}
+
+/**
+ * The script that every option's HTML gets, first in its document. It reports the document's
+ * height, and a click anywhere in it, to the form, and takes the theme's tokens that the form
+ * sends it. The frame is sandboxed with scripts and no origin of its own, so its HTML cannot reach
+ * the form, the page's clipboard answers or the page around the form.
+ */
+const FRAME_SCRIPT = "<script>(()=>{" +
+  "const tell=m=>parent.postMessage(Object.assign({deciderFrame:true},m),'*');" +
+  "const height=()=>tell({height:Math.ceil(document.documentElement.getBoundingClientRect().height)});" +
+  "addEventListener('message',e=>{const t=e.source===parent&&e.data&&e.data.deciderTheme;if(!t)return;" +
+  "const r=document.documentElement;for(const k in t.tokens)r.style.setProperty(k,t.tokens[k]);if(t.scheme)r.style.colorScheme=t.scheme;height()});" +
+  "addEventListener('click',()=>tell({click:true}),true);" +
+  "addEventListener('load',height);new ResizeObserver(height).observe(document.documentElement)" +
+  "})()<\/script>";
+
+/** The theme tokens that the form passes on to an option's HTML: Orca's, as a chat page has them. */
+export const FRAME_TOKENS = ["background", "foreground", "card", "card-foreground", "popover", "popover-foreground", "primary", "primary-foreground",
+  "secondary", "secondary-foreground", "muted", "muted-foreground", "accent", "accent-foreground", "destructive", "destructive-foreground",
+  "border", "input", "ring", "radius", "font-sans", "font-mono", "chart-1", "chart-2", "chart-3", "chart-4", "chart-5"].map(t => "--" + t);
+
+/** An option's own HTML, as a complete document with FRAME_SCRIPT first: after <head>, after the doctype, or at the start. */
+export function frameDocument(html) {
+  const at = /<head(\s[^>]*)?>/i.exec(html) || /<!doctype[^>]*>/i.exec(html);
+  return at ? html.slice(0, at.index + at[0].length) + FRAME_SCRIPT + html.slice(at.index + at[0].length) : FRAME_SCRIPT + html;
 }
 
 /** The answers a new form starts with: no pick on any question. */
@@ -213,7 +250,9 @@ export function questionHtml(decider, n, state, options = {}) {
       : `<h3 class="decider-ask" id="${id}-h">${decider.questions.length > 1 ? `${n + 1}. ` : ""}${inlineCode(q.question)}</h3>` +
         `<div class="decider-context">${md(q.context)}</div>`) +
     `<div class="decider-options" role="radiogroup" ${named}>` +
-    q.options.map((opt, k) => choice(k, opt.label, `<div class="decider-why">${md(opt.why)}</div>${costHtml(opt)}`, opt.recommended)).join("") +
+    q.options.map((opt, k) => choice(k, opt.label,
+      (opt.html ? `<iframe class="decider-frame" sandbox="allow-scripts" data-frame="q${n}-${k}" title="${escapeHtml(opt.label)}" srcdoc="${escapeHtml(frameDocument(opt.html))}"></iframe>` : "") +
+      `<div class="decider-why">${md(opt.why)}</div>${costHtml(opt)}`, opt.recommended)).join("") +
     (pair.length ? `<div class="decider-pair">${pair.join("")}</div>` : "") +
     (o.other ? choice("other", "Other", pick === "other" ? box("words", o.wordsPrompt, 3) : "") : "") +
     "</div>" +
@@ -314,12 +353,56 @@ export function mountDecider(element, decider, options = {}) {
   }
   const answers = () => state.answers.map(a => ({ ...a }));
 
+  // Options' frames: the height each last reported, and the theme tokens that each is sent.
+  const heights = new Map();
+  const sendTheme = frame => {
+    const root = getComputedStyle(doc.documentElement);
+    const tokens = {};
+    for (const t of FRAME_TOKENS) { const v = root.getPropertyValue(t).trim(); if (v) tokens[t] = v; }
+    frame.contentWindow?.postMessage({ deciderTheme: { tokens, scheme: root.colorScheme || "" } }, "*");
+  };
+  const onMessage = e => {
+    const m = e.data;
+    if (!m || m.deciderFrame !== true) return;
+    const frame = [...element.querySelectorAll("iframe[data-frame]")].find(f => f.contentWindow === e.source);
+    if (!frame) return;
+    if (typeof m.height === "number" && m.height > 0) {
+      const h = Math.min(Math.ceil(m.height), 2000);
+      heights.set(frame.dataset.frame, h);
+      frame.style.height = h + "px";
+    }
+    if (m.click) {
+      const box = frame.closest(".decider-option");
+      if (box) choose(Number(box.dataset.q), box.dataset.pick);
+    }
+  };
+  doc.defaultView?.addEventListener("message", onMessage);
+  // A host such as Orca changes its theme by changing the root element's tokens; the frames follow.
+  const themeWatch = typeof MutationObserver === "function"
+    ? new MutationObserver(() => element.querySelectorAll("iframe[data-frame]").forEach(sendTheme)) : null;
+  themeWatch?.observe(doc.documentElement, { attributes: true, attributeFilter: ["style", "class", "data-theme"] });
+
   const draw = () => {
     if (gone) return;
     const active = doc.activeElement;
     const key = active && element.contains(active) ? active.getAttribute("data-key") : null;
     const range = active && active.tagName === "TEXTAREA" ? [active.selectionStart, active.selectionEnd, active.scrollTop] : null;
+    // An option's frame that is drawn again keeps its document where the browser can move an
+    // element without reloading it (moveBefore); elsewhere it reloads at the height it had.
+    const keep = new Map(), holder = typeof element.moveBefore === "function" && element.parentNode ? doc.createElement("div") : null;
+    if (holder) {
+      holder.hidden = true;
+      element.parentNode.insertBefore(holder, element);
+      for (const frame of element.querySelectorAll("iframe[data-frame]")) { holder.moveBefore(frame, null); keep.set(frame.dataset.frame, frame); }
+    }
     element.innerHTML = viewHtml(decider, state, o);
+    for (const frame of element.querySelectorAll("iframe[data-frame]")) {
+      const kept = keep.get(frame.dataset.frame);
+      if (kept && kept.srcdoc === frame.srcdoc) { frame.parentNode.moveBefore(kept, frame); frame.remove(); continue; }
+      if (heights.has(frame.dataset.frame)) frame.style.height = heights.get(frame.dataset.frame) + "px";
+      frame.addEventListener("load", () => sendTheme(frame));
+    }
+    if (holder) holder.remove();
     const again = key && element.querySelector(`[data-key="${key}"]`);
     if (again && !again.disabled) {
       again.focus({ preventScroll: true });
@@ -421,6 +504,8 @@ export function mountDecider(element, decider, options = {}) {
     destroy() {
       gone = true;
       for (const [type, listener] of Object.entries(listeners)) element.removeEventListener(type, listener);
+      doc.defaultView?.removeEventListener("message", onMessage);
+      themeWatch?.disconnect();
       element.innerHTML = "";
     },
   };
@@ -471,6 +556,7 @@ export const DECIDER_CSS = `
 .decider-option input[type=radio]{width:16px;height:16px;margin:0;flex:none;accent-color:${cssVar("primary")}}
 .decider-label{flex:1 1 0;min-width:0}
 .decider-tag{display:inline-block;margin-left:4px;vertical-align:1px;font-size:11px;font-weight:600;padding:1px 8px;border-radius:999px;white-space:nowrap;background:${cssVar("tag")};color:${cssVar("tag-fg")}}
+.decider-frame{display:block;width:calc(100% - 26px);height:120px;margin:8px 0 6px 26px;border:1px solid ${cssVar("border")};border-radius:6px;background:transparent;color-scheme:inherit}
 .decider-why{margin:4px 0 0 26px;font-size:.93em;color:${cssVar("muted-fg")}}
 .decider-why p{margin:0 0 4px}
 .decider-why p:last-child{margin:0}

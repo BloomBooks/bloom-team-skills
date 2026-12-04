@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { prepare, buildPage } from "./build-form.mjs";
+import { prepare, buildPage, readFiles, checkChatSize } from "./build-form.mjs";
 import { DECIDER_SHAPE } from "./decider-format.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -109,5 +109,58 @@ test("the command line writes a static page, or with --chat a chat page", () => 
     assert.throws(() => execFileSync(process.execPath, [path.join(HERE, "build-form.mjs"), bad, path.join(dir, "bad.html")], { stdio: "pipe" }), e => /`title` is now `question`/.test(e.stderr.toString()));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("readFiles reads each Markdown picture and each option's .html file, from the JSON's folder", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "decider-files-"));
+  try {
+    fs.writeFileSync(path.join(dir, "shot.png"), Buffer.from([1, 2, 3]));
+    fs.mkdirSync(path.join(dir, "mock"));
+    fs.writeFileSync(path.join(dir, "mock", "a.html"), "<p>Mock A</p>");
+    const form = sample();
+    form.context = "Before ![now](shot.png) and ![web](https://example.org/x.png)";
+    form.questions[0].options[0].why = "See ![it](shot.png).";
+    form.questions[0].options[0].html = "mock/a.html";
+    form.questions[0].options[1].html = "<p>inline</p>";
+    const read = readFiles(form, dir);
+    assert.equal(read.context, "Before ![now](data:image/png;base64,AQID) and ![web](https://example.org/x.png)");
+    assert.equal(read.questions[0].options[0].why, "See ![it](data:image/png;base64,AQID).");
+    assert.equal(read.questions[0].options[0].html, "<p>Mock A</p>");
+    assert.equal(read.questions[0].options[1].html, "<p>inline</p>");
+    assert.equal(form.questions[0].options[0].html, "mock/a.html", "the form passed in is not changed");
+    assert.equal("leaveAsIsRecommended" in read.questions[1], "leaveAsIsRecommended" in sample().questions[1]);
+    assert.equal(typeof prepare(read, { chat: true }).id, "string");
+
+    const missing = sample();
+    missing.questions[1].options[0].why = "![x](gone.png)";
+    assert.throws(() => readFiles(missing, dir), /question 2, option 1 names gone\.png/);
+    const odd = sample();
+    odd.questions[0].context = "![x](notes.txt)";
+    assert.throws(() => readFiles(odd, dir), /question 1 has a picture, notes\.txt, that is not PNG/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a chat page of 512 KB or more is refused, naming its biggest parts", () => {
+  const form = sample();
+  form.questions[0].options[1].html = "<p>" + "x".repeat(300 * 1024) + "</p>";
+  form.questions[1].context = `![big](data:image/png;base64,${"A".repeat(280 * 1024)})`;
+  const d = prepare(form, { chat: true });
+  const page = buildPage(d, { mode: "chat" });
+  assert.throws(() => checkChatSize(page, d), e =>
+    /would be \d+ KB/.test(e.message) && /the html of question 1, option 2 \(300 KB\), a picture in question 2 \(280 KB\)/.test(e.message));
+  const small = prepare(sample(), { chat: true });
+  assert.doesNotThrow(() => checkChatSize(buildPage(small, { mode: "chat" }), small));
+});
+
+test("an option's html cannot end the page's script, and its frame carries it whole", () => {
+  const form = sample();
+  form.questions[0].options[0].html = "<p>a</p><script>parent.x=1</script><!-- c -->";
+  const d = prepare(form);
+  for (const mode of MODES) {
+    const html = buildPage(d, { mode });
+    assert.deepEqual(jsonElement(html, "decider-form"), d);
   }
 });

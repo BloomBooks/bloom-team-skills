@@ -96,7 +96,10 @@ export function showInChat({ form, name, topic, scratchDir, platform = process.p
   // A watcher needs clipboard.ps1, so it runs only on Windows.
   const watcher = platform === "win32";
   const file = pageFileName(name, decider.id);
-  fs.writeFileSync(path.join(scratchDir, file), buildPage(decider, { mode: "chat", watcher }));
+  const page = buildPage(decider, { mode: "chat", watcher });
+  try { forms.checkChatSize(page, decider); }
+  catch (e) { return { code: 2, err: e.message }; }
+  fs.writeFileSync(path.join(scratchDir, file), page);
   const { log } = watcherFiles(decider.id, tmp);
   if (watcher) startWatcher(["--id", decider.id, "--name", name, "--topic", topic, "--log", log]);
   const out = [
@@ -293,6 +296,8 @@ if (isMain(import.meta.url)) {
   let form;
   try { form = JSON.parse(fs.readFileSync(o.formPath, "utf8")); }
   catch (e) { console.error(`could not read the form's JSON from ${o.formPath}: ${e.message}`); process.exit(2); }
+  try { form = forms.readFiles(form, path.dirname(path.resolve(o.formPath))); }
+  catch (e) { console.error(e.message); process.exit(2); }
 
   if (inChat(process.env, o.browser)) {
     const r = showInChat({ form, name: o.name, topic, scratchDir: process.env.ORCA_CHAT_SCRATCH_DIR, startWatcher });

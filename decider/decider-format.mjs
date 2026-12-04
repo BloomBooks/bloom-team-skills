@@ -17,6 +17,7 @@
  * @property {string} why Markdown: why a person would pick it. The recommended option's says why it is recommended.
  * @property {{ level: RiskLevel, why: string }} risk How likely it is to go wrong, and in a few words what could.
  * @property {{ lines: number, why: string }} code The estimated lines of code added or changed (0 for none), and where they are.
+ * @property {string} [html] An HTML document drawn under the option's label, in a sandboxed frame: a mockup, a swatch, a diagram. In the JSON that an agent writes it may be a path to an .html file, relative to the JSON, which build-form.mjs's readFiles reads in.
  * @property {boolean} [recommended]
  * @property {Effect} [effect] For a work item of the Greenhouse: `ready` puts it up again, `cancel` ends it.
  * @property {string} instruction What whoever acts on the pick is told, written to stand alone.
@@ -67,7 +68,7 @@ export const STEP_LIMITS = { min: 3, max: 7 };
 
 /** What a decider is, field by field, as a refusal says it. */
 export const DECIDER_SHAPE =
-  'a decider is { goal?, steps?, status?, after?, about?, url?, context?, questions: [{ question, context, options: [{ label, why, risk: { level, why }, code: { lines, why }, recommended?, effect?, instruction }], leaveAsIs?, leaveAsIsRecommended?, codeComment? }] }, or one such question by itself: ' +
+  'a decider is { goal?, steps?, status?, after?, about?, url?, context?, questions: [{ question, context, options: [{ label, why, risk: { level, why }, code: { lines, why }, html?, recommended?, effect?, instruction }], leaveAsIs?, leaveAsIsRecommended?, codeComment? }] }, or one such question by itself: ' +
   '`question` is the decision as one question; each `context`, and each option\'s `why`, is Markdown, which may show pictures; ' +
   'an option\'s `risk.level` is "low", "medium" or "high", with a short phrase in `risk.why` that says what could go wrong, and its `code.lines` is the estimated number of lines of code added or changed, a whole number, 0 for none, with a short phrase in `code.why` that says where they are, such as "one test file" or "none"; ' +
   "at most one option of a question is `recommended`; `instruction` is what whoever acts on the pick is told, written to stand alone; " +
@@ -159,6 +160,7 @@ function questionOr(q, workItem) {
     for (const key of ["label", "why", "instruction"]) if (!text(o[key])) return `${where} has no \`${key}\``;
     if (!isObject(o.risk) || !RISK_LEVELS.includes(o.risk.level) || !text(o.risk.why)) return `${where} needs \`risk\`: { level: "low" | "medium" | "high", why }`;
     if (!isObject(o.code) || !Number.isInteger(o.code.lines) || o.code.lines < 0 || !text(o.code.why)) return `${where} needs \`code\`: { lines: a whole number, why }`;
+    if (o.html !== undefined && !(typeof o.html === "string" && o.html.includes("<"))) return `${where} has an \`html\` that is not HTML: give the HTML itself, or a path to an .html file next to the form's JSON`;
     if (o.effect !== undefined && !EFFECTS.includes(o.effect)) return `${where} has an \`effect\` that is not "ready" or "cancel"`;
     if (workItem && o.effect === undefined) return `${where} has no \`effect\`: "ready" (the work item goes up again) or "cancel" (nobody will do it)`;
     kept.push({
@@ -166,6 +168,7 @@ function questionOr(q, workItem) {
       why: text(o.why),
       risk: { level: o.risk.level, why: text(o.risk.why) },
       code: { lines: o.code.lines, why: text(o.code.why) },
+      ...(o.html !== undefined ? { html: o.html } : {}),
       ...(o.recommended === true ? { recommended: true } : {}),
       ...(o.effect !== undefined ? { effect: o.effect } : {}),
       instruction: text(o.instruction),
