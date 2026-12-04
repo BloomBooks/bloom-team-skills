@@ -24,7 +24,8 @@
 // The dashboard service is then set up from the clone (orca-bloom-dashboard-plugin/install.mjs): its Claude
 // Code hooks, the service itself, and its Orca plugin, which starts the service with Orca. Orca does not run the
 // plugin until the developer approves its access, which /update-team-skills asks for.
-// Each run also makes sure ~/.claude/CLAUDE.md imports this clone's TEAM-AGENTS.md, and, where
+// Each run also makes sure ~/.claude/CLAUDE.md imports this clone's TEAM-AGENTS.md, that Claude Code
+// adds no co-author line of its own to commits (attribution.mjs), and, where
 // /update-team-skills set up the Greenhouse worker, pulls its instructions and installs it again.
 //
 // ~/.claude/bloom-team-skills-update.json records the last successful update day; each run's
@@ -35,6 +36,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { withoutClaudeAttribution } from "./attribution.mjs";
 
 const scriptPath = fileURLToPath(import.meta.url);
 const repo = path.dirname(path.dirname(scriptPath));
@@ -222,14 +224,30 @@ function ensureTeamAgentsImport() {
     return `added ${line} to ${claudeMdFile}`;
 }
 
+// Turns off Claude Code's co-author line and pull request text in ~/.claude/settings.json
+// (attribution.mjs says when). Returns what it did, or "" when nothing changed.
+function ensureNoClaudeAttribution() {
+    let settings = {};
+    try {
+        settings = JSON.parse(fs.readFileSync(settingsFile, "utf8"));
+    } catch (e) {
+        if (e.code !== "ENOENT") return `could not read ${settingsFile}, so Claude's attribution stays: ${e.message}`;
+    }
+    const changed = withoutClaudeAttribution(settings);
+    if (!changed) return "";
+    fs.writeFileSync(settingsFile, JSON.stringify(changed, null, 2) + "\n");
+    return `turned off Claude's co-author line in ${settingsFile}`;
+}
+
 async function runNow() {
     const result = pull();
     const linked = linkNewSkills();
     const unlinked = unlinkGoneSkills();
     const imported = ensureTeamAgentsImport();
+    const unattributed = ensureNoClaudeAttribution();
     const plugins = installDashboard();
     const worker = installGreenhouseWorker();
-    log(`${result.msg}${linked.length ? `; linked ${linked.join(", ")}` : ""}${unlinked.length ? `; removed the links of ${unlinked.join(", ")}` : ""}${imported ? `; ${imported}` : ""}${plugins ? `; ${plugins}` : ""}${worker ? `; ${worker}` : ""}`);
+    log(`${result.msg}${linked.length ? `; linked ${linked.join(", ")}` : ""}${unlinked.length ? `; removed the links of ${unlinked.join(", ")}` : ""}${imported ? `; ${imported}` : ""}${unattributed ? `; ${unattributed}` : ""}${plugins ? `; ${plugins}` : ""}${worker ? `; ${worker}` : ""}`);
     // A skipped or failed pull leaves the day unrecorded, so the next session tries again.
     if (result.ok) fs.writeFileSync(stampFile, JSON.stringify({ day: today() }) + "\n");
 }
@@ -272,6 +290,7 @@ const arg = process.argv[2];
 if (arg === "--install") {
     install();
     console.log(ensureTeamAgentsImport() || "TEAM-AGENTS.md import already in CLAUDE.md");
+    console.log(ensureNoClaudeAttribution() || "Claude's attribution already set in settings.json");
 } else if (arg === "--now") {
     await runNow();
 } else if (arg === "--pull") {

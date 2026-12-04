@@ -49,7 +49,9 @@ overwrites an existing link or touches skills that aren't part of this repo.
    approving its Orca plugin. Results go to `~/.claude/bloom-team-skills-update.log`.
    The same command, and each daily run, also adds `@<repo>/TEAM-AGENTS.md` to
    `~/.claude/CLAUDE.md` when no line there imports a `TEAM-AGENTS.md` yet, so the team-wide rules
-   load in every session.
+   load in every session. It also sets Claude Code's `attribution` in `~/.claude/settings.json` to
+   empty when the developer has not set it, so that their commits carry no `Co-Authored-By: Claude`
+   line and their pull requests no Claude Code line.
 6. **Set up the dashboard.** Run `node <repo>/orca-bloom-dashboard-plugin/install.mjs`. It writes the
    dashboard service's Claude Code hooks into `~/.claude/settings.json`, starts the service from
    the clone when Orca is running, and loads its Orca plugin (the Bloom
