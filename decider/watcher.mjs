@@ -104,6 +104,7 @@ export async function watch({ id, name, events, send, reply, sessionAlive, settl
   // A session counts as gone only when two checks in a row do not find it, since Orca knows a
   // chat again only some moments after it starts up.
   let missing = 0;
+  let checking = null;
   const tell = async (what, ...args) => {
     try { await service[what]?.(...args); }
     catch (e) { log(`could not tell the dashboard service (${what}): ${e.message}`); }
@@ -147,14 +148,20 @@ export async function watch({ id, name, events, send, reply, sessionAlive, settl
         const [n, unit] = maxAgeMs >= HOUR ? [Math.round(maxAgeMs / HOUR), "hour"] : [Math.max(1, Math.round(maxAgeMs / 60_000)), "minute"];
         return end(3, `no answers came in ${n} ${unit}${n === 1 ? "" : "s"}`);
       }
-      if (t - checkedAt < sessionCheckMs) continue;
-      checkedAt = t;
-      let alive = true;
-      try { alive = await sessionAlive(); }
-      catch (err) { log("could not ask Orca whether the session is there, so it counts as there: " + err.message); }
-      missing = alive ? 0 : missing + 1;
-      if (missing === 1) log("Orca does not have the session; it will look once more before ending");
       if (missing >= 2) return end(3, "its Orca session is gone");
+      // The question to Orca is not awaited here: it can take long, and a tick that waited for it
+      // would miss the session settling the form meanwhile. Its answer is acted on at a later tick.
+      if (t - checkedAt >= sessionCheckMs && !checking) {
+        checkedAt = t;
+        checking = (async () => {
+          let alive = true;
+          try { alive = await sessionAlive(); }
+          catch (err) { log("could not ask Orca whether the session is there, so it counts as there: " + err.message); }
+          missing = alive ? 0 : missing + 1;
+          if (missing === 1) log("Orca does not have the session; it will look once more before ending");
+          checking = null;
+        })();
+      }
     }
   }
   return end(3, "clipboard.ps1 stopped");

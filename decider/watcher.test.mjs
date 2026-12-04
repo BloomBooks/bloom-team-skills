@@ -112,6 +112,15 @@ test("the watcher's result says whether clipboard.ps1 was told restore or keep",
   assert.equal((await run([{ e: { text: block("plan-5d2e") } }], { reply: async () => { throw new Error("EPIPE"); } })).result.replied, false, "a reply that did not get through");
 });
 
+test("a form is settled at the next tick even while Orca has not answered about the session", async () => {
+  // The question to Orca never comes back; the tick two seconds later still sees the settling.
+  let looks = 0;
+  const r = await run([{ e: { tick: true }, at: 5 * MIN }, { e: { tick: true }, at: 5 * MIN + 2000 }],
+    { sessionAlive: () => new Promise(() => {}), settled: () => ++looks === 2 });
+  assert.equal(r.result.code, 0);
+  assert.match(r.result.why, /settled/);
+});
+
 test("takeSettled says true once for a settled file and takes it away", () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "watcher-test-"));
   try {
