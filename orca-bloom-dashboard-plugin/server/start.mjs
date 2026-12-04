@@ -16,6 +16,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import fs from "node:fs";
 import { ORIGIN, dataDir, dataFile, serviceKey, writeJsonFile, orcaRunning } from "./env.mjs";
+import { withoutOrcaSession } from "./orca-call.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -49,7 +50,8 @@ if (!was && !(await orcaRunning())) {
   process.exit(args.includes("--show") ? 1 : 0);
 }
 if (!was) {
-  spawn(process.execPath, [path.join(here, "service.mjs"), "--wait", "10000"], { detached: true, stdio: "ignore", windowsHide: true }).unref();
+  // Whoever runs this may be inside an Orca session; the service is not part of it.
+  spawn(process.execPath, [path.join(here, "service.mjs"), "--wait", "10000"], { detached: true, stdio: "ignore", windowsHide: true, env: withoutOrcaSession(process.env) }).unref();
   for (let i = 0; i < 60 && !(await running()); i++) await new Promise(r => setTimeout(r, 250));
 }
 const now = await running();

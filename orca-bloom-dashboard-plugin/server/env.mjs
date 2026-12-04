@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFile, execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { isOrcaSessionVariable } from "./orca-call.mjs";
 
 export const PORT = Number(process.env.BLOOM_DASHBOARD_PORT || 47600);
 export const ORIGIN = `http://127.0.0.1:${PORT}`;
@@ -84,7 +85,9 @@ export function writeJsonFile(file, value) {
 export function ownEnvironment() {
   fs.mkdirSync(dataDir(), { recursive: true });
   process.chdir(dataDir());
-  for (const name of Object.keys(process.env)) if (/^ELECTRON_/i.test(name)) delete process.env[name];
+  // An Orca session's variables go too: every call of the orca CLI that the service or a process
+  // that it starts makes would otherwise be that session's (orca-call.mjs).
+  for (const name of Object.keys(process.env)) if (/^ELECTRON_/i.test(name) || isOrcaSessionVariable(name)) delete process.env[name];
   // Claude Code sets this in its child processes; with it Windows stops finding a .cmd's target.
   delete process.env.NoDefaultCurrentDirectoryInExePath;
   if (process.platform !== "win32") return;

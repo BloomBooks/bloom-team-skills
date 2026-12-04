@@ -71,6 +71,7 @@ import { prComments } from "./pr-comments.mjs";
 import { STANDUP } from "./standup.mjs";
 import { changeTask, readTasks, TASK_ACTIONS } from "./tasks.mjs";
 import { unconfirmed } from "./stale-worktrees.mjs";
+import { withoutOrcaSession } from "./orca-call.mjs";
 import { orca, norm, setLog, bringOrcaToFront, openWorktree, createWorktree, runSkill, sendPrompt, openInVsCode, launchClaude, openPrWorktree, orcaRepoId, agentTerminal } from "../../orca-worktrees.mjs";
 import { developer } from "../../developer.mjs";
 import { openChange, openCommit } from "./open-change.mjs";
@@ -817,7 +818,7 @@ function restart(why) {
   log(`restarting: ${why}`);
   saveCache();
   writeJsonFile(dataFile("runs.json"), runs);
-  spawn(process.execPath, [path.join(serviceDir, "service.mjs"), "--wait", "20000", "--no-window", ...(orcaPid ? ["--orca", String(orcaPid)] : [])], { detached: true, stdio: "ignore", windowsHide: true }).unref();
+  spawn(process.execPath, [path.join(serviceDir, "service.mjs"), "--wait", "20000", "--no-window", ...(orcaPid ? ["--orca", String(orcaPid)] : [])], { detached: true, stdio: "ignore", windowsHide: true, env: withoutOrcaSession(process.env) }).unref();
   for (const c of streams.values()) c.res.end();
   server.close();
   setTimeout(() => process.exit(0), 300);
