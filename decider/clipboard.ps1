@@ -56,8 +56,66 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
-Add-Type -Namespace BloomDecider -Name Clip -MemberDefinition @'
-[DllImport("user32.dll")] public static extern uint GetClipboardSequenceNumber();
+Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+namespace BloomDecider {
+  public static class Clip {
+    [DllImport("user32.dll")] public static extern uint GetClipboardSequenceNumber();
+    [DllImport("user32.dll", SetLastError = true)] static extern bool OpenClipboard(IntPtr owner);
+    [DllImport("user32.dll")] static extern bool CloseClipboard();
+    [DllImport("user32.dll")] static extern bool EmptyClipboard();
+    [DllImport("user32.dll", SetLastError = true)] static extern IntPtr SetClipboardData(uint format, IntPtr memory);
+    [DllImport("kernel32.dll")] static extern IntPtr GlobalAlloc(uint flags, UIntPtr bytes);
+    [DllImport("kernel32.dll")] static extern IntPtr GlobalLock(IntPtr memory);
+    [DllImport("kernel32.dll")] static extern bool GlobalUnlock(IntPtr memory);
+    [DllImport("kernel32.dll")] static extern IntPtr GlobalFree(IntPtr memory);
+    const uint CF_DIB = 8, CF_UNICODETEXT = 13, CF_HDROP = 15, GMEM_MOVEABLE = 2;
+
+    static void Set(uint format, byte[] bytes) {
+      IntPtr memory = GlobalAlloc(GMEM_MOVEABLE, (UIntPtr)bytes.Length);
+      if (memory == IntPtr.Zero) throw new OutOfMemoryException();
+      Marshal.Copy(bytes, 0, GlobalLock(memory), bytes.Length);
+      GlobalUnlock(memory);
+      if (SetClipboardData(format, memory) == IntPtr.Zero) { GlobalFree(memory); throw new Win32Exception(); }
+    }
+
+    // A DROPFILES header (where the names start, a point, whether it is in the non-client area,
+    // and that the names are wide characters) and then each name, each ending in a null, with a
+    // null after the last.
+    static byte[] DropFiles(string[] files) {
+      byte[] names = Encoding.Unicode.GetBytes(string.Join("\0", files) + "\0\0");
+      byte[] all = new byte[20 + names.Length];
+      BitConverter.GetBytes(20).CopyTo(all, 0);
+      BitConverter.GetBytes(1).CopyTo(all, 16);
+      names.CopyTo(all, 20);
+      return all;
+    }
+
+    // Puts `kind`'s content on the clipboard (text, a device-independent bitmap, a list of files,
+    // or nothing for any other kind), but only when the clipboard's sequence number is still
+    // `sequence`. The number is compared while this process holds the clipboard open, so no copy
+    // can come between the comparison and the write. Returns true when it wrote, false when a
+    // newer copy was there and stays. Throws when the clipboard stays busy for about a second.
+    public static bool PutBackIfUnchanged(IntPtr owner, uint sequence, string kind, string text, byte[] dib, string[] files) {
+      for (int tries = 0; !OpenClipboard(owner); tries++) {
+        if (tries >= 40) throw new Win32Exception("the clipboard stayed open in another program");
+        Thread.Sleep(25);
+      }
+      try {
+        if (GetClipboardSequenceNumber() != sequence) return false;
+        EmptyClipboard();
+        if (kind == "text" && !string.IsNullOrEmpty(text)) Set(CF_UNICODETEXT, Encoding.Unicode.GetBytes(text + "\0"));
+        else if (kind == "picture") Set(CF_DIB, dib);
+        else if (kind == "files") Set(CF_HDROP, DropFiles(files));
+        return true;
+      } finally { CloseClipboard(); }
+    }
+  }
+}
 '@
 $clip = [System.Windows.Forms.Clipboard]
 
@@ -95,20 +153,25 @@ function Look {
   return @{ kind = 'other'; value = $null }
 }
 
-# Puts the kept content back on the clipboard, or empties it when nothing was kept. Windows makes
-# the other picture formats (CF_BITMAP among them) from the device-independent bitmap.
-function Put-Back {
-  $v = $script:before.value
-  switch ($script:before.kind) {
-    'text' { if ($v) { $clip::SetText($v) } else { $clip::Clear() } }
-    'picture' {
-      $d = New-Object System.Windows.Forms.DataObject
-      $d.SetData($formats::Dib, (New-Object System.IO.MemoryStream (,$v)))
-      $clip::SetDataObject($d, $true)
+# Puts the kept content back on the clipboard, or empties it when nothing was kept, but only when
+# the clipboard's sequence number is still $sequence: a copy that the developer made after the
+# block came stays. Windows makes the other picture formats (CF_BITMAP among them) from the
+# device-independent bitmap. The clipboard takes a window as the owner of what is written, so a
+# hidden one is made for it.
+function Put-Back([uint32]$sequence) {
+  $owner = New-Object System.Windows.Forms.NativeWindow
+  $owner.CreateHandle((New-Object System.Windows.Forms.CreateParams))
+  try {
+    $v = $script:before.value
+    $kind = [string]$script:before.kind
+    $text = $null; $dib = $null; $files = $null
+    switch ($kind) {
+      'text' { $text = [string]$v }
+      'picture' { $dib = [byte[]]$v }
+      'files' { $files = [string[]]@($v) }
     }
-    'files' { $clip::SetFileDropList($v) }
-    default { $clip::Clear() }
-  }
+    [void][BloomDecider.Clip]::PutBackIfUnchanged($owner.Handle, $sequence, $kind, $text, $dib, $files)
+  } finally { $owner.DestroyHandle() }
 }
 
 function Has-Block([string]$text) {
@@ -151,8 +214,6 @@ while ($true) {
   if ($null -eq $word -or $word -eq 'keep') { exit 0 }
   if ($word -eq 'ignore') { $seen = Seq; continue }
   if ($word -ne 'restore') { Say 'ERROR unknown answer on stdin; the block stays on the clipboard'; exit 2 }
-  # A copy made since the block came has changed the number: that newer content stays.
-  if ((Seq) -ne $now) { exit 0 }
-  try { Put-Back } catch { Say ('ERROR could not put back what the clipboard held: ' + $_.Exception.GetType().Name); exit 1 }
+  try { Put-Back $now } catch { Say ('ERROR could not put back what the clipboard held: ' + $_.Exception.GetType().Name); exit 1 }
   exit 0
 }

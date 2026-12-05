@@ -247,6 +247,9 @@ unmarked HTML:
   report still shows "Draft PR" and that re-running `preflight` would refresh it. Do not
   attempt a blind text substitution on the page.
 - **`NO CHANGE`** → it already says that; leave it.
+- **`NOT PATCHED`** (exit code 3: a marked chip whose `data-pr-state` or label is not in the
+  shape that the script knows) → the script wrote nothing, so there is nothing to commit. Say in
+  the report that the published report still shows the old state, and quote the script's message.
 
 Invoking either skill authorizes this one-chip patch-and-push to the public
 `dev-process-artifacts` repo; it authorizes nothing else in that repo.

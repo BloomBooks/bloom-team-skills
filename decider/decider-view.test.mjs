@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { deciderOr } from "./decider-format.mjs";
-import { startAnswers, startState, controls, afterTyping, questionHtml, viewHtml, markdownWith, basicMarkdown, frameDocument, quickAction } from "./decider-view.mjs";
+import { startAnswers, startState, controls, afterTyping, questionHtml, viewHtml, markdownWith, basicMarkdown, frameDocument, quickAction, afterPost } from "./decider-view.mjs";
 
 const option = (more = {}) => ({
   label: "Keep undo history",
@@ -329,4 +329,11 @@ test("quickAction prefers a lit Send, then a Next that goes somewhere, else noth
   assert.equal(quickAction({ send: { lit: false, disabled: false, label: "Send" }, next: { to: 1, disabled: true } }), null);
   assert.equal(quickAction({ send: { lit: true, disabled: true, label: "Sending…" }, next: null }), null);
   assert.deepEqual(quickAction({ send: { lit: true, disabled: false, label: "Send" }, next: null }), { act: "send", label: "Send" }, "one question alone");
+});
+
+test("after a served page posts its answers: success says the session has them, 409 says it has the first answers, and any other status is an error", () => {
+  assert.equal(afterPost(200), "The session has your answers.");
+  assert.throws(() => afterPost(409), /answered already, and the session has those first answers, so these were not sent/);
+  assert.throws(() => afterPost(404), /could not be sent \(HTTP 404\)/);
+  assert.throws(() => afterPost(500), /could not be sent \(HTTP 500\)/);
 });

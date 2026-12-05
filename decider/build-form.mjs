@@ -14,7 +14,9 @@ import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { isMain } from "../is-main.mjs";
 import { deciderOr } from "./decider-format.mjs";
-import { DECIDER_CSS } from "./decider-view.mjs";
+import { DECIDER_CSS, withoutTags } from "./decider-view.mjs";
+// The same version that form.html loads, so that both read Markdown alike.
+import { lexer, walkTokens } from "./vendor/marked.esm.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const MODES = ["chat", "served", "static"];
@@ -39,6 +41,25 @@ const IMAGE_TYPES = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image
 export const CHAT_PAGE_LIMIT = 512 * 1024;
 
 /**
+ * `markdown` with each picture, ![alt](src), replaced by what `replace(whole, alt, src)` returns.
+ * Picture syntax inside code (a fenced or indented code block, or a code span) is an example to
+ * show, so it stays as it is. Which addresses are pictures is decided by the lexer of marked, the
+ * library that the page renders Markdown with, run on the text that the page gives it
+ * (decider-view.mjs's withoutTags), so this agrees with what the page will draw. A picture is
+ * matched by its address, because marked changes the rest of its text in a table or a list. So
+ * picture syntax inside code that names the same address as a real picture is replaced too: the
+ * file exists, since the picture names it, and a real picture is never left out. Alt text holds no
+ * "[" unless a backslash escapes it, so that a "![" shown as code cannot swallow the picture after it.
+ */
+export function eachPicture(markdown, replace) {
+  const real = new Set();
+  walkTokens(lexer(withoutTags(markdown)), token => { if (token.type === "image") real.add(token.href); });
+  // marked's address has its backslash escapes removed, as in shots\_before.png.
+  const isReal = src => real.has(src) || real.has(src.replace(/\\([!-/:-@[-`{-~])/g, "$1"));
+  return markdown.replace(/!\[((?:\\.|[^[\]\\])*)\]\(([^)\s]+)\)/g, (whole, alt, src) => isReal(src) ? replace(whole, alt, src) : whole);
+}
+
+/**
  * The form with the files that it names read in, from paths relative to `dir` (the folder of its
  * JSON): each Markdown picture, ![alt](shot.png), becomes a `data:` URL, and an option's `html`
  * that is a path to an .html file becomes that file's text. Addresses that are already `data:` or
@@ -52,17 +73,15 @@ export function readFiles(form, dir) {
     catch { throw new Error(`${where} names ${file}, and there is no such file at ${full}`); }
   };
   const pictures = (markdown, where) => typeof markdown !== "string" ? markdown
-    : markdown.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (whole, alt, src) => {
+    : eachPicture(markdown, (whole, alt, src) => {
       if (/^(data:|https?:)/i.test(src)) return whole;
       const type = IMAGE_TYPES[path.extname(src).toLowerCase()];
       if (!type) throw new Error(`${where} has a picture, ${src}, that is not PNG, JPEG, WebP, GIF or SVG`);
       return `![${alt}](data:${type};base64,${read(src, where).toString("base64")})`;
     });
-  const out = { ...form, context: pictures(form.context, "the form's context") };
-  if (Array.isArray(form.questions)) out.questions = form.questions.map((q, n) => {
+  const question = (q, at) => {
     if (!q || typeof q !== "object") return q;
-    const at = `question ${n + 1}`;
-    return {
+    const out = {
       ...q,
       context: pictures(q.context, at),
       leaveAsIsRecommended: pictures(q.leaveAsIsRecommended, at),
@@ -73,9 +92,14 @@ export function readFiles(form, dir) {
         return { ...o, why: pictures(o.why, where), ...(html !== undefined ? { html } : {}) };
       }) : q.options,
     };
-  });
-  // A field that the form did not have stays out of it.
-  for (const q of out.questions || []) if (q && q.leaveAsIsRecommended === undefined) delete q.leaveAsIsRecommended;
+    // A field that the form did not have stays out of it.
+    for (const key of ["context", "leaveAsIsRecommended", "options"]) if (out[key] === undefined) delete out[key];
+    return out;
+  };
+  // A form may be one question by itself (decider-format.mjs's deciderOr takes that shape too).
+  if (form.questions === undefined) return question(form, "the question");
+  const out = { ...form, context: pictures(form.context, "the form's context") };
+  if (Array.isArray(form.questions)) out.questions = form.questions.map((q, n) => question(q, `question ${n + 1}`));
   if (out.context === undefined) delete out.context;
   return out;
 }
@@ -106,7 +130,7 @@ export function checkChatSize(page, decider) {
 const scriptOf = file => fs.readFileSync(path.join(HERE, file), "utf8").replace(/^import .*$/gm, "").replace(/^export (?=(const|function|async function) )/gm, "");
 
 /** JSON that is safe inside a <script> element: every "<" is escaped as a JSON unicode escape. */
-const scriptJson = value => JSON.stringify(value).replace(/</g, "\\u003c");
+export const scriptJson = value => JSON.stringify(value).replace(/</g, "\\u003c");
 
 /**
  * The page's HTML for a prepared decider. `mode` is "chat" (shown inline in an Orca chat),
