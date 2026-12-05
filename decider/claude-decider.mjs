@@ -220,6 +220,15 @@ function focusOrcaTab(done) {
   setTimeout(() => { child.kill(); finish("ORCA_FOCUS timed out"); }, 5000).unref();
 }
 
+/**
+ * Whether a request's Host header names this machine's server on `port`. A web page whose name
+ * someone points at 127.0.0.1 (DNS rebinding) sends its own name as the host, so refusing other
+ * hosts keeps such a page from reading the form and posting answers.
+ */
+export function isOwnHost(host, port) {
+  return host === `127.0.0.1:${port}` || host === `localhost:${port}`;
+}
+
 /** Serves `page` in the browser through the dashboard service or by itself, waits for the answers and prints them. */
 async function serve({ page, name, topic, noOpen, timeoutMin }) {
   // The token keeps other web pages from posting to this port.
@@ -269,6 +278,7 @@ async function serve({ page, name, topic, noOpen, timeoutMin }) {
 
   function serveItself() {
     const server = http.createServer((req, res) => {
+      if (!isOwnHost(req.headers.host, server.address().port)) { res.writeHead(403); res.end(); return; }
       if (req.method === "GET" && (req.url === "/" || req.url === "/index.html")) {
         res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
         res.end(html);

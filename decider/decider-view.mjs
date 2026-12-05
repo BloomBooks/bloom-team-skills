@@ -485,7 +485,8 @@ export function mountDecider(element, decider, options = {}) {
   const onChange = e => {
     const t = e.target;
     if (t.type === "radio") choose(Number(t.dataset.q), t.value);
-    else if (t.dataset.field === "comment") { state.answers[Number(t.dataset.q)].comment = t.checked; changed(); }
+    // The answers changed, so "✓ Copied" is no longer true of them.
+    else if (t.dataset.field === "comment") { state.answers[Number(t.dataset.q)].comment = t.checked; changed(); drawControls(); }
   };
   const onInput = e => {
     const t = e.target, field = t.dataset.field;

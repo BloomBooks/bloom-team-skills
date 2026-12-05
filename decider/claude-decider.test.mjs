@@ -173,3 +173,42 @@ test("openUrl with an opener that does not exist says so on stderr, and this pro
   assert.equal(said.length, 1);
   assert.match(said[0], /Could not open http:\/\/localhost:1\/x in a browser .*open it by hand/);
 });
+
+test("the server that a form runs by itself answers only requests addressed to 127.0.0.1 or localhost", async () => {
+  const { spawn } = await import("node:child_process");
+  const http = await import("node:http");
+  const here = path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"));
+  const env = { ...process.env, BLOOM_DASHBOARD_DATA: fs.mkdtempSync(path.join(scratch, "no-service-")) };
+  delete env.ORCA_TERMINAL_HANDLE;
+  const child = spawn(process.execPath, [path.join(here, "claude-decider.mjs"), "--name", "host-check", path.join(here, "sample-form.json"), "--topic", "host check", "--no-open", "--browser"], { env });
+  let out = "";
+  child.stdout.on("data", d => { out += d; });
+  const exited = new Promise(resolve => child.on("close", resolve));
+  try {
+    const port = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("no DECIDER_URL: " + out)), 15000);
+      child.stdout.on("data", () => { const m = /DECIDER_URL http:\/\/127\.0\.0\.1:(\d+)\//.exec(out); if (m) { clearTimeout(timer); resolve(Number(m[1])); } });
+    });
+    const ask = (method, urlPath, host, body = "") => new Promise((resolve, reject) => {
+      const req = http.request({ host: "127.0.0.1", port, method, path: urlPath, headers: { host } }, res => {
+        let text = "";
+        res.setEncoding("utf8");
+        res.on("data", d => { text += d; });
+        res.on("end", () => resolve({ status: res.statusCode, text }));
+      });
+      req.on("error", reject);
+      req.end(body);
+    });
+    assert.equal((await ask("GET", "/", `rebound.example:${port}`)).status, 403);
+    const page = await ask("GET", "/", `localhost:${port}`);
+    assert.equal(page.status, 200);
+    const endpoint = JSON.parse(/window\.DECIDER_ENDPOINT=("[^"]+")/.exec(page.text)[1]);
+    assert.equal((await ask("POST", endpoint, `rebound.example:${port}`, "forged")).status, 403);
+    assert.equal((await ask("POST", endpoint, `127.0.0.1:${port}`, "the real answers")).status, 200);
+    assert.equal(await exited, 0);
+    assert.match(out, /=== DECIDER ANSWERS \(host-check\) ===\nthe real answers\n/);
+    assert.doesNotMatch(out, /forged/);
+  } finally {
+    child.kill();
+  }
+});
