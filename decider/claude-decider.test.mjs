@@ -1,0 +1,142 @@
+// Tests for claude-decider.mjs: when a decider is shown in a chat, what it writes and prints there,
+// and the served page's bar. Run: node --test decider/claude-decider.test.mjs
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { parseArgs, inChat, pageFileName, visualTitle, showInChat, servedPage, settle } from "./claude-decider.mjs";
+import { watcherFiles, takeSettled, TICK_MS } from "./watcher.mjs";
+
+const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "claude-decider-test-"));
+test.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
+
+// Stand-ins for build-form.mjs's prepare and buildPage, which record how they were called.
+function stubs(id = "plan-5d2e") {
+  const calls = { prepare: [], buildPage: [], watcher: [] };
+  return {
+    calls,
+    prepare: (form, opts) => { calls.prepare.push(opts); if (form.bad) throw new Error("A decider shown in a chat carries the reminder"); return { ...form, id }; },
+    buildPage: (d, opts) => { calls.buildPage.push(opts); return `<p>${d.id} ${opts.mode} ${opts.watcher}</p>`; },
+    startWatcher: args => calls.watcher.push(args),
+  };
+}
+
+test("a decider is shown in a chat when the chat's scratch folder and session are known, unless --browser was given", () => {
+  const env = { ORCA_CHAT_SCRATCH_DIR: "C:/s", ORCA_AGENT_SESSION_ID: "a-1" };
+  assert.equal(inChat(env, false), true);
+  assert.equal(inChat(env, true), false);
+  assert.equal(inChat({ ORCA_CHAT_SCRATCH_DIR: "C:/s" }, false), false);
+  assert.equal(inChat({ ORCA_AGENT_SESSION_ID: "a-1" }, false), false);
+});
+
+test("parseArgs takes --browser, and says what is wrong for each kind of mistake", () => {
+  assert.equal(parseArgs(["--name", "plan", "f.json", "--browser"]).browser, true);
+  assert.match(parseArgs(["--name", "Plan", "f.json"]), /--name takes lowercase/);
+  assert.match(parseArgs(["f.json"]), /--name is missing/);
+  assert.match(parseArgs(["--name", "plan"]), /no form given/);
+  assert.match(parseArgs(["--name", "plan", "f.json", "--timeout-min", "soon"]), /--timeout-min takes/);
+  assert.match(parseArgs(["--name", "plan", "f.json", "g.json"]), /one form at a time/);
+  assert.match(parseArgs(["--name", "plan", "f.json", "--wat"]), /unknown option --wat/);
+});
+
+test("--settled takes a form's id and nothing else", () => {
+  assert.deepEqual(parseArgs(["--settled", "plan-5d2e"]), { settled: "plan-5d2e" });
+  assert.match(parseArgs(["--settled"]), /--settled takes the form's id/);
+  assert.match(parseArgs(["--settled", "../x"]), /--settled takes the form's id/);
+  assert.match(parseArgs(["--settled", "a", "--name", "plan"]), /nothing else/);
+});
+
+test("settling one form stops only that form's watcher, and leaves no file behind", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "settle-test-"));
+  try {
+    const a = watcherFiles("form-a1", tmp), b = watcherFiles("form-b2", tmp);
+    const looked = { a: [], b: [] };
+    // Stands in for the two watchers' ticks: each takes only its own form's file.
+    const pause = async () => { looked.a.push(takeSettled(a.settled)); looked.b.push(takeSettled(b.settled)); };
+    assert.equal(await settle("form-a1", { tmp, pause }), "DECIDER_SETTLED form-a1: its watcher stopped listening");
+    assert.deepEqual(looked, { a: [true], b: [false] });
+    assert.equal(fs.existsSync(a.settled) || fs.existsSync(b.settled), false);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test("settling a form that no watcher takes within one and a half ticks says nothing was listening, and removes the file", async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "settle-test-"));
+  try {
+    let waited = 0;
+    const said = await settle("form-c3", { tmp, pause: async ms => { waited += ms; } });
+    assert.equal(said, "DECIDER_SETTLED form-c3: nothing was listening for this form");
+    assert.equal(waited, TICK_MS * 1.5);
+    assert.equal(fs.existsSync(watcherFiles("form-c3", tmp).settled), false);
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test("a form's own id, of any length, names the page and the watcher's log as it is", () => {
+  const s = stubs("release-plan-6-5-1a2b3c4d");
+  const r = showInChat({ form: { questions: [] }, name: "plan", topic: "t", scratchDir: scratch, platform: "win32", tmp: "T", ...s });
+  assert.equal(r.out[0], "DECIDER_INLINE file=decider-plan-release-plan-6-5-1a2b3c4d.html id=release-plan-6-5-1a2b3c4d watcher=listening");
+  assert.ok(fs.existsSync(path.join(scratch, "decider-plan-release-plan-6-5-1a2b3c4d.html")));
+  assert.deepEqual(s.calls.watcher[0].slice(0, 2), ["--id", "release-plan-6-5-1a2b3c4d"]);
+  assert.equal(s.calls.watcher[0].at(-1), path.join("T", "bloom-decider", "watcher-release-plan-6-5-1a2b3c4d.log"));
+});
+
+test("the page's file name holds only letters, digits, '.', '_' and '-'", () => {
+  assert.equal(pageFileName("plan", "plan-5d2e"), "decider-plan-plan-5d2e.html");
+  assert.equal(pageFileName("plan", "a b/c"), "decider-plan-a-b-c.html");
+});
+
+test("the title in the chat starts with Decisions, has no quote, brace or backslash, and is at most 120 characters", () => {
+  assert.equal(visualTitle('BL-1 "fix" {x}\\y'), "Decisions: BL-1 fix xy");
+  assert.equal(visualTitle("x".repeat(200)).length, 120);
+});
+
+test("in a chat on Windows: the page is written for a watcher, the watcher starts, and the agent is told to end its turn", () => {
+  const s = stubs();
+  const r = showInChat({ form: { questions: [] }, name: "plan", topic: "BL-1-x", scratchDir: scratch, platform: "win32", tmp: "T", ...s });
+  assert.equal(r.code, 0);
+  assert.deepEqual(s.calls.prepare, [{ chat: true }]);
+  assert.deepEqual(s.calls.buildPage, [{ mode: "chat", watcher: true }]);
+  assert.equal(fs.readFileSync(path.join(scratch, "decider-plan-plan-5d2e.html"), "utf8"), "<p>plan-5d2e chat true</p>");
+  assert.deepEqual(s.calls.watcher, [["--id", "plan-5d2e", "--name", "plan", "--topic", "BL-1-x", "--log", path.join("T", "bloom-decider", "watcher-plan-5d2e.log")]]);
+  assert.equal(r.out[0], "DECIDER_INLINE file=decider-plan-plan-5d2e.html id=plan-5d2e watcher=listening");
+  assert.ok(r.out.includes('::orca-visual{file="decider-plan-plan-5d2e.html" title="Decisions: BL-1-x"}'));
+  const settleLine = r.out.find(l => l.includes("--settled"));
+  assert.match(settleLine, /^If the answers reach you any other way \(typed or pasted in this chat\), or you replace this form with a newer one, run `node ".*claude-decider\.mjs" --settled plan-5d2e` so that its watcher stops\.$/);
+  assert.ok(r.out.some(l => l.includes("subject is 'Decider answers (plan)'")));
+});
+
+test("in a chat with no watcher: no watcher starts, and the agent is told that the developer will paste the answers", () => {
+  const s = stubs("q-1");
+  const r = showInChat({ form: { questions: [] }, name: "plan", topic: "t", scratchDir: scratch, platform: "linux", ...s });
+  assert.deepEqual(s.calls.buildPage, [{ mode: "chat", watcher: false }]);
+  assert.deepEqual(s.calls.watcher, []);
+  assert.match(r.out[0], /watcher=none$/);
+  assert.ok(r.out.some(l => /paste/.test(l)));
+});
+
+test("a form that prepare refuses in a chat is exit 2 with the refusal, and nothing is written or started", () => {
+  const s = stubs("refused-1");
+  const r = showInChat({ form: { bad: true }, name: "plan", topic: "t", scratchDir: scratch, platform: "win32", ...s });
+  assert.deepEqual({ code: r.code, err: r.err }, { code: 2, err: "A decider shown in a chat carries the reminder" });
+  assert.equal(fs.existsSync(path.join(scratch, "decider-plan-refused-1.html")), false);
+  assert.deepEqual(s.calls.watcher, []);
+});
+
+test("a served page gets the bar with the topic, the favicon, the title and the address to post to", () => {
+  const html = servedPage("<!doctype html><html><head><title>x</title></head><body><main>form</main></body></html>", "BL-1 <fix>", "/answers/abc");
+  assert.match(html, /<title>BL-1 &lt;fix&gt; · Decider<\/title>/);
+  assert.match(html, /window\.DECIDER_ENDPOINT="\/answers\/abc"/);
+  assert.match(html, /<link rel="icon" href="data:image\/svg\+xml,/);
+  assert.match(html, /<body><div role="banner"[^]*BL-1 &lt;fix&gt;[^]*<main>form<\/main>/);
+});
+
+test("a chat page too big for Orca is refused, and nothing is written or watched", () => {
+  const s = stubs("big-1");
+  s.buildPage = () => "x".repeat(600 * 1024);
+  const before = fs.readdirSync(scratch).length;
+  const r = showInChat({ form: { questions: [] }, name: "big", topic: "t", scratchDir: scratch, platform: "win32", tmp: "T", ...s });
+  assert.equal(r.code, 2);
+  assert.match(r.err, /600 KB, and Orca shows a page only under 512 KB/);
+  assert.equal(fs.readdirSync(scratch).length, before);
+  assert.deepEqual(s.calls.watcher, []);
+});
