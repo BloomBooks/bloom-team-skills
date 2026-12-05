@@ -48,18 +48,29 @@ for (const [name, wrap] of Object.entries(SHAPES)) {
   });
 }
 
-test("a page with no markers is left alone and exits 2", (t) => {
-  const page = `<span class="chip" data-pr-state="draft">Draft PR</span>`;
+// A marked chip whose attribute has single quotes, which the script does not set.
+const singleQuotedChip = `<!-- pr-state:begin --><span class="chip" data-pr-state='draft'>Draft PR</span><!-- pr-state:end -->`;
+
+// Runs the script to ready on a page that it should leave alone, and checks that it did.
+function expectUnwritten(t, page, status, stdout, stderr) {
   const file = reportFile(t, page);
-  expectRun(file, "ready", 2, "NO MARKERS");
+  const r = expectRun(file, "ready", status, stdout);
+  if (stderr) assert.match(r.stderr, stderr);
   assert.equal(fs.readFileSync(file, "utf8"), page);
+}
+
+test("a page with no markers is left alone and exits 2", (t) => {
+  expectUnwritten(t, `<span class="chip" data-pr-state="draft">Draft PR</span>`, 2, "NO MARKERS");
 });
 
-test("a marked chip that it cannot set fully is not written, and exits 3", (t) => {
-  // The attribute's quotes are single, so the attribute cannot be set though the label can.
-  const page = `<!-- pr-state:begin --><span class="chip" data-pr-state='draft'>Draft PR</span><!-- pr-state:end -->`;
-  const file = reportFile(t, page);
-  const r = expectRun(file, "ready", 3, "");
-  assert.match(r.stderr, /NOT PATCHED: no data-pr-state in /);
-  assert.equal(fs.readFileSync(file, "utf8"), page);
+test("a marked chip whose attribute it cannot set is not written, and exits 3", (t) => {
+  expectUnwritten(t, singleQuotedChip, 3, "", /NOT PATCHED: no data-pr-state in /);
+});
+
+test("a marked chip with no label that it knows is not written, and exits 3", (t) => {
+  expectUnwritten(t, chip("draft", "In draft"), 3, "", /NOT PATCHED: no chip label in /);
+});
+
+test("one broken marked chip keeps the whole page from being written, even when another chip could be set", (t) => {
+  expectUnwritten(t, `<header>${chip("draft", "Draft PR")}</header><footer>${singleQuotedChip}</footer>`, 3, "", /NOT PATCHED: no data-pr-state in /);
 });
