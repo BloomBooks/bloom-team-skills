@@ -15,6 +15,8 @@ import { fileURLToPath } from "node:url";
 import { isMain } from "../is-main.mjs";
 import { deciderOr } from "./decider-format.mjs";
 import { DECIDER_CSS } from "./decider-view.mjs";
+// The same version that form.html loads, so that both read Markdown alike.
+import { lexer, walkTokens } from "./vendor/marked.esm.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const MODES = ["chat", "served", "static"];
@@ -40,64 +42,16 @@ export const CHAT_PAGE_LIMIT = 512 * 1024;
 
 /**
  * `markdown` with each picture, ![alt](src), replaced by what `replace(whole, alt, src)` returns.
- * Picture syntax inside a fenced code block, an indented code block or a code span is an example to
- * show, so it stays as it is. As in CommonMark: a fence closes only at a line of the same character, at least as long as
- * the one that opened it, with nothing after it but spaces, and an unclosed fence runs to the end; a
- * code span closes only at a run of as many backticks, within its paragraph; a backslash makes the
- * character after it plain text; and a picture that starts before a code span takes the span into
- * its alt text.
+ * Picture syntax inside code (a fenced or indented code block, or a code span) is an example to
+ * show, so it stays as it is. Which syntax is a picture is decided by the lexer of marked, the
+ * library that the page renders Markdown with, so this agrees with what the page will draw. When
+ * the same picture text appears both as a picture and inside code, every copy is replaced: the
+ * file exists, since the picture names it, and a real picture is never left out.
  */
 export function eachPicture(markdown, replace) {
-  const PICTURE = /!\[([^\]]*)\]\(([^)\s]+)\)/y;
-  const inline = text => {
-    let out = "";
-    for (let i = 0; i < text.length;) {
-      if (text[i] === "\\") { out += text.slice(i, i + 2); i += 2; continue; }
-      PICTURE.lastIndex = i;
-      const picture = text[i] === "!" && PICTURE.exec(text);
-      if (picture) { out += replace(picture[0], picture[1], picture[2]); i += picture[0].length; continue; }
-      if (text[i] === "`") {
-        const run = /^`+/.exec(text.slice(i))[0];
-        const paragraphEnd = text.slice(i).search(/\n[ \t]*\n/);
-        const rest = text.slice(i + run.length, paragraphEnd < 0 ? undefined : i + paragraphEnd);
-        const close = new RegExp(`(?<!\`)${run}(?!\`)`).exec(rest);
-        const end = i + run.length + (close ? close.index + run.length : 0);
-        out += text.slice(i, end);
-        i = end;
-        continue;
-      }
-      out += text[i++];
-    }
-    return out;
-  };
-  const lines = markdown.split(/(?<=\n)/);
-  const blank = line => /^[ \t]*\r?\n?$/.test(line);
-  const indented = line => /^( {4}|\t)/.test(line) && !blank(line);
-  const listItem = line => /^ {0,3}([-*+]|\d{1,9}[.)])[ \t]/.test(line);
-  let out = "", prose = "";
-  for (let n = 0; n < lines.length; n++) {
-    // An indented code block: lines indented four spaces or a tab, after a blank line (or at the
-    // start) that does not follow a list item or its indented text, where indenting continues the item.
-    if (indented(lines[n]) && (n === 0 || blank(lines[n - 1]))) {
-      let before = n - 1;
-      while (before >= 0 && blank(lines[before])) before--;
-      if (before < 0 || (!listItem(lines[before]) && !indented(lines[before]))) {
-        out += inline(prose);
-        prose = "";
-        while (n < lines.length && (indented(lines[n]) || (blank(lines[n]) && lines.slice(n).some(indented)))) out += lines[n++];
-        n--;
-        continue;
-      }
-    }
-    // A fence may be indented any amount, so that one inside a list item counts.
-    const open = /^[ \t]*(`{3,}|~{3,})/.exec(lines[n]);
-    if (!open || (open[1][0] === "`" && lines[n].slice(open[0].length).includes("`"))) { prose += lines[n]; continue; }
-    out += inline(prose) + lines[n];
-    prose = "";
-    const closing = new RegExp(`^[ \\t]*${open[1][0] === "`" ? "`" : "~"}{${open[1].length},}[ \\t]*\\r?\\n?$`);
-    while (++n < lines.length) { out += lines[n]; if (closing.test(lines[n])) break; }
-  }
-  return out + inline(prose);
+  const real = new Set();
+  walkTokens(lexer(markdown), token => { if (token.type === "image") real.add(token.raw); });
+  return markdown.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (whole, alt, src) => real.has(whole) ? replace(whole, alt, src) : whole);
 }
 
 /**

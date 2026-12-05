@@ -182,7 +182,7 @@ test("readFiles leaves picture syntax inside code spans and fenced code blocks a
   }
 });
 
-test("eachPicture finds a fence's close and a code span's close as CommonMark does", () => {
+test("eachPicture replaces the pictures that marked's lexer finds, and leaves picture syntax inside code alone", () => {
   const found = markdown => { const srcs = []; eachPicture(markdown, (whole, alt, src) => { srcs.push(src); return whole; }); return srcs; };
   // A longer fence holds a shorter one, and a fence of the other character, as text.
   assert.deepEqual(found("````md\n```\n![a](inner.png)\n```\n~~~\n![b](tilde.png)\n````\n![c](after.png)"), ["after.png"]);
@@ -200,6 +200,14 @@ test("eachPicture finds a fence's close and a code span's close as CommonMark do
   // An indented code block holds code, but indented text that continues a list item does not.
   assert.deepEqual(found("Like this:\n\n    ![a](in.png)\n\n    ![b](still-in.png)\n\n![c](out.png)"), ["out.png"]);
   assert.deepEqual(found("- An item\n\n    ![a](item.png)"), ["item.png"]);
+  // A list item whose paragraph wraps onto a two-space line keeps its indented picture paragraph.
+  assert.deepEqual(found("- An item that\n  wraps\n\n    ![s](shot.png)"), ["shot.png"]);
+  // A fence indented four spaces in plain prose is an indented code block, still code.
+  assert.deepEqual(found("Text\n\n    ```\n    ![a](in.png)\n    ```\n\n![b](out.png)"), ["out.png"]);
+  // An unclosed fence in a list item ends with the item.
+  assert.deepEqual(found("- ```\n  ![a](in.png)\n\nAfter the list ![b](out.png)"), ["out.png"]);
+  // The same picture text as a picture and inside code: both copies are replaced.
+  assert.deepEqual(found("`![a](x.png)` and ![a](x.png)"), ["x.png", "x.png"]);
   const replaced = eachPicture("Before `![a](x.png)` and ![b](y.png)\n```\n![c](z.png)\n```\n", (w, alt) => `[${alt}]`);
   assert.equal(replaced, "Before `![a](x.png)` and [b]\n```\n![c](z.png)\n```\n");
 });
