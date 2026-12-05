@@ -1518,9 +1518,10 @@ const server = http.createServer(async (req, res) => {
     const answers = pathname.match(/^\/decide\/([a-f0-9]+)\/answers$/);
     if (answers) {
       const body = await readBody(req, 1 << 20);
-      const ok = answerDecider(answers[1], body);
-      if (ok) { note(null, "a decider was answered"); recompute(); }
-      return send(res, ok ? 200 : 404, { ok });
+      const outcome = answerDecider(answers[1], body);
+      if (outcome === "answered") { note(null, "a decider was answered"); recompute(); }
+      // 409 tells the page that the session has the form's first answers, and these went nowhere.
+      return send(res, { answered: 200, "already answered": 409 }[outcome] ?? 404, { ok: outcome === "answered", outcome });
     }
     // A chat's watcher delivered the answers of its decider, or stopped waiting for them.
     const done = pathname.match(/^\/decider\/([a-f0-9]+)\/done$/);

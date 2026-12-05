@@ -74,3 +74,14 @@ test("when the watcher ends its decider, its wait returns with no answers and th
   assert.equal(endDecider(id), false, "a second time");
   assert.equal(endDecider(addDecider({ name: "f", html: "<p>x</p>" }).id), false, "a form with a page is answered, not ended");
 });
+
+test("a form keeps its first answers: a later Send changes nothing and says the form was answered already", async () => {
+  const { id } = addDecider({ name: "h", html: "<p>x</p>" });
+  const waiting = waitForAnswers(id, 60 * MIN);
+  assert.equal(answerDecider(id, "keep it", 1000), "answered");
+  assert.equal(await waiting, "keep it");
+  assert.equal(answerDecider(id, "change it", 2000), "already answered");
+  assert.deepEqual({ answers: getDecider(id).answers, at: getDecider(id).answeredAt }, { answers: "keep it", at: 1000 });
+  assert.equal(await waitForAnswers(id, 10), "keep it");
+  assert.equal(answerDecider("0123456789abcdef01234567", "x"), "unknown");
+});

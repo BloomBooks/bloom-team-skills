@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { parseArgs, inChat, pageFileName, visualTitle, showInChat, servedPage, settle } from "./claude-decider.mjs";
+import { parseArgs, inChat, pageFileName, visualTitle, showInChat, servedPage, settle, spawnOrca, openUrl } from "./claude-decider.mjs";
 import { watcherFiles, takeSettled, TICK_MS } from "./watcher.mjs";
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "claude-decider-test-"));
@@ -139,4 +139,76 @@ test("a chat page too big for Orca is refused, and nothing is written or watched
   assert.match(r.err, /600 KB, and Orca shows a page only under 512 KB/);
   assert.equal(fs.readdirSync(scratch).length, before);
   assert.deepEqual(s.calls.watcher, []);
+});
+
+// Collects what a child process wrote, and its exit code or the error that kept it from starting.
+const outcome = child => new Promise(resolve => {
+  let out = "";
+  child.stdout?.on("data", d => { out += d; });
+  child.on("error", e => resolve({ error: e.message, out }));
+  child.on("close", code => resolve({ code, out }));
+});
+
+test("spawnOrca runs a CLI whose path has spaces, an executable directly and a .cmd file through a shell", { skip: process.platform !== "win32" && "the .cmd case is Windows only" }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "orca cli "));
+  try {
+    const exe = path.join(dir, "fake orca.exe");
+    fs.copyFileSync(process.execPath, exe);
+    assert.deepEqual(await outcome(spawnOrca(exe, ["-p", "40+2"])), { code: 0, out: "42\n" });
+    const cmd = path.join(dir, "fake orca.cmd");
+    fs.writeFileSync(cmd, "@echo %*\r\n");
+    const r = await outcome(spawnOrca(cmd, ["terminal", "switch", "--terminal", "t-1", "--json"]));
+    assert.equal(r.out.trim(), "terminal switch --terminal t-1 --json");
+    assert.throws(() => spawnOrca(cmd, ["a&b"]), /a character that a shell could act on/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("openUrl with an opener that does not exist says so on stderr, and this process keeps running", async t => {
+  const said = [];
+  t.mock.method(console, "error", line => said.push(line));
+  const child = openUrl("http://localhost:1/x", ["no-such-opener-" + process.pid, []]);
+  await new Promise(resolve => child.on("error", () => setImmediate(resolve)));
+  assert.equal(said.length, 1);
+  assert.match(said[0], /Could not open http:\/\/localhost:1\/x in a browser .*open it by hand/);
+});
+
+test("the server that a form runs by itself answers only requests addressed to 127.0.0.1 or localhost", async () => {
+  const { spawn } = await import("node:child_process");
+  const http = await import("node:http");
+  const here = path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"));
+  const env = { ...process.env, BLOOM_DASHBOARD_DATA: fs.mkdtempSync(path.join(scratch, "no-service-")) };
+  delete env.ORCA_TERMINAL_HANDLE;
+  const child = spawn(process.execPath, [path.join(here, "claude-decider.mjs"), "--name", "host-check", path.join(here, "sample-form.json"), "--topic", "host check", "--no-open", "--browser"], { env });
+  let out = "";
+  child.stdout.on("data", d => { out += d; });
+  const exited = new Promise(resolve => child.on("close", resolve));
+  try {
+    const port = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("no DECIDER_URL: " + out)), 15000);
+      child.stdout.on("data", () => { const m = /DECIDER_URL http:\/\/127\.0\.0\.1:(\d+)\//.exec(out); if (m) { clearTimeout(timer); resolve(Number(m[1])); } });
+    });
+    const ask = (method, urlPath, host, body = "") => new Promise((resolve, reject) => {
+      const req = http.request({ host: "127.0.0.1", port, method, path: urlPath, headers: { host } }, res => {
+        let text = "";
+        res.setEncoding("utf8");
+        res.on("data", d => { text += d; });
+        res.on("end", () => resolve({ status: res.statusCode, text }));
+      });
+      req.on("error", reject);
+      req.end(body);
+    });
+    assert.equal((await ask("GET", "/", `rebound.example:${port}`)).status, 403);
+    const page = await ask("GET", "/", `localhost:${port}`);
+    assert.equal(page.status, 200);
+    const endpoint = JSON.parse(/window\.DECIDER_ENDPOINT=("[^"]+")/.exec(page.text)[1]);
+    assert.equal((await ask("POST", endpoint, `rebound.example:${port}`, "forged")).status, 403);
+    assert.equal((await ask("POST", endpoint, `127.0.0.1:${port}`, "the real answers")).status, 200);
+    assert.equal(await exited, 0);
+    assert.match(out, /=== DECIDER ANSWERS \(host-check\) ===\nthe real answers\n/);
+    assert.doesNotMatch(out, /forged/);
+  } finally {
+    child.kill();
+  }
 });
