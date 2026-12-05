@@ -174,6 +174,34 @@ export function servedPage(page, topic, endpoint) {
   return page.replace(/<title>[\s\S]*?<\/title>/i, "").replace(/<head[^>]*>/i, m => m + inject).replace(/<body[^>]*>/i, m => m + servedBy(topic));
 }
 
+/**
+ * Starts the orca CLI `cli` with `args`. The CLI is an executable (orca.exe), which runs without a
+ * shell, so a path with spaces needs no quoting. A development build's CLI is a .cmd file, and on
+ * Windows a bare `orca` may find one on PATH; only a shell runs those, so then the path is quoted
+ * and `args` may hold only letters, digits, "-" and "_". It runs from the home folder, because
+ * Windows looks for a program in the current folder before PATH.
+ */
+export function spawnOrca(cli, args, platform = process.platform) {
+  const options = { cwd: os.homedir(), windowsHide: true };
+  const needsShell = /\.(cmd|bat)$/i.test(cli) || (platform === "win32" && !/\.exe$/i.test(cli) && !/[\\/]/.test(cli));
+  if (!needsShell) return spawn(cli, args, options);
+  if (args.some(a => !/^[\w-]+$/.test(a))) throw new Error("spawnOrca: an argument for a .cmd CLI holds a character that a shell could act on");
+  // A single command string avoids Node's warning about passing an args array with shell: true.
+  return spawn([`"${cli}"`, ...args].join(" "), { ...options, shell: true });
+}
+
+/**
+ * Opens `url` in the default browser with `opener`, a command and its arguments. Returns the
+ * opener's process. An opener that cannot start (xdg-open on a Linux without it) prints why on
+ * stderr and leaves this process running, since it waits for the answers.
+ */
+export function openUrl(url, opener = process.platform === "win32" ? ["cmd", ["/c", "start", "", url]]
+  : process.platform === "darwin" ? ["open", [url]] : ["xdg-open", [url]]) {
+  const child = spawn(opener[0], opener[1], { stdio: "ignore", detached: true });
+  child.on("error", e => console.error(`Could not open ${url} in a browser (${e.message}); open it by hand.`)).unref();
+  return child;
+}
+
 // Inside an Orca terminal, bring the tab of the session that started this server to the front.
 function focusOrcaTab(done) {
   const handle = process.env.ORCA_TERMINAL_HANDLE;
@@ -183,12 +211,8 @@ function focusOrcaTab(done) {
   let out = "";
   let finished = false;
   const finish = note => { if (!finished) { finished = true; done(note); } };
-  // On Windows `orca` is a .cmd shim, which needs a shell; a single command string avoids
-  // Node's warning about passing an args array with shell: true. The handle was checked above.
-  const command = `${cli} terminal switch --terminal ${handle} --json`;
-  const child = process.platform === "win32"
-    ? spawn(command, { shell: true, windowsHide: true })
-    : spawn(cli, ["terminal", "switch", "--terminal", handle, "--json"]);
+  // The handle was checked above, so it is safe in a shell's command line.
+  const child = spawnOrca(cli, ["terminal", "switch", "--terminal", handle, "--json"]);
   child.stdout.on("data", d => { out += d; });
   child.stderr.on("data", d => { out += d; });
   child.on("error", e => finish("ORCA_FOCUS failed: " + e.message));
@@ -206,12 +230,7 @@ async function serve({ page, name, topic, noOpen, timeoutMin }) {
   const deliver = body => focusOrcaTab(focusNote => {
     process.stdout.write(focusNote + "\n=== DECIDER ANSWERS (" + name + ") ===\n" + body + "\n=== END DECIDER ANSWERS ===\n", () => process.exit(0));
   });
-  const openInBrowser = url => {
-    if (noOpen) return;
-    const [cmd, cmdArgs] = process.platform === "win32" ? ["cmd", ["/c", "start", "", url]]
-      : process.platform === "darwin" ? ["open", [url]] : ["xdg-open", [url]];
-    spawn(cmd, cmdArgs, { stdio: "ignore", detached: true }).unref();
-  };
+  const openInBrowser = url => { if (!noOpen) openUrl(url); };
 
   setTimeout(() => {
     console.log("DECIDER_TIMEOUT no answers after " + timeoutMin + " minutes");

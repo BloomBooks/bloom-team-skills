@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { parseArgs, inChat, pageFileName, visualTitle, showInChat, servedPage, settle } from "./claude-decider.mjs";
+import { parseArgs, inChat, pageFileName, visualTitle, showInChat, servedPage, settle, spawnOrca, openUrl } from "./claude-decider.mjs";
 import { watcherFiles, takeSettled, TICK_MS } from "./watcher.mjs";
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "claude-decider-test-"));
@@ -139,4 +139,37 @@ test("a chat page too big for Orca is refused, and nothing is written or watched
   assert.match(r.err, /600 KB, and Orca shows a page only under 512 KB/);
   assert.equal(fs.readdirSync(scratch).length, before);
   assert.deepEqual(s.calls.watcher, []);
+});
+
+// Collects what a child process wrote, and its exit code or the error that kept it from starting.
+const outcome = child => new Promise(resolve => {
+  let out = "";
+  child.stdout?.on("data", d => { out += d; });
+  child.on("error", e => resolve({ error: e.message, out }));
+  child.on("close", code => resolve({ code, out }));
+});
+
+test("spawnOrca runs a CLI whose path has spaces, an executable directly and a .cmd file through a shell", { skip: process.platform !== "win32" && "the .cmd case is Windows only" }, async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "orca cli "));
+  try {
+    const exe = path.join(dir, "fake orca.exe");
+    fs.copyFileSync(process.execPath, exe);
+    assert.deepEqual(await outcome(spawnOrca(exe, ["-p", "40+2"])), { code: 0, out: "42\n" });
+    const cmd = path.join(dir, "fake orca.cmd");
+    fs.writeFileSync(cmd, "@echo %*\r\n");
+    const r = await outcome(spawnOrca(cmd, ["terminal", "switch", "--terminal", "t-1", "--json"]));
+    assert.equal(r.out.trim(), "terminal switch --terminal t-1 --json");
+    assert.throws(() => spawnOrca(cmd, ["a&b"]), /a character that a shell could act on/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("openUrl with an opener that does not exist says so on stderr, and this process keeps running", async t => {
+  const said = [];
+  t.mock.method(console, "error", line => said.push(line));
+  const child = openUrl("http://localhost:1/x", ["no-such-opener-" + process.pid, []]);
+  await new Promise(resolve => child.on("error", () => setImmediate(resolve)));
+  assert.equal(said.length, 1);
+  assert.match(said[0], /Could not open http:\/\/localhost:1\/x in a browser .*open it by hand/);
 });

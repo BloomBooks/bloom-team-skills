@@ -143,6 +143,45 @@ test("readFiles reads each Markdown picture and each option's .html file, from t
   }
 });
 
+test("readFiles reads the files of a form that is one question by itself", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "decider-files-"));
+  try {
+    fs.writeFileSync(path.join(dir, "shot.png"), Buffer.from([1, 2, 3]));
+    fs.writeFileSync(path.join(dir, "a.html"), "<p>Mock A</p>");
+    const one = sample().questions[0];
+    one.context = "Now: ![now](shot.png)";
+    one.options[0].why = "See ![it](shot.png).";
+    one.options[0].html = "a.html";
+    const read = readFiles(one, dir);
+    assert.equal(read.context, "Now: ![now](data:image/png;base64,AQID)");
+    assert.equal(read.options[0].why, "See ![it](data:image/png;base64,AQID).");
+    assert.equal(read.options[0].html, "<p>Mock A</p>");
+    assert.equal(prepare(read).questions[0].options[0].html, "<p>Mock A</p>");
+    assert.equal("leaveAsIsRecommended" in read, "leaveAsIsRecommended" in one);
+
+    const missing = sample().questions[0];
+    missing.options[1].html = "gone.html";
+    assert.throws(() => readFiles(missing, dir), /the question, option 2 names gone\.html/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("readFiles leaves picture syntax inside code spans and fenced code blocks alone", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "decider-files-"));
+  try {
+    fs.writeFileSync(path.join(dir, "shot.png"), Buffer.from([1, 2, 3]));
+    const form = sample();
+    form.context = "Write `![alt](example.png)` or ``![a](b.png) `x` `` to show ![real](shot.png).\n\n" +
+      "```md\n![alt](fenced.png)\n```\n\nAfter ![again](shot.png)\n\n~~~\n![open](unclosed.png)";
+    const read = readFiles(form, dir);
+    assert.equal(read.context, "Write `![alt](example.png)` or ``![a](b.png) `x` `` to show ![real](data:image/png;base64,AQID).\n\n" +
+      "```md\n![alt](fenced.png)\n```\n\nAfter ![again](data:image/png;base64,AQID)\n\n~~~\n![open](unclosed.png)");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a chat page of 512 KB or more is refused, naming its biggest parts", () => {
   const form = sample();
   form.questions[0].options[1].html = "<p>" + "x".repeat(300 * 1024) + "</p>";

@@ -83,16 +83,22 @@ export function deciderPage(id) {
   return d.html.replace(/window\.DECIDER_ENDPOINT\s*=\s*"[^"]*"/, `window.DECIDER_ENDPOINT=${JSON.stringify(`/decide/${id}/answers`)}`);
 }
 
-/** Records the answers and hands them to every session waiting on the form. */
+/**
+ * Records the answers and hands them to every session waiting on the form, and returns "answered".
+ * A form keeps its first answers: the session that took them has stopped waiting, so a later Send
+ * (from the page, reloaded) changes nothing and returns "already answered". Returns "unknown" when
+ * there is no such form.
+ */
 export function answerDecider(id, answers, now = Date.now()) {
   const d = getDecider(id);
-  if (!d) return false;
+  if (!d) return "unknown";
+  if (d.answeredAt) return "already answered";
   d.answeredAt = now;
   d.answers = String(answers);
   writeJsonFile(fileOf(id), d);
   for (const give of waiters.get(id) || []) give(d.answers);
   waiters.delete(id);
-  return true;
+  return "answered";
 }
 
 /** Resolves with the form's answers, or with null after `ms` when it has none yet. */

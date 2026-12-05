@@ -77,8 +77,7 @@ html[data-mode=chat] .decider{
       } catch (e) {
         throw new Error(`The answers could not be sent (${e.message}). Copy them and paste them into the chat.`);
       }
-      if (!r.ok) throw new Error(`The answers could not be sent (HTTP ${r.status}). Copy them and paste them into the chat.`);
-      return "The session has your answers.";
+      return afterPost(r.status);
     };
   }
 /*end*/

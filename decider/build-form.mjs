@@ -51,18 +51,21 @@ export function readFiles(form, dir) {
     try { return fs.readFileSync(full); }
     catch { throw new Error(`${where} names ${file}, and there is no such file at ${full}`); }
   };
+  // Picture syntax inside a fenced code block or a code span is an example to show, not a file to
+  // read, so those stretches are kept as they are.
   const pictures = (markdown, where) => typeof markdown !== "string" ? markdown
-    : markdown.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (whole, alt, src) => {
-      if (/^(data:|https?:)/i.test(src)) return whole;
-      const type = IMAGE_TYPES[path.extname(src).toLowerCase()];
-      if (!type) throw new Error(`${where} has a picture, ${src}, that is not PNG, JPEG, WebP, GIF or SVG`);
-      return `![${alt}](data:${type};base64,${read(src, where).toString("base64")})`;
-    });
-  const out = { ...form, context: pictures(form.context, "the form's context") };
-  if (Array.isArray(form.questions)) out.questions = form.questions.map((q, n) => {
+    : markdown.split(/(^[ \t]*(?:```|~~~)[\s\S]*?(?:^[ \t]*(?:```|~~~)[^\n]*$|(?![\s\S]))|(`+)[\s\S]*?[^`]\2(?!`))/m).map((part, n) => {
+      if (part === undefined || n % 3 !== 0) return n % 3 === 1 ? part : "";
+      return part.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (whole, alt, src) => {
+        if (/^(data:|https?:)/i.test(src)) return whole;
+        const type = IMAGE_TYPES[path.extname(src).toLowerCase()];
+        if (!type) throw new Error(`${where} has a picture, ${src}, that is not PNG, JPEG, WebP, GIF or SVG`);
+        return `![${alt}](data:${type};base64,${read(src, where).toString("base64")})`;
+      });
+    }).join("");
+  const question = (q, at) => {
     if (!q || typeof q !== "object") return q;
-    const at = `question ${n + 1}`;
-    return {
+    const out = {
       ...q,
       context: pictures(q.context, at),
       leaveAsIsRecommended: pictures(q.leaveAsIsRecommended, at),
@@ -73,9 +76,14 @@ export function readFiles(form, dir) {
         return { ...o, why: pictures(o.why, where), ...(html !== undefined ? { html } : {}) };
       }) : q.options,
     };
-  });
-  // A field that the form did not have stays out of it.
-  for (const q of out.questions || []) if (q && q.leaveAsIsRecommended === undefined) delete q.leaveAsIsRecommended;
+    // A field that the form did not have stays out of it.
+    for (const key of ["context", "leaveAsIsRecommended", "options"]) if (out[key] === undefined) delete out[key];
+    return out;
+  };
+  // A form may be one question by itself (decider-format.mjs's deciderOr takes that shape too).
+  if (form.questions === undefined) return question(form, "the question");
+  const out = { ...form, context: pictures(form.context, "the form's context") };
+  if (Array.isArray(form.questions)) out.questions = form.questions.map((q, n) => question(q, `question ${n + 1}`));
   if (out.context === undefined) delete out.context;
   return out;
 }
