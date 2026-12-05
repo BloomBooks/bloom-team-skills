@@ -14,7 +14,7 @@ import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { isMain } from "../is-main.mjs";
 import { deciderOr } from "./decider-format.mjs";
-import { DECIDER_CSS } from "./decider-view.mjs";
+import { DECIDER_CSS, withoutTags } from "./decider-view.mjs";
 // The same version that form.html loads, so that both read Markdown alike.
 import { lexer, walkTokens } from "./vendor/marked.esm.js";
 
@@ -43,15 +43,20 @@ export const CHAT_PAGE_LIMIT = 512 * 1024;
 /**
  * `markdown` with each picture, ![alt](src), replaced by what `replace(whole, alt, src)` returns.
  * Picture syntax inside code (a fenced or indented code block, or a code span) is an example to
- * show, so it stays as it is. Which syntax is a picture is decided by the lexer of marked, the
- * library that the page renders Markdown with, so this agrees with what the page will draw. When
- * the same picture text appears both as a picture and inside code, every copy is replaced: the
- * file exists, since the picture names it, and a real picture is never left out.
+ * show, so it stays as it is. Which addresses are pictures is decided by the lexer of marked, the
+ * library that the page renders Markdown with, run on the text that the page gives it
+ * (decider-view.mjs's withoutTags), so this agrees with what the page will draw. A picture is
+ * matched by its address, because marked changes the rest of its text in a table or a list. So
+ * picture syntax inside code that names the same address as a real picture is replaced too: the
+ * file exists, since the picture names it, and a real picture is never left out. Alt text holds no
+ * "[", so that a "![" shown as code cannot swallow the picture after it.
  */
 export function eachPicture(markdown, replace) {
   const real = new Set();
-  walkTokens(lexer(markdown), token => { if (token.type === "image") real.add(token.raw); });
-  return markdown.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (whole, alt, src) => real.has(whole) ? replace(whole, alt, src) : whole);
+  walkTokens(lexer(withoutTags(markdown)), token => { if (token.type === "image") real.add(token.href); });
+  // marked keeps an address percent-encoded as encodeURI makes it, except for "%" itself.
+  const isReal = src => real.has(src) || real.has(encodeURI(src).replace(/%25/g, "%"));
+  return markdown.replace(/!\[([^[\]]*)\]\(([^)\s]+)\)/g, (whole, alt, src) => isReal(src) ? replace(whole, alt, src) : whole);
 }
 
 /**

@@ -94,14 +94,20 @@ const IMAGE_SOURCE = /^(data:image\/(png|jpeg|webp|gif|svg\+xml);base64,|https:)
 const LT = "\uE000";
 
 /**
+ * The Markdown that markdownWith hands to its renderer: an autolink, <https://\u2026>, becomes the bare
+ * address, which Markdown links by itself, and every other "<" becomes LT. build-form.mjs reads
+ * pictures from this same text, so that it finds the pictures that the page will draw.
+ */
+export const withoutTags = markdown => String(markdown ?? "").replace(/<(https?:\/\/[^\s<>]+)>/g, "$1").replace(/</g, LT);
+
+/**
  * A safe Markdown renderer made from `render`: the agent's own HTML is shown as text, every link
  * opens in a new tab, a link that is not http, https or mailto loses its address, and a picture
  * whose address is not a `data:` image or https is left out.
  * @param {(markdown: string) => string} [render] Defaults to basicMarkdown.
  */
 export function markdownWith(render = basicMarkdown) {
-  // An autolink, <https://…>, is passed on as the bare address, which Markdown links by itself.
-  return markdown => String(render(String(markdown ?? "").replace(/<(https?:\/\/[^\s<>]+)>/g, "$1").replace(/</g, LT)) ?? "")
+  return markdown => String(render(withoutTags(markdown)) ?? "")
     .replace(/<a\s([^>]*)>/gi, (_, attrs) => {
       const kept = attrs.replace(/\s*\b(target|rel)="[^"]*"/gi, "").replace(/\bhref="([^"]*)"/i, (href, url) => (/^(https?:|mailto:)/i.test(url) ? href : ""));
       return `<${["a", kept.trim(), 'target="_blank"', 'rel="noreferrer"'].filter(Boolean).join(" ")}>`;

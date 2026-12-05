@@ -206,6 +206,12 @@ test("eachPicture replaces the pictures that marked's lexer finds, and leaves pi
   assert.deepEqual(found("Text\n\n    ```\n    ![a](in.png)\n    ```\n\n![b](out.png)"), ["out.png"]);
   // An unclosed fence in a list item ends with the item.
   assert.deepEqual(found("- ```\n  ![a](in.png)\n\nAfter the list ![b](out.png)"), ["out.png"]);
+  // A "![" shown as code does not swallow the picture after it.
+  assert.deepEqual(found("The syntax starts with `![`. Screenshot: ![Preview](shot.png)"), ["shot.png"]);
+  // A line that starts with a tag is text to the page, which escapes "<", so the picture after it counts.
+  assert.deepEqual(found("<div> is the wrapper.\n![Preview](shot.png)"), ["shot.png"]);
+  // Alt text over two lines of a quote, which marked reads without the "> ".
+  assert.deepEqual(found("> ![two\n> lines](quote.png)"), ["quote.png"]);
   // The same picture text as a picture and inside code: both copies are replaced.
   assert.deepEqual(found("`![a](x.png)` and ![a](x.png)"), ["x.png", "x.png"]);
   const replaced = eachPicture("Before `![a](x.png)` and ![b](y.png)\n```\n![c](z.png)\n```\n", (w, alt) => `[${alt}]`);
