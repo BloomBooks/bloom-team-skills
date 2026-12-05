@@ -63,6 +63,8 @@ const inlineCode = s => escapeHtml(s).replace(/`([^`]+)`/g, "<code>$1</code>");
 /** How big a change of `lines` lines is, in five steps: under 10, under 50, under 200, under 500, and more. No lines is no step. */
 export const sizeOf = lines => (lines <= 0 ? 0 : lines < 10 ? 1 : lines < 50 ? 2 : lines < 200 ? 3 : lines < 500 ? 4 : 5);
 const RISK_STEPS = { low: 1, medium: 2, high: 3 };
+/** The color level of a code size, on risk's scale, so that both meters speak one color language: sizes 1-2 low, 3 medium, 4-5 high. */
+export const codeLevel = size => (size <= 2 ? "low" : size === 3 ? "medium" : "high");
 
 /**
  * Markdown to HTML with no renderer at hand: paragraphs, `code` spans, **bold**,
@@ -118,10 +120,15 @@ export function markdownWith(render = basicMarkdown) {
  * height, and a click anywhere in it, to the form, and takes the theme's tokens that the form
  * sends it. The frame is sandboxed with scripts and no origin of its own, so its HTML cannot reach
  * the form, the page's clipboard answers or the page around the form.
+ *
+ * The document never shows a scrollbar: a scrollbar that came and went as the frame's height
+ * changed would rewrap the text, change the height back, and keep the frame resizing for ever.
+ * A height is reported only when it differs from the last one reported.
  */
 const FRAME_SCRIPT = "<script>(()=>{" +
+  "document.documentElement.style.overflow='hidden';" +
   "const tell=m=>parent.postMessage(Object.assign({deciderFrame:true},m),'*');" +
-  "const height=()=>tell({height:Math.ceil(document.documentElement.getBoundingClientRect().height)});" +
+  "let last=0;const height=()=>{const h=Math.ceil(document.documentElement.getBoundingClientRect().height);if(h!==last){last=h;tell({height:h})}};" +
   "addEventListener('message',e=>{const t=e.source===parent&&e.data&&e.data.deciderTheme;if(!t)return;" +
   "const r=document.documentElement;for(const k in t.tokens)r.style.setProperty(k,t.tokens[k]);if(t.scheme)r.style.colorScheme=t.scheme;height()});" +
   "addEventListener('click',()=>tell({click:true}),true);" +
@@ -191,7 +198,19 @@ export function controls(decider, state, options = {}) {
   return out;
 }
 
-const hasReminder = d => !!(d.goal || (d.steps && d.steps.length) || d.status || d.after);
+/**
+ * The button drawn in the corner of the option just picked, paged: Send once it is lit (every
+ * question answered), otherwise Next while it goes somewhere, otherwise none. It does what the
+ * button of the same name in the row does.
+ * @returns {{ act: "send", label: string } | { go: number, label: "Next" } | null}
+ */
+export function quickAction(c) {
+  if (c.send && c.send.lit && !c.send.disabled) return { act: "send", label: c.send.label };
+  if (c.next && !c.next.disabled) return { go: c.next.to, label: "Next" };
+  return null;
+}
+
+const hasReminder = d =>!!(d.goal || (d.steps && d.steps.length) || d.status || d.after);
 
 /** The reminder: what the work is for, the stages of the whole job, what just finished and what comes after. */
 export function reminderHtml(decider) {
@@ -217,9 +236,12 @@ function costHtml(option) {
   if (!risk && !code) return "";
   return '<div class="decider-cost">' +
     (risk ? `<div class="decider-risk decider-risk-${escapeHtml(risk.level)}"><div class="decider-meter">Risk <span class="decider-steps" role="img" aria-label="${escapeHtml(risk.level)} risk">${marks(3, RISK_STEPS[risk.level] || 0)}</span></div><p>${escapeHtml(risk.why)}</p></div>` : "") +
-    (code ? `<div class="decider-code"><div class="decider-meter">Code <span class="decider-squares" role="img" aria-label="size ${sizeOf(code.lines)} of 5">${marks(5, sizeOf(code.lines))}</span></div><p>${code.lines > 0 ? `~${code.lines} lines, ${escapeHtml(code.why)}` : "none"}</p></div>` : "") +
+    (code ? `<div class="decider-code"><div class="decider-meter">Code <span class="decider-squares${sizeOf(code.lines) ? ` decider-code-${codeLevel(sizeOf(code.lines))}` : ""}" role="img" aria-label="size ${sizeOf(code.lines)} of 5">${marks(5, sizeOf(code.lines))}</span></div><p>${code.lines > 0 ? `~${code.lines} lines, ${escapeHtml(code.why)}` : "none"}</p></div>` : "") +
     "</div>";
 }
+
+/** quickAction's button, for the corner of the option just picked. */
+const quickHtml = q => `<button type="button" class="decider-button decider-primary decider-quick" data-key="quick" ${"act" in q ? `data-act="${q.act}"` : `data-go="${q.go}"`}>${escapeHtml(q.label)}</button>`;
 
 /** Question `n` with its options, the added choices, "Leave comment" and the notes box. */
 export function questionHtml(decider, n, state, options = {}) {
@@ -229,11 +251,13 @@ export function questionHtml(decider, n, state, options = {}) {
   const pick = state.suspended ? null : a.pick;
   const off = isLocked(state) ? " disabled" : "";
   const id = `${o.uid}-q${n}`;
+  const quick = o.paged && pick !== null && !isLocked(state) ? quickAction(controls(decider, state, o)) : null;
   const choice = (value, label, body, recommended) => {
     const chosen = pick === value;
     return `<div class="decider-option${chosen ? " decider-chosen" : ""}" data-q="${n}" data-pick="${value}">` +
       `<label><input type="radio" name="${id}" value="${value}" data-q="${n}" data-key="q${n}-${value}"${chosen ? " checked" : ""}${off}>` +
-      `<span class="decider-label">${inlineCode(label)}${recommended ? ' <span class="decider-tag">Recommended</span>' : ""}</span></label>${body}</div>`;
+      `<span class="decider-label">${inlineCode(label)}${recommended ? ' <span class="decider-tag">Recommended</span>' : ""}</span></label>` +
+      (chosen && quick ? quickHtml(quick) : "") + `${body}</div>`;
   };
   const box = (field, label, rows) => `<textarea class="decider-${field}" rows="${rows}" data-q="${n}" data-field="${field}" data-key="q${n}-${field}" aria-label="${escapeHtml(label)}" placeholder="${escapeHtml(label)}"${off}>${escapeHtml(a[field])}</textarea>`;
 
@@ -421,6 +445,11 @@ export function mountDecider(element, decider, options = {}) {
       const was = view.querySelector(`:scope > ${part}`), is = now.querySelector(`:scope > ${part}`);
       if (was && is) was.replaceWith(is);
     }
+    // The picked option's corner button follows the row: typing in Other can answer the last question.
+    const wasQuick = view.querySelector('[data-key="quick"]'), isQuick = now.querySelector('[data-key="quick"]');
+    if (wasQuick && isQuick) wasQuick.replaceWith(isQuick);
+    else if (wasQuick) wasQuick.remove();
+    else if (isQuick) view.querySelector(".decider-option.decider-chosen > label")?.after(isQuick);
     const below = ":scope > .decider-line, :scope > .decider-out";
     view.querySelectorAll(below).forEach(e => e.remove());
     now.querySelectorAll(below).forEach(e => view.appendChild(e));
@@ -514,16 +543,16 @@ export function mountDecider(element, decider, options = {}) {
 // Each color, radius and font is a custom property named --decider-…, with the fallback below, so
 // that a host maps its own theme onto them.
 export const DECIDER_THEME = {
-  font: 'system-ui, -apple-system, "Segoe UI", sans-serif', "font-heading": "inherit", "font-mono": "ui-monospace, Consolas, monospace", "font-size": "14px",
+  font: 'system-ui, -apple-system, "Segoe UI", sans-serif', "font-heading": 'Georgia, "Times New Roman", serif', "font-mono": "ui-monospace, Consolas, monospace", "font-size": "14px",
   radius: "8px", bg: "#ffffff", fg: "#1f1f1f", surface: "#ffffff", option: "#fafafa", border: "#d9d9d9", input: "#d4d4d4",
-  muted: "#f0f0f0", "muted-fg": "#666666", primary: "#1f1f1f", "primary-fg": "#ffffff", secondary: "#ececec", "secondary-fg": "#1f1f1f",
-  ring: "#2563eb", chosen: "#eef3ff", tag: "#e5e5e5", "tag-fg": "#1f1f1f", link: "#2563eb",
-  low: "#16a34a", medium: "#d97706", high: "#dc2626", "meter-off": "#e2e2e2", "meter-on": "#555555", ok: "#16a34a", error: "#dc2626",
+  muted: "#f0f0f0", "muted-fg": "#666666", primary: "#2563eb", "primary-fg": "#ffffff", secondary: "#ececec", "secondary-fg": "#1f1f1f",
+  ring: "#2563eb", blue: "#2563eb", link: "#2563eb",
+  low: "#a3a3a3", medium: "#6d81b8", high: "#1d4ed8", "meter-off": "#e2e2e2", ok: "#16a34a", error: "#dc2626",
 };
 function cssVar(name) { return `var(--decider-${name}, ${DECIDER_THEME[name]})`; }
 
 export const DECIDER_CSS = `
-.decider{font-family:${cssVar("font")};font-size:${cssVar("font-size")};line-height:1.5;color:${cssVar("fg")}}
+.decider{font-family:${cssVar("font")};font-size:${cssVar("font-size")};line-height:1.5;color:${cssVar("fg")};background:color-mix(in srgb,${cssVar("blue")} 6%,${cssVar("bg")});border:1px solid color-mix(in srgb,${cssVar("blue")} 18%,transparent);border-radius:12px;padding:16px}
 .decider *{box-sizing:border-box}
 :where(.decider) p{margin:0 0 8px}
 :where(.decider) a{color:${cssVar("link")}}
@@ -538,7 +567,7 @@ export const DECIDER_CSS = `
 .decider-stage{display:flex;align-items:center;gap:6px;font-size:13px;padding:3px 10px;border-radius:999px;border:1px solid ${cssVar("border")};color:${cssVar("muted-fg")}}
 .decider-stage.decider-done{color:${cssVar("fg")}}
 .decider-stage.decider-done::before{content:"\\2713";color:${cssVar("ok")};font-weight:700}
-.decider-stage.decider-now{background:${cssVar("primary")};border-color:${cssVar("primary")};color:${cssVar("primary-fg")};font-weight:600}
+.decider-stage.decider-now{background:${cssVar("secondary")};border-color:${cssVar("input")};color:${cssVar("secondary-fg")};font-weight:600}
 .decider-sep{color:${cssVar("muted-fg")}}
 .decider-after{margin:0;font-size:13px;color:${cssVar("muted-fg")}}
 .decider-shared{margin:0 0 14px}
@@ -548,16 +577,21 @@ export const DECIDER_CSS = `
 .decider-dot.decider-answered{background:${cssVar("secondary")};color:${cssVar("secondary-fg")};font-weight:700}
 .decider-dot[aria-current]{border-color:${cssVar("ring")};box-shadow:0 0 0 2px ${cssVar("ring")}}
 .decider-question{border:1px solid ${cssVar("border")};border-radius:${cssVar("radius")};background:${cssVar("surface")};padding:14px 16px;margin:0 0 14px}
-.decider-ask{font-family:${cssVar("font-heading")};font-size:1.1em;line-height:1.35;font-weight:600;margin:0 0 6px}
+.decider-ask{font-family:${cssVar("font-heading")};font-size:1.5em;line-height:1.3;font-weight:400;margin:0 0 8px}
+.decider-context,.decider-why{color:color-mix(in srgb,${cssVar("fg")} 80%,${cssVar("bg")})}
 .decider-options{display:flex;flex-direction:column;gap:8px;margin:12px 0 0}
 .decider-option{border:1px solid ${cssVar("border")};border-radius:${cssVar("radius")};background:${cssVar("option")};padding:10px 12px;cursor:pointer}
-.decider-option.decider-chosen{border-color:${cssVar("ring")};box-shadow:0 0 0 1px ${cssVar("ring")};background:${cssVar("chosen")}}
-.decider-option label{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;font-weight:600;cursor:pointer}
-.decider-option input[type=radio]{width:16px;height:16px;margin:0;flex:none;accent-color:${cssVar("primary")}}
+.decider-option.decider-chosen{border-color:${cssVar("blue")}}
+.decider-option{position:relative}
+.decider-option:has(> .decider-quick) > label{padding-right:84px}
+.decider-button.decider-quick{position:absolute;top:6px;right:8px;padding:3px 14px;font-size:13px}
+.decider-option.decider-chosen label{color:${cssVar("blue")}}
+.decider-option label{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;font-weight:500;cursor:pointer}
+.decider-option input[type=radio]{width:16px;height:16px;margin:0;flex:none;accent-color:${cssVar("blue")}}
 .decider-label{flex:1 1 0;min-width:0}
-.decider-tag{display:inline-block;margin-left:4px;vertical-align:1px;font-size:11px;font-weight:600;padding:1px 8px;border-radius:999px;white-space:nowrap;background:${cssVar("tag")};color:${cssVar("tag-fg")}}
+.decider-tag{display:inline-block;margin-left:4px;vertical-align:1px;font-size:11px;font-weight:600;padding:1px 8px;border-radius:999px;white-space:nowrap;background:color-mix(in srgb,${cssVar("blue")} 18%,transparent);color:${cssVar("blue")}}
 .decider-frame{display:block;width:calc(100% - 26px);height:120px;margin:8px 0 6px 26px;border:1px solid ${cssVar("border")};border-radius:6px;background:transparent;color-scheme:inherit}
-.decider-why{margin:4px 0 0 26px;font-size:.93em;color:${cssVar("muted-fg")}}
+.decider-why{margin:4px 0 0 26px;font-size:.93em}
 .decider-why p{margin:0 0 4px}
 .decider-why p:last-child{margin:0}
 .decider-cost{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 24px;margin:8px 0 0 26px;padding-top:8px;border-top:1px solid ${cssVar("border")};font-size:12.5px;color:${cssVar("muted-fg")}}
@@ -566,10 +600,9 @@ export const DECIDER_CSS = `
 .decider-steps,.decider-squares{display:flex;gap:3px}
 .decider-steps i{width:20px;height:7px;border-radius:2px;background:${cssVar("meter-off")}}
 .decider-squares i{width:9px;height:9px;border-radius:2px;background:${cssVar("meter-off")}}
-.decider-squares i.decider-on{background:${cssVar("meter-on")}}
-.decider-risk-low i.decider-on{background:${cssVar("low")}}
-.decider-risk-medium i.decider-on{background:${cssVar("medium")}}
-.decider-risk-high i.decider-on{background:${cssVar("high")}}
+.decider-risk-low i.decider-on,.decider-code-low i.decider-on{background:${cssVar("low")}}
+.decider-risk-medium i.decider-on,.decider-code-medium i.decider-on{background:${cssVar("medium")}}
+.decider-risk-high i.decider-on,.decider-code-high i.decider-on{background:${cssVar("high")}}
 .decider-pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px}
 :where(.decider) textarea{display:block;width:100%;margin-top:8px;padding:8px;font:inherit;font-size:13px;resize:vertical;background:${cssVar("bg")};color:${cssVar("fg")};border:1px solid ${cssVar("input")};border-radius:${cssVar("radius")}}
 .decider-out{min-height:180px;font-family:${cssVar("font-mono")}}
@@ -579,7 +612,7 @@ export const DECIDER_CSS = `
 .decider-spacer{flex:1}
 .decider-count{font-size:12.5px;color:${cssVar("muted-fg")}}
 .decider-button{font:inherit;padding:8px 16px;border-radius:${cssVar("radius")};border:1px solid ${cssVar("border")};background:${cssVar("secondary")};color:${cssVar("secondary-fg")};cursor:pointer}
-.decider-button.decider-primary{background:${cssVar("primary")};border-color:${cssVar("primary")};color:${cssVar("primary-fg")};font-weight:600}
+.decider-button.decider-primary{background:${cssVar("blue")};border-color:${cssVar("blue")};color:${cssVar("primary-fg")};font-weight:600}
 .decider-button:active:not(:disabled),.decider-dot:active{transform:translateY(1px);filter:brightness(.9)}
 .decider-button:disabled{opacity:.5;cursor:default}
 .decider-button.decider-done,.decider-button.decider-done:disabled{background:transparent;border-color:transparent;color:${cssVar("ok")};font-weight:600;opacity:1;padding-left:4px;padding-right:4px}

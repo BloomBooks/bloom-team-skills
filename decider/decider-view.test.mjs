@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { deciderOr } from "./decider-format.mjs";
-import { startAnswers, startState, controls, afterTyping, questionHtml, viewHtml, markdownWith, basicMarkdown, frameDocument } from "./decider-view.mjs";
+import { startAnswers, startState, controls, afterTyping, questionHtml, viewHtml, markdownWith, basicMarkdown, frameDocument, quickAction } from "./decider-view.mjs";
 
 const option = (more = {}) => ({
   label: "Keep undo history",
@@ -293,4 +293,40 @@ test("frameDocument puts the frame script after <head>, else after the doctype, 
   assert.equal(frameDocument('<head lang="x"><title>t</title></head>'), `<head lang="x">${script}<title>t</title></head>`);
   assert.equal(frameDocument("<!DOCTYPE html><p>x</p>"), `<!DOCTYPE html>${script}<p>x</p>`);
   assert.equal(frameDocument("<p>x</p>"), `${script}<p>x</p>`);
+});
+
+test("the code meter takes risk's color levels: sizes 1-2 low, 3 medium, 4-5 high, and no level for no code", () => {
+  const levels = [[8, "low"], [40, "low"], [120, "medium"], [300, "high"], [900, "high"], [0, null]];
+  const d = deciderOr({ questions: [question({ options: levels.map(([lines], k) => option({ label: `Option ${k}`, code: { lines, why: "somewhere" } })) })] });
+  const found = [...questionHtml(d, 0, startState(d)).matchAll(/<span class="decider-squares([^"]*)"/g)].map(m => (/decider-code-(\w+)/.exec(m[1]) || [])[1] || null);
+  assert.deepEqual(found, levels.map(([, level]) => level));
+});
+
+test("paged, the option just picked carries Next while another question is open, and Send once all are answered", () => {
+  const d = decider(3);
+  const quick = (answered, at, more = {}) => {
+    const h = questionHtml(d, at, stateWith(d, answered, { at, ...more }), { paged: true, send });
+    const buttons = [...h.matchAll(/<button [^>]*decider-quick[^>]*>([^<]*)<\/button>/g)];
+    assert.ok(buttons.length <= 1);
+    if (!buttons.length) return null;
+    const inPicked = /data-pick="0"><label>[\s\S]*?<\/label><button [^>]*decider-quick/.test(h);
+    assert.ok(inPicked, "the button sits in the picked option, right after its label");
+    const [tag, label] = buttons[0];
+    return [label, (/data-go="(\d+)"/.exec(tag) || [])[1] ?? (/data-act="(\w+)"/.exec(tag) || [])[1]];
+  };
+  assert.deepEqual(quick([0], 0), ["Next", "1"]);
+  assert.deepEqual(quick([0, 2], 2), ["Next", "1"], "from the last question, Next goes to the one still open");
+  assert.deepEqual(quick([0, 1, 2], 1), ["Send", "send"]);
+  assert.equal(quick([], 0), null, "nothing is picked");
+  assert.equal(quick([0, 1, 2], 1, { send: "sent" }), null, "the answers are sent and locked");
+  // Stacked, the row's Send is enough.
+  assert.doesNotMatch(questionHtml(d, 0, stateWith(d, [0, 1, 2]), { send }), /decider-quick/);
+});
+
+test("quickAction prefers a lit Send, then a Next that goes somewhere, else nothing", () => {
+  assert.deepEqual(quickAction({ send: { lit: true, disabled: false, label: "Send" }, next: { to: 2, disabled: false } }), { act: "send", label: "Send" });
+  assert.deepEqual(quickAction({ send: { lit: false, disabled: false, label: "Send" }, next: { to: 2, disabled: false } }), { go: 2, label: "Next" });
+  assert.equal(quickAction({ send: { lit: false, disabled: false, label: "Send" }, next: { to: 1, disabled: true } }), null);
+  assert.equal(quickAction({ send: { lit: true, disabled: true, label: "Sending…" }, next: null }), null);
+  assert.deepEqual(quickAction({ send: { lit: true, disabled: false, label: "Send" }, next: null }), { act: "send", label: "Send" }, "one question alone");
 });

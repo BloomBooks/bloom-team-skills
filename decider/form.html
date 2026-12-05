@@ -16,9 +16,9 @@ html:not([data-mode=chat]) .decider{
   --decider-font-size:15px;--decider-font-heading:Georgia,"Times New Roman",serif;--decider-radius:10px;
   --decider-bg:var(--ground);--decider-fg:var(--ink);--decider-surface:var(--card);--decider-option:var(--card);
   --decider-border:var(--line);--decider-input:var(--line);--decider-muted:var(--code);--decider-muted-fg:var(--muted);
-  --decider-primary:var(--accent-strong);--decider-primary-fg:#FFFFFF;--decider-secondary:var(--card);--decider-secondary-fg:var(--accent-strong);
-  --decider-ring:var(--accent);--decider-chosen:var(--accent-tint);--decider-tag:var(--accent-tint);--decider-tag-fg:var(--accent-strong);
-  --decider-link:var(--accent-strong);--decider-meter-off:var(--line);--decider-meter-on:var(--muted)}
+  --decider-primary:#2563eb;--decider-primary-fg:#ffffff;--decider-secondary:var(--card);--decider-secondary-fg:var(--accent-strong);
+  --decider-ring:var(--accent);--decider-blue:var(--accent-strong);
+  --decider-link:var(--accent-strong);--decider-meter-off:var(--line)}
 html:not([data-mode=chat]) .decider-button{border-color:var(--accent-strong)}
 html[data-mode=chat] main{max-width:none;padding:16px}
 html[data-mode=chat] body{background:var(--background,#ffffff);color:var(--foreground,#171717)}
@@ -26,10 +26,10 @@ html[data-mode=chat] .decider{
   --decider-font:var(--font-sans,system-ui,sans-serif);--decider-font-mono:var(--font-mono,ui-monospace,monospace);--decider-radius:var(--radius,8px);
   --decider-bg:var(--background,#ffffff);--decider-fg:var(--foreground,#171717);--decider-surface:var(--background,#ffffff);--decider-option:var(--card,#fafafa);
   --decider-border:var(--border,#d4d4d4);--decider-input:var(--input,#d4d4d4);--decider-muted:var(--muted,#f0f0f0);--decider-muted-fg:var(--muted-foreground,#666666);
-  --decider-primary:var(--primary,#171717);--decider-primary-fg:var(--primary-foreground,#ffffff);--decider-secondary:var(--secondary,#e5e5e5);--decider-secondary-fg:var(--secondary-foreground,#171717);
-  --decider-ring:var(--ring,#2563eb);--decider-chosen:var(--accent,#eef3ff);--decider-tag:var(--secondary,#e5e5e5);--decider-tag-fg:var(--secondary-foreground,#171717);
-  --decider-link:var(--primary,#2563eb);--decider-low:var(--chart-2,#16a34a);--decider-medium:var(--chart-4,#d97706);--decider-high:var(--destructive,#dc2626);
-  --decider-meter-off:var(--border,#e2e2e2);--decider-meter-on:var(--chart-1,#2563eb);--decider-ok:var(--chart-2,#16a34a);--decider-error:var(--destructive,#dc2626)}
+  --decider-primary:#2563eb;--decider-primary-fg:light-dark(#ffffff,#0a0a0a);--decider-secondary:var(--secondary,#e5e5e5);--decider-secondary-fg:var(--secondary-foreground,#171717);
+  --decider-ring:var(--ring,#2563eb);--decider-blue:light-dark(#2563eb,#7aa2f7);
+  --decider-link:var(--primary,#2563eb);--decider-low:color-mix(in srgb,var(--foreground,#171717) 60%,var(--background,#ffffff));--decider-high:light-dark(#1d4ed8,#4d94ff);--decider-medium:color-mix(in srgb,var(--decider-high) 40%,var(--decider-low));
+  --decider-meter-off:var(--border,#e2e2e2);--decider-ok:var(--chart-2,#16a34a);--decider-error:var(--destructive,#dc2626)}
 </style>
 <style data-decider-css>/*DECIDER_CSS*/</style>
 <!-- build-form.mjs puts the decider here as JSON, with every less-than sign escaped so that no text in it can end the element. -->
