@@ -355,7 +355,7 @@ in three, and the Tools:
 
 At the foot of the rail, under "Greenhouse" and in its green, each item shows a page of the
 Greenhouse's own app in a frame, chosen by `bloom-window` in its address: **Status**
-(`status-page#/`), **Needs Help** (`needs#/needs-help`), **Workstreams and Projects** (`orders`),
+(`status-page#/`), **Needs Help** (`needs#/needs-help`), **Workstreams** (`orders`),
 **Data** (`data`) and **How Greenhouse Works** (`how#/how-it-works`). **My Worker**, first among them, frames this
 service's `/greenhouse?only=worker`: the worker page of `page/greenhouse.html` alone, without the
 Greenhouse's app. Each frame is made the first time its item is chosen and kept, hidden, after.
