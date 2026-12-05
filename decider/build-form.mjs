@@ -49,14 +49,14 @@ export const CHAT_PAGE_LIMIT = 512 * 1024;
  * matched by its address, because marked changes the rest of its text in a table or a list. So
  * picture syntax inside code that names the same address as a real picture is replaced too: the
  * file exists, since the picture names it, and a real picture is never left out. Alt text holds no
- * "[", so that a "![" shown as code cannot swallow the picture after it.
+ * "[" unless a backslash escapes it, so that a "![" shown as code cannot swallow the picture after it.
  */
 export function eachPicture(markdown, replace) {
   const real = new Set();
   walkTokens(lexer(withoutTags(markdown)), token => { if (token.type === "image") real.add(token.href); });
-  // marked keeps an address percent-encoded as encodeURI makes it, except for "%" itself.
-  const isReal = src => real.has(src) || real.has(encodeURI(src).replace(/%25/g, "%"));
-  return markdown.replace(/!\[([^[\]]*)\]\(([^)\s]+)\)/g, (whole, alt, src) => isReal(src) ? replace(whole, alt, src) : whole);
+  // marked's address has its backslash escapes removed, as in shots\_before.png.
+  const isReal = src => real.has(src) || real.has(src.replace(/\\([!-/:-@[-`{-~])/g, "$1"));
+  return markdown.replace(/!\[((?:\\.|[^[\]\\])*)\]\(([^)\s]+)\)/g, (whole, alt, src) => isReal(src) ? replace(whole, alt, src) : whole);
 }
 
 /**

@@ -208,6 +208,8 @@ test("eachPicture replaces the pictures that marked's lexer finds, and leaves pi
   assert.deepEqual(found("- ```\n  ![a](in.png)\n\nAfter the list ![b](out.png)"), ["out.png"]);
   // A "![" shown as code does not swallow the picture after it.
   assert.deepEqual(found("The syntax starts with `![`. Screenshot: ![Preview](shot.png)"), ["shot.png"]);
+  // A Windows path, whose backslash marked reads as an escape, and an escaped "[" in alt text.
+  assert.deepEqual(found("![Before](shots\\_before.png) ![a \\[b](x.png)"), ["shots\\_before.png", "x.png"]);
   // A line that starts with a tag is text to the page, which escapes "<", so the picture after it counts.
   assert.deepEqual(found("<div> is the wrapper.\n![Preview](shot.png)"), ["shot.png"]);
   // Alt text over two lines of a quote, which marked reads without the "> ".
