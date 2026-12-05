@@ -40,13 +40,6 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
 - **Idea:** Have the chip step fetch the file through the contents API, patch it, and PUT it back (no working tree), or at least `git add` only the one path; and merge or delete the two collided pairs.
 - **Context:** BloomDesktop BL-17190, PR #8900, Claude Opus 5.5 from John Thomson's machine during merge-without-peer-review.
 
-## 2026-12-01 — patch-report-chip.mjs changes the chip's label but not its data-pr-state
-
-- **Cut:** On a decider report built by `build-form.mjs`, the chip sits in JSON-escaped page data (`data-pr-state=\"draft\"`). `patch-report-chip.mjs` matches only `data-pr-state="[a-z]+"`, so it rewrote the label to "Ready for review" and left the attribute at `draft`, while printing `patched`.
-- **Idea:** Match an optional backslash before each quote (`data-pr-state=\\?"[a-z]+\\?"`) and keep it in the replacement; have the script fail when the attribute it expected to change is unchanged.
-- **Context:** request-peer-review on BloomDesktop BL-17118, PR #8887; Claude Opus 5.5 from John Thomson's machine during request-peer-review.
-- **Seen again 2026-12-03:** request-peer-review on BloomDesktop BL-17156, PR #8977 (Steve McConnel's machine); fixed the attribute by hand between the pr-state markers.
-
 ## 2026-11-30 — A short (8.3) path makes FullName-based relative paths garbage, and a backup script deleted its backup
 
 - **Cut:** The Claude scratchpad path comes in 8.3 form (`C:\Users\JOHNTH~1\...`), but `Get-ChildItem` returns `FullName` in long form, so `$_.FullName.Substring($shortPath.Length)` gives a wrong relative path. A hand-rolled "copy changed files aside, check out master's, run a test, copy them back" script failed every `Copy-Item` and then ran its `Remove-Item` of the backup folder, losing uncommitted work. (`git checkout <rev> -- files` also staged master's versions.)

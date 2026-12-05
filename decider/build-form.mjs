@@ -106,7 +106,7 @@ export function checkChatSize(page, decider) {
 const scriptOf = file => fs.readFileSync(path.join(HERE, file), "utf8").replace(/^import .*$/gm, "").replace(/^export (?=(const|function|async function) )/gm, "");
 
 /** JSON that is safe inside a <script> element: every "<" is escaped as a JSON unicode escape. */
-const scriptJson = value => JSON.stringify(value).replace(/</g, "\\u003c");
+export const scriptJson = value => JSON.stringify(value).replace(/</g, "\\u003c");
 
 /**
  * The page's HTML for a prepared decider. `mode` is "chat" (shown inline in an Orca chat),
