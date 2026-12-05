@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { deciderOr } from "./decider-format.mjs";
-import { startAnswers, startState, controls, afterTyping, questionHtml, viewHtml, markdownWith, basicMarkdown, frameDocument } from "./decider-view.mjs";
+import { startAnswers, startState, controls, afterTyping, questionHtml, viewHtml, markdownWith, basicMarkdown, frameDocument, afterPost } from "./decider-view.mjs";
 
 const option = (more = {}) => ({
   label: "Keep undo history",
@@ -293,4 +293,11 @@ test("frameDocument puts the frame script after <head>, else after the doctype, 
   assert.equal(frameDocument('<head lang="x"><title>t</title></head>'), `<head lang="x">${script}<title>t</title></head>`);
   assert.equal(frameDocument("<!DOCTYPE html><p>x</p>"), `<!DOCTYPE html>${script}<p>x</p>`);
   assert.equal(frameDocument("<p>x</p>"), `${script}<p>x</p>`);
+});
+
+test("after a served page posts its answers: success says the session has them, 409 says it has the first answers, and any other status is an error", () => {
+  assert.equal(afterPost(200), "The session has your answers.");
+  assert.throws(() => afterPost(409), /answered already, and the session has those first answers, so these were not sent/);
+  assert.throws(() => afterPost(404), /could not be sent \(HTTP 404\)/);
+  assert.throws(() => afterPost(500), /could not be sent \(HTTP 500\)/);
 });

@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { prepare, buildPage, readFiles, checkChatSize } from "./build-form.mjs";
+import { prepare, buildPage, readFiles, checkChatSize, eachPicture } from "./build-form.mjs";
 import { DECIDER_SHAPE } from "./decider-format.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -141,6 +141,67 @@ test("readFiles reads each Markdown picture and each option's .html file, from t
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("readFiles reads the files of a form that is one question by itself", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "decider-files-"));
+  try {
+    fs.writeFileSync(path.join(dir, "shot.png"), Buffer.from([1, 2, 3]));
+    fs.writeFileSync(path.join(dir, "a.html"), "<p>Mock A</p>");
+    const one = sample().questions[0];
+    one.context = "Now: ![now](shot.png)";
+    one.options[0].why = "See ![it](shot.png).";
+    one.options[0].html = "a.html";
+    const read = readFiles(one, dir);
+    assert.equal(read.context, "Now: ![now](data:image/png;base64,AQID)");
+    assert.equal(read.options[0].why, "See ![it](data:image/png;base64,AQID).");
+    assert.equal(read.options[0].html, "<p>Mock A</p>");
+    assert.equal(prepare(read).questions[0].options[0].html, "<p>Mock A</p>");
+    assert.equal("leaveAsIsRecommended" in read, "leaveAsIsRecommended" in one);
+
+    const missing = sample().questions[0];
+    missing.options[1].html = "gone.html";
+    assert.throws(() => readFiles(missing, dir), /the question, option 2 names gone\.html/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("readFiles leaves picture syntax inside code spans and fenced code blocks alone", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "decider-files-"));
+  try {
+    fs.writeFileSync(path.join(dir, "shot.png"), Buffer.from([1, 2, 3]));
+    const form = sample();
+    form.context = "Write `![alt](example.png)` or ``![a](b.png) `x` `` to show ![real](shot.png).\n\n" +
+      "```md\n![alt](fenced.png)\n```\n\nAfter ![again](shot.png)\n\n~~~\n![open](unclosed.png)";
+    const read = readFiles(form, dir);
+    assert.equal(read.context, "Write `![alt](example.png)` or ``![a](b.png) `x` `` to show ![real](data:image/png;base64,AQID).\n\n" +
+      "```md\n![alt](fenced.png)\n```\n\nAfter ![again](data:image/png;base64,AQID)\n\n~~~\n![open](unclosed.png)");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("eachPicture finds a fence's close and a code span's close as CommonMark does", () => {
+  const found = markdown => { const srcs = []; eachPicture(markdown, (whole, alt, src) => { srcs.push(src); return whole; }); return srcs; };
+  // A longer fence holds a shorter one, and a fence of the other character, as text.
+  assert.deepEqual(found("````md\n```\n![a](inner.png)\n```\n~~~\n![b](tilde.png)\n````\n![c](after.png)"), ["after.png"]);
+  // A closing line with text after its fence does not close it.
+  assert.deepEqual(found("```\n``` not a close\n![a](in.png)\n```\n![b](out.png)"), ["out.png"]);
+  // A picture whose alt text holds code is still a picture.
+  assert.deepEqual(found("![The `Save` button](shot.png)"), ["shot.png"]);
+  // An escaped backtick starts no code span.
+  assert.deepEqual(found("\\` is a backtick. ![Shot](shot.png) Open `Settings`."), ["shot.png"]);
+  // A code span closes only at a run of as many backticks, and not past its paragraph.
+  assert.deepEqual(found("``a ` ![x](in.png)`` ![y](out.png)"), ["out.png"]);
+  assert.deepEqual(found("`unclosed\n\n![z](next.png)"), ["next.png"]);
+  // A fence inside a list item, indented four spaces, is still a fence.
+  assert.deepEqual(found("1. Write this:\n\n    ~~~md\n    ![a](in.png)\n    ~~~\n\n![b](out.png)"), ["out.png"]);
+  // An indented code block holds code, but indented text that continues a list item does not.
+  assert.deepEqual(found("Like this:\n\n    ![a](in.png)\n\n    ![b](still-in.png)\n\n![c](out.png)"), ["out.png"]);
+  assert.deepEqual(found("- An item\n\n    ![a](item.png)"), ["item.png"]);
+  const replaced = eachPicture("Before `![a](x.png)` and ![b](y.png)\n```\n![c](z.png)\n```\n", (w, alt) => `[${alt}]`);
+  assert.equal(replaced, "Before `![a](x.png)` and [b]\n```\n![c](z.png)\n```\n");
 });
 
 test("a chat page of 512 KB or more is refused, naming its biggest parts", () => {

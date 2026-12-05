@@ -306,6 +306,17 @@ export function afterTyping({ answeredBefore, answeredAfter, copy, composing }) 
 }
 
 /**
+ * What a served page shows after it posted the answers and got back HTTP `status`: the line, or
+ * an Error whose message is shown. 409 means that the form was answered already: the session has
+ * those first answers, and these went nowhere.
+ */
+export function afterPost(status) {
+  if (status === 409) throw new Error("This form was answered already, and the session has those first answers, so these were not sent. To change an answer, tell the session in its chat.");
+  if (status < 200 || status > 299) throw new Error(`The answers could not be sent (HTTP ${status}). Copy them and paste them into the chat.`);
+  return "The session has your answers.";
+}
+
+/**
  * Copies `text` to the clipboard, and resolves to whether that worked. `execFirst` tries
  * document.execCommand before navigator.clipboard, for a frame that refuses the clipboard API: it
  * runs before the first await, so it still counts as part of the click.
@@ -474,7 +485,8 @@ export function mountDecider(element, decider, options = {}) {
   const onChange = e => {
     const t = e.target;
     if (t.type === "radio") choose(Number(t.dataset.q), t.value);
-    else if (t.dataset.field === "comment") { state.answers[Number(t.dataset.q)].comment = t.checked; changed(); }
+    // The answers changed, so "✓ Copied" is no longer true of them.
+    else if (t.dataset.field === "comment") { state.answers[Number(t.dataset.q)].comment = t.checked; changed(); drawControls(); }
   };
   const onInput = e => {
     const t = e.target, field = t.dataset.field;

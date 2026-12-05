@@ -39,6 +39,68 @@ const IMAGE_TYPES = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image
 export const CHAT_PAGE_LIMIT = 512 * 1024;
 
 /**
+ * `markdown` with each picture, ![alt](src), replaced by what `replace(whole, alt, src)` returns.
+ * Picture syntax inside a fenced code block, an indented code block or a code span is an example to
+ * show, so it stays as it is. As in CommonMark: a fence closes only at a line of the same character, at least as long as
+ * the one that opened it, with nothing after it but spaces, and an unclosed fence runs to the end; a
+ * code span closes only at a run of as many backticks, within its paragraph; a backslash makes the
+ * character after it plain text; and a picture that starts before a code span takes the span into
+ * its alt text.
+ */
+export function eachPicture(markdown, replace) {
+  const PICTURE = /!\[([^\]]*)\]\(([^)\s]+)\)/y;
+  const inline = text => {
+    let out = "";
+    for (let i = 0; i < text.length;) {
+      if (text[i] === "\\") { out += text.slice(i, i + 2); i += 2; continue; }
+      PICTURE.lastIndex = i;
+      const picture = text[i] === "!" && PICTURE.exec(text);
+      if (picture) { out += replace(picture[0], picture[1], picture[2]); i += picture[0].length; continue; }
+      if (text[i] === "`") {
+        const run = /^`+/.exec(text.slice(i))[0];
+        const paragraphEnd = text.slice(i).search(/\n[ \t]*\n/);
+        const rest = text.slice(i + run.length, paragraphEnd < 0 ? undefined : i + paragraphEnd);
+        const close = new RegExp(`(?<!\`)${run}(?!\`)`).exec(rest);
+        const end = i + run.length + (close ? close.index + run.length : 0);
+        out += text.slice(i, end);
+        i = end;
+        continue;
+      }
+      out += text[i++];
+    }
+    return out;
+  };
+  const lines = markdown.split(/(?<=\n)/);
+  const blank = line => /^[ \t]*\r?\n?$/.test(line);
+  const indented = line => /^( {4}|\t)/.test(line) && !blank(line);
+  const listItem = line => /^ {0,3}([-*+]|\d{1,9}[.)])[ \t]/.test(line);
+  let out = "", prose = "";
+  for (let n = 0; n < lines.length; n++) {
+    // An indented code block: lines indented four spaces or a tab, after a blank line (or at the
+    // start) that does not follow a list item or its indented text, where indenting continues the item.
+    if (indented(lines[n]) && (n === 0 || blank(lines[n - 1]))) {
+      let before = n - 1;
+      while (before >= 0 && blank(lines[before])) before--;
+      if (before < 0 || (!listItem(lines[before]) && !indented(lines[before]))) {
+        out += inline(prose);
+        prose = "";
+        while (n < lines.length && (indented(lines[n]) || (blank(lines[n]) && lines.slice(n).some(indented)))) out += lines[n++];
+        n--;
+        continue;
+      }
+    }
+    // A fence may be indented any amount, so that one inside a list item counts.
+    const open = /^[ \t]*(`{3,}|~{3,})/.exec(lines[n]);
+    if (!open || (open[1][0] === "`" && lines[n].slice(open[0].length).includes("`"))) { prose += lines[n]; continue; }
+    out += inline(prose) + lines[n];
+    prose = "";
+    const closing = new RegExp(`^[ \\t]*${open[1][0] === "`" ? "`" : "~"}{${open[1].length},}[ \\t]*\\r?\\n?$`);
+    while (++n < lines.length) { out += lines[n]; if (closing.test(lines[n])) break; }
+  }
+  return out + inline(prose);
+}
+
+/**
  * The form with the files that it names read in, from paths relative to `dir` (the folder of its
  * JSON): each Markdown picture, ![alt](shot.png), becomes a `data:` URL, and an option's `html`
  * that is a path to an .html file becomes that file's text. Addresses that are already `data:` or
@@ -52,17 +114,15 @@ export function readFiles(form, dir) {
     catch { throw new Error(`${where} names ${file}, and there is no such file at ${full}`); }
   };
   const pictures = (markdown, where) => typeof markdown !== "string" ? markdown
-    : markdown.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (whole, alt, src) => {
+    : eachPicture(markdown, (whole, alt, src) => {
       if (/^(data:|https?:)/i.test(src)) return whole;
       const type = IMAGE_TYPES[path.extname(src).toLowerCase()];
       if (!type) throw new Error(`${where} has a picture, ${src}, that is not PNG, JPEG, WebP, GIF or SVG`);
       return `![${alt}](data:${type};base64,${read(src, where).toString("base64")})`;
     });
-  const out = { ...form, context: pictures(form.context, "the form's context") };
-  if (Array.isArray(form.questions)) out.questions = form.questions.map((q, n) => {
+  const question = (q, at) => {
     if (!q || typeof q !== "object") return q;
-    const at = `question ${n + 1}`;
-    return {
+    const out = {
       ...q,
       context: pictures(q.context, at),
       leaveAsIsRecommended: pictures(q.leaveAsIsRecommended, at),
@@ -73,9 +133,14 @@ export function readFiles(form, dir) {
         return { ...o, why: pictures(o.why, where), ...(html !== undefined ? { html } : {}) };
       }) : q.options,
     };
-  });
-  // A field that the form did not have stays out of it.
-  for (const q of out.questions || []) if (q && q.leaveAsIsRecommended === undefined) delete q.leaveAsIsRecommended;
+    // A field that the form did not have stays out of it.
+    for (const key of ["context", "leaveAsIsRecommended", "options"]) if (out[key] === undefined) delete out[key];
+    return out;
+  };
+  // A form may be one question by itself (decider-format.mjs's deciderOr takes that shape too).
+  if (form.questions === undefined) return question(form, "the question");
+  const out = { ...form, context: pictures(form.context, "the form's context") };
+  if (Array.isArray(form.questions)) out.questions = form.questions.map((q, n) => question(q, `question ${n + 1}`));
   if (out.context === undefined) delete out.context;
   return out;
 }
