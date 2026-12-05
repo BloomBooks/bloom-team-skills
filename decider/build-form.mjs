@@ -39,6 +39,51 @@ const IMAGE_TYPES = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image
 export const CHAT_PAGE_LIMIT = 512 * 1024;
 
 /**
+ * `markdown` with each picture, ![alt](src), replaced by what `replace(whole, alt, src)` returns.
+ * Picture syntax inside a fenced code block or a code span is an example to show, so it stays as it
+ * is. As in CommonMark: a fence closes only at a line of the same character, at least as long as
+ * the one that opened it, with nothing after it but spaces, and an unclosed fence runs to the end; a
+ * code span closes only at a run of as many backticks, within its paragraph; a backslash makes the
+ * character after it plain text; and a picture that starts before a code span takes the span into
+ * its alt text.
+ */
+export function eachPicture(markdown, replace) {
+  const PICTURE = /!\[([^\]]*)\]\(([^)\s]+)\)/y;
+  const inline = text => {
+    let out = "";
+    for (let i = 0; i < text.length;) {
+      if (text[i] === "\\") { out += text.slice(i, i + 2); i += 2; continue; }
+      PICTURE.lastIndex = i;
+      const picture = text[i] === "!" && PICTURE.exec(text);
+      if (picture) { out += replace(picture[0], picture[1], picture[2]); i += picture[0].length; continue; }
+      if (text[i] === "`") {
+        const run = /^`+/.exec(text.slice(i))[0];
+        const paragraphEnd = text.slice(i).search(/\n[ \t]*\n/);
+        const rest = text.slice(i + run.length, paragraphEnd < 0 ? undefined : i + paragraphEnd);
+        const close = new RegExp(`(?<!\`)${run}(?!\`)`).exec(rest);
+        const end = i + run.length + (close ? close.index + run.length : 0);
+        out += text.slice(i, end);
+        i = end;
+        continue;
+      }
+      out += text[i++];
+    }
+    return out;
+  };
+  const lines = markdown.split(/(?<=\n)/);
+  let out = "", prose = "";
+  for (let n = 0; n < lines.length; n++) {
+    const open = /^ {0,3}(`{3,}|~{3,})/.exec(lines[n]);
+    if (!open || (open[1][0] === "`" && lines[n].slice(open[0].length).includes("`"))) { prose += lines[n]; continue; }
+    out += inline(prose) + lines[n];
+    prose = "";
+    const closing = new RegExp(`^ {0,3}${open[1][0] === "`" ? "`" : "~"}{${open[1].length},}[ \\t]*\\r?\\n?$`);
+    while (++n < lines.length) { out += lines[n]; if (closing.test(lines[n])) break; }
+  }
+  return out + inline(prose);
+}
+
+/**
  * The form with the files that it names read in, from paths relative to `dir` (the folder of its
  * JSON): each Markdown picture, ![alt](shot.png), becomes a `data:` URL, and an option's `html`
  * that is a path to an .html file becomes that file's text. Addresses that are already `data:` or
@@ -51,18 +96,13 @@ export function readFiles(form, dir) {
     try { return fs.readFileSync(full); }
     catch { throw new Error(`${where} names ${file}, and there is no such file at ${full}`); }
   };
-  // Picture syntax inside a fenced code block or a code span is an example to show, not a file to
-  // read, so those stretches are kept as they are.
   const pictures = (markdown, where) => typeof markdown !== "string" ? markdown
-    : markdown.split(/(^[ \t]*(?:```|~~~)[\s\S]*?(?:^[ \t]*(?:```|~~~)[^\n]*$|(?![\s\S]))|(`+)[\s\S]*?[^`]\2(?!`))/m).map((part, n) => {
-      if (part === undefined || n % 3 !== 0) return n % 3 === 1 ? part : "";
-      return part.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (whole, alt, src) => {
-        if (/^(data:|https?:)/i.test(src)) return whole;
-        const type = IMAGE_TYPES[path.extname(src).toLowerCase()];
-        if (!type) throw new Error(`${where} has a picture, ${src}, that is not PNG, JPEG, WebP, GIF or SVG`);
-        return `![${alt}](data:${type};base64,${read(src, where).toString("base64")})`;
-      });
-    }).join("");
+    : eachPicture(markdown, (whole, alt, src) => {
+      if (/^(data:|https?:)/i.test(src)) return whole;
+      const type = IMAGE_TYPES[path.extname(src).toLowerCase()];
+      if (!type) throw new Error(`${where} has a picture, ${src}, that is not PNG, JPEG, WebP, GIF or SVG`);
+      return `![${alt}](data:${type};base64,${read(src, where).toString("base64")})`;
+    });
   const question = (q, at) => {
     if (!q || typeof q !== "object") return q;
     const out = {

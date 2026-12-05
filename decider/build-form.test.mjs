@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { prepare, buildPage, readFiles, checkChatSize } from "./build-form.mjs";
+import { prepare, buildPage, readFiles, checkChatSize, eachPicture } from "./build-form.mjs";
 import { DECIDER_SHAPE } from "./decider-format.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -180,6 +180,23 @@ test("readFiles leaves picture syntax inside code spans and fenced code blocks a
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("eachPicture finds a fence's close and a code span's close as CommonMark does", () => {
+  const found = markdown => { const srcs = []; eachPicture(markdown, (whole, alt, src) => { srcs.push(src); return whole; }); return srcs; };
+  // A longer fence holds a shorter one, and a fence of the other character, as text.
+  assert.deepEqual(found("````md\n```\n![a](inner.png)\n```\n~~~\n![b](tilde.png)\n````\n![c](after.png)"), ["after.png"]);
+  // A closing line with text after its fence does not close it.
+  assert.deepEqual(found("```\n``` not a close\n![a](in.png)\n```\n![b](out.png)"), ["out.png"]);
+  // A picture whose alt text holds code is still a picture.
+  assert.deepEqual(found("![The `Save` button](shot.png)"), ["shot.png"]);
+  // An escaped backtick starts no code span.
+  assert.deepEqual(found("\\` is a backtick. ![Shot](shot.png) Open `Settings`."), ["shot.png"]);
+  // A code span closes only at a run of as many backticks, and not past its paragraph.
+  assert.deepEqual(found("``a ` ![x](in.png)`` ![y](out.png)"), ["out.png"]);
+  assert.deepEqual(found("`unclosed\n\n![z](next.png)"), ["next.png"]);
+  const replaced = eachPicture("Before `![a](x.png)` and ![b](y.png)\n```\n![c](z.png)\n```\n", (w, alt) => `[${alt}]`);
+  assert.equal(replaced, "Before `![a](x.png)` and [b]\n```\n![c](z.png)\n```\n");
 });
 
 test("a chat page of 512 KB or more is refused, naming its biggest parts", () => {
