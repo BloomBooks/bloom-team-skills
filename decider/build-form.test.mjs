@@ -195,6 +195,11 @@ test("eachPicture finds a fence's close and a code span's close as CommonMark do
   // A code span closes only at a run of as many backticks, and not past its paragraph.
   assert.deepEqual(found("``a ` ![x](in.png)`` ![y](out.png)"), ["out.png"]);
   assert.deepEqual(found("`unclosed\n\n![z](next.png)"), ["next.png"]);
+  // A fence inside a list item, indented four spaces, is still a fence.
+  assert.deepEqual(found("1. Write this:\n\n    ~~~md\n    ![a](in.png)\n    ~~~\n\n![b](out.png)"), ["out.png"]);
+  // An indented code block holds code, but indented text that continues a list item does not.
+  assert.deepEqual(found("Like this:\n\n    ![a](in.png)\n\n    ![b](still-in.png)\n\n![c](out.png)"), ["out.png"]);
+  assert.deepEqual(found("- An item\n\n    ![a](item.png)"), ["item.png"]);
   const replaced = eachPicture("Before `![a](x.png)` and ![b](y.png)\n```\n![c](z.png)\n```\n", (w, alt) => `[${alt}]`);
   assert.equal(replaced, "Before `![a](x.png)` and [b]\n```\n![c](z.png)\n```\n");
 });
