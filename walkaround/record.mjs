@@ -12,7 +12,8 @@
 // --simplify, because a walkaround whose /simplify could not run is not finished and is not
 // recorded. orca-bloom-dashboard-plugin/report/progress.mjs refuses `walkaround done`, and request-peer-review and
 // merge-without-peer-review bounce to preflight (through --check), for a checkout whose working
-// copy no longer has that tree (apart from later merges that git made with no hand edits), or whose
+// copy no longer has that tree (apart from later merges that git made with no hand edits, also
+// after request-peer-review squashes them into one commit), or whose
 // record does not say that /simplify ran or was not needed, so a walkaround that never ran on this
 // code cannot be reported as done.
 import fs from "node:fs";
@@ -63,25 +64,54 @@ export function readRecord(worktree) {
   try { return JSON.parse(fs.readFileSync(recordFile(worktree), "utf8")); } catch { return null; }
 }
 
+/** The tree that git writes when it merges two commits, or null when they conflict. */
+function mergedTree(worktree, ours, theirs) {
+  // Exits 1 on a conflict, which needed a hand edit.
+  try { return git(worktree, ["merge-tree", "--write-tree", ours, theirs]).split("\n")[0]; } catch { return null; }
+}
+
 /**
- * Whether the code as it stands is the code that a record with this tree read: the same working
- * tree, or a clean working copy whose commits since that tree are merges that git made with no
- * hand edits. Preflight merges the base after its walkaround; such a merge leaves the PR's own
- * diff as the walkaround read it.
+ * Whether a commit with this tree and this one parent is the record's tree with the parent's
+ * changes merged in by git. request-peer-review's squash (`reset --soft` to the merge base with
+ * the base branch, then one commit) makes such a commit from a branch that had the base merged
+ * in, and so removes the merge commit that matchesRecord would otherwise see. The squash's parent
+ * is on the base branch, never the recorded HEAD or a commit after it: a parent that is would let
+ * a commit made after the walkaround pass as part of the base.
  */
-function matchesRecord(worktree, recordTree) {
+function isSquashOfRecord(worktree, record, own, parent) {
+  if (!record.head) return false;
+  try {
+    if (git(worktree, ["merge-base", record.head, parent]) === record.head) return false;
+    // A commit of the recorded tree on the recorded HEAD, so that git can merge it like a branch.
+    // Nothing refers to it, so git's garbage collection removes it. Unsigned, since signing could
+    // wait for a passphrase.
+    const recorded = git(worktree, ["commit-tree", "--no-gpg-sign", record.tree, "-p", record.head, "-m", "walkaround record"], {
+      GIT_AUTHOR_NAME: "walkaround", GIT_AUTHOR_EMAIL: "walkaround@localhost",
+      GIT_COMMITTER_NAME: "walkaround", GIT_COMMITTER_EMAIL: "walkaround@localhost",
+    });
+    return mergedTree(worktree, recorded, parent) === own;
+  } catch {
+    // The recorded HEAD or tree is no longer in the repository, or shares no history with the parent.
+    return false;
+  }
+}
+
+/**
+ * Whether the code as it stands is the code that a record read: the same working tree, or a clean
+ * working copy whose commits since that tree are merges that git made with no hand edits, ending
+ * at the recorded tree or at a squash of it (isSquashOfRecord). Preflight merges the base after
+ * its walkaround; such a merge leaves the PR's own diff as the walkaround read it.
+ */
+function matchesRecord(worktree, record) {
   const tree = workingTree(worktree);
-  if (tree === recordTree) return true;
+  if (tree === record.tree) return true;
   if (tree !== git(worktree, ["rev-parse", "HEAD^{tree}"])) return false;
   let commit = "HEAD";
   for (;;) {
     const [own, ...parents] = git(worktree, ["log", "-1", "--format=%T %P", commit]).split(" ");
-    if (own === recordTree) return true;
-    if (parents.length !== 2) return false;
-    let merged;
-    // Exits 1 on a conflict, which needed a hand edit.
-    try { merged = git(worktree, ["merge-tree", "--write-tree", ...parents]).split("\n")[0]; } catch { return false; }
-    if (merged !== own) return false;
+    if (own === record.tree) return true;
+    if (parents.length === 1) return isSquashOfRecord(worktree, record, own, parents[0]);
+    if (parents.length !== 2 || mergedTree(worktree, ...parents) !== own) return false;
     commit = parents[0];
   }
 }
@@ -92,7 +122,7 @@ function matchesRecord(worktree, recordTree) {
  */
 export function finishedRecord(worktree) {
   const record = readRecord(worktree);
-  if (!record || !matchesRecord(worktree, record.tree)) {
+  if (!record || !matchesRecord(worktree, record)) {
     return {
       problem: "no walkaround has read this code. Run the walkaround skill on this checkout; its " +
         "last step (record.mjs) records the code it read.",
