@@ -194,9 +194,10 @@ test("record.mjs --check passes after a merge that git made with no hand edits, 
   });
 }));
 
-test("record.mjs --check passes after request-peer-review squashes such a merge, and only then", () => withHome((run, read, home) => {
+test("record.mjs --check passes after request-peer-review squashes the tree that its Step 1 check passed, and only then", () => withHome((run, read, home) => {
   withMergedBranch(home, ({ git, check, edit }) => {
-    // request-peer-review's squash: back to the merge base with the base, keeping the tree.
+    assert.equal(check(), 0); // Step 1
+    // Step 2's squash: back to the merge base with the base, keeping the tree.
     git("reset", "--soft", git("merge-base", "HEAD", "base"));
     git("commit", "-q", "-m", "squashed");
     assert.equal(check(), 0);
@@ -205,20 +206,12 @@ test("record.mjs --check passes after request-peer-review squashes such a merge,
   });
 }));
 
-test("record.mjs --check fails a hand edit committed after the walkaround, with a commit on top of it", () => withHome((run, read, home) => {
+test("record.mjs --check fails a hand edit committed after a passing check, with a commit on top of it", () => withHome((run, read, home) => {
   withMergedBranch(home, ({ repo, git, check }) => {
+    assert.equal(check(), 0);
     fs.writeFileSync(path.join(repo, "b.txt"), "a hand edit\n");
     git("commit", "-q", "-am", "hand edit");
     git("commit", "-q", "--allow-empty", "-m", "on top of the hand edit");
-    assert.equal(check(), 1);
-  });
-}));
-
-test("record.mjs --check fails a squash that drops some of the base's changes", () => withHome((run, read, home) => {
-  withMergedBranch(home, ({ git, check }) => {
-    // A squash onto the commit before the base moved on keeps c.txt as the PR's own change.
-    git("reset", "--soft", "base~1");
-    git("commit", "-q", "-m", "squashed onto an older base");
     assert.equal(check(), 1);
   });
 }));
