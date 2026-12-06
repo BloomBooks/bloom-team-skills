@@ -28,12 +28,6 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
 - **Idea:** Have the check match the PR's own URL (`pull/<n>`), and note in `youtrack-api` that a comment POST should ask for `fields=id` so the response shows whether it worked.
 - **Context:** BloomDesktop BL-17169, PR #8927; Claude Opus 5.5 from Steve McConnel's machine during preflight.
 
-## 2026-12-02 — `record.mjs --check` fails after the squash that `request-peer-review` itself makes
-
-- **Cut:** On a branch with master merged in, `record.mjs --check` passed in Step 1, then failed ("no walkaround has read this code") right after Step 2's squash, although `git diff <old> HEAD` was empty. The check excuses a base merge only when it sees the merge commit, and the squash (`reset --soft` to the merge base) removes that commit, so master's changes look like unreviewed edits. Every squashed branch that had master merged in will hit this.
-- **Idea:** Have `--check` compare trees, not history: pass when the recorded tree, merged with the current base, gives the current tree (or when HEAD's tree equals a tree that passed). Until then, `before-merge-or-peer-review.md` could say the check is run before Step 2 only.
-- **Context:** BloomDesktop BL-17215, PR #8903; Claude Opus 5.5 from Steve McConnel's machine during request-peer-review.
-
 ## 2026-12-01 — The report-chip patch's `clone` + `commit -am` can commit case-collided files
 
 - **Cut:** `before-merge-or-peer-review.md`'s "Correcting the published preflight report's PR-state chip" clones `dev-process-artifacts` and runs `git commit -am`. On Windows the clone warns that `deciders/BloomDesktop-BL-16741-…` / `bloomdesktop-BL-16741-…` (and the BL-16822 pair) collided, and one of each pair shows as modified, so `-a` can commit one file's content over the other. This time the commit held only the report (checked afterwards), but nothing in the procedure guards it. `dev-process-artifacts.md` already says to use the contents API for exactly this case.
