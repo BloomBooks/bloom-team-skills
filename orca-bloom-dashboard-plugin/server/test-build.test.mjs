@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
-import { canTest, statusFile, buildView, runsBuild, runBuild, START_MS } from "./test-build.mjs";
+import { canTest, statusFile, bloomLabel, buildView, runsBuild, runBuild, START_MS } from "./test-build.mjs";
 
 const PR = "https://github.com/BloomBooks/BloomDesktop/pull/8123";
 
@@ -17,6 +17,11 @@ test("a PR's status file is named for its repo and number, whatever the case of 
   assert.equal(statusFile("d", PR), path.join("d", "bloombooks-bloomdesktop-8123.json"));
   assert.equal(statusFile("d", PR.replace("BloomBooks/BloomDesktop", "bloombooks/bloomdesktop")), statusFile("d", PR));
   assert.throws(() => statusFile("d", "https://example.com/x"), /not a GitHub PR/);
+});
+
+test("Bloom's window title names the PR's card, when it has one, and the PR", () => {
+  assert.equal(bloomLabel(PR, "BL-17226"), "BL-17226 PR 8123");
+  assert.equal(bloomLabel(PR, null), "PR 8123");
 });
 
 const building = { pr: PR, worktree: "D:/wt", setup: "bash ./init.sh", state: "building", step: "setup", startedAt: 1000 };

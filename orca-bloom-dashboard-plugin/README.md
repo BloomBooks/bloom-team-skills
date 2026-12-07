@@ -283,7 +283,9 @@ its corner. While a build runs, its icon is dimmed under a spinning ring. When B
 it is solid orange. After a failed build it is red with a dashed border and a "!" on its corner, with
 the failed step and the reason in its tooltip. A build whose tab was closed before it finished shows
 as failed. The status file of a worktree that has been removed is deleted. The service runs Bloom
-with `FEEDBACK=off`, so that a reviewer's test run stays out of Bloom's analytics.
+with `FEEDBACK=off`, so that a reviewer's test run stays out of Bloom's analytics, and with
+`--label` naming the PR's card and the PR (`bloomLabel`), so that Bloom's window title reads, for
+example, "Bloom BL-17226 PR 9017".
 
 The board picker in the page's top bar lists each Kanban Board that holds one of the developer's
 unresolved cards, with the count, and "every board". A choice posts `set-board`, which the service

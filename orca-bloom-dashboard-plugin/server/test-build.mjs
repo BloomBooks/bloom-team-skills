@@ -41,6 +41,13 @@ export function statusFile(dir, pr) {
 }
 
 /**
+ * What Bloom's window title says after "Bloom" when a PR's test build runs (Bloom's --label
+ * argument): the card that the PR names, when it names one, and the PR's number, as in
+ * "BL-17226 PR 9017".
+ */
+export const bloomLabel = (pr, card) => [card, "PR " + parsePr(pr).number].filter(Boolean).join(" ");
+
+/**
  * What the page shows for a status file's content, or null when there is none:
  * { state, step, reason, commit, changes, worktree, tab, startedAt, endedAt }. A build that the
  * file says is running has failed when its script's process is gone (`alive(pid)` is false), or
