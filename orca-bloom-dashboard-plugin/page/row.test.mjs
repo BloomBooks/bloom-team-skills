@@ -22,7 +22,7 @@ test("daysAgo counts calendar days in the viewer's time zone, not 24-hour spans"
 });
 
 test("historyVerb says what the developer did on a History line", () => {
-  const did = more => ({ ready: false, merged: false, approved: false, changes: false, commented: false, comments: 0, ...more });
+  const did = more => ({ merged: false, approved: false, changes: false, commented: false, comments: 0, ...more });
   assert.equal(historyVerb("reviewed", did({ approved: true, merged: true })), "You approved and merged");
   assert.equal(historyVerb("reviewed", did({ merged: true })), "You merged");
   assert.equal(historyVerb("reviewed", did({ commented: true, comments: 3 })), "You commented (3)");
@@ -34,7 +34,6 @@ test("historyVerb says what the developer did on a History line", () => {
   assert.equal(historyVerb("reviewed", undefined), "You reviewed");
   assert.equal(historyVerb("finished", undefined), "Your PR");
   assert.equal(historyVerb("finished", did({ merged: true })), "Your PR was merged");
-  assert.equal(historyVerb("finished", did({ ready: true, merged: true })), "Your PR was merged");
-  assert.equal(historyVerb("finished", did({ ready: true })), "Your PR went to review");
+  assert.equal(historyVerb("finished", did({})), "Your PR went to review");
   assert.equal(historyVerb("worked", did({})), "You worked on");
 });

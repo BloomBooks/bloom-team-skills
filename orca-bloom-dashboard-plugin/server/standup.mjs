@@ -104,14 +104,14 @@ export function historyStart(now = new Date()) {
 }
 /**
  * What a History line's actions add up to, for the words the page shows (row.js, historyVerb):
- * { ready, merged, approved, changes, commented, comments }. acts are [{ act, comments }], where
- * act is "ready" (the developer's PR offered for review), "merged", "approved", "changes" (asked
- * for changes) or "commented", and comments counts the comments an action posted.
+ * { merged, approved, changes, commented, comments }. acts are [{ act, comments }], where act is
+ * "merged", "approved", "changes" (asked for changes) or "commented", and comments counts the
+ * comments an action posted.
  */
 export function didOf(acts = []) {
   const has = a => acts.some(x => x.act === a);
   return {
-    ready: has("ready"), merged: has("merged"), approved: has("approved"), changes: has("changes"),
+    merged: has("merged"), approved: has("approved"), changes: has("changes"),
     commented: has("commented"), comments: acts.reduce((n, x) => n + (x.comments || 0), 0),
   };
 }
@@ -143,8 +143,8 @@ const normPath = p => String(p || "").replace(/\\/g, "/").replace(/\/+$/, "").to
  * [{ id, url, summary, state, pr, prState, at, beforeStandup, did }] newest first, where at is the
  * latest time that counted, prState is "merged", "draft" or "open" (for a line with a pr),
  * beforeStandup says the line covers only the work before that day's stand-up, and did is what
- * the line's actions add up to (didOf). A reviewed line also has the PR's author, authorName and
- * byWorker (as reviewedCards gives them), and mergedByOther: the name of whoever else merged it.
+ * the line's actions add up to (didOf). A reviewed line also has the PR's author, owner, byWorker
+ * and mergedByOther, as reviewedCards gives them.
  */
 export async function standupDays({ yt, githubLogin, youtrackLogin, gitName, worktrees = [], repos = [], reviewed = [] }) {
   const since = Date.now() - LOOK_BACK_DAYS * 864e5;
@@ -188,7 +188,7 @@ export async function standupDays({ yt, githubLogin, youtrackLogin, gitName, wor
       const readyAt = readyTimes(pr);
       for (const c of pr.commits.nodes) counted.add(c.commit.oid);
       for (const id of keys) {
-        for (const at of readyAt) events.push({ kind: "finished", id, pr: url, at, title: pr.title, needsOwnCard: ids.length > 0, act: { act: "ready" } });
+        for (const at of readyAt) events.push({ kind: "finished", id, pr: url, at, title: pr.title, needsOwnCard: ids.length > 0 });
         if (pr.mergedAt) events.push({ kind: "finished", id, pr: url, at: pr.mergedAt, title: pr.title, needsOwnCard: ids.length > 0, act: { act: "merged" } });
         for (const c of pr.commits.nodes) {
           if ((c.commit.author?.user?.login || "").toLowerCase() === me) events.push({ kind: "worked", id, pr: url, at: c.commit.authoredDate, title: pr.title, needsOwnCard: byBot && ids.length > 0, fromCommit: true });
@@ -284,10 +284,8 @@ export async function standupDays({ yt, githubLogin, youtrackLogin, gitName, wor
 
   // ---- comments and reviews on other people's PRs
   for (const r of reviewed) {
-    const acts = r.acts || (r.commentDates || [r.commentedAt]).map(at => ({ at, act: "commented", comments: 1 }));
-    const who = { author: r.author, authorName: r.authorName, byWorker: r.byWorker,
-      mergedByOther: r.merged && r.mergedBy && r.mergedBy !== me ? r.mergedByName || r.mergedBy : "" };
-    for (const a of acts) events.push({ kind: "reviewed", id: r.id, pr: r.pr, at: a.at, title: r.summary, act: a, who });
+    const who = { author: r.author, owner: r.owner, byWorker: r.byWorker, mergedByOther: r.mergedByOther };
+    for (const a of r.acts) events.push({ kind: "reviewed", id: r.id, pr: r.pr, at: a.at, title: r.summary, act: a, who });
   }
 
   // ---- the cards' titles and States, and whether each is or was the developer's

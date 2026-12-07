@@ -78,16 +78,18 @@ test("prFacts: a PR whose title starts with a bee was opened by a Greenhouse wor
   assert.equal(f.author, "hatton");
 });
 
-test("prFacts: merging someone else's PR counts as the merger's activity, unless a bot or the author merged it", () => {
+test("prFacts: the developer's merge of someone else's PR is one of their acts, but not a review that the other lists count", () => {
   const none = { nodes: [] };
   const base = { url: "u", number: 9, title: "🐝 BL-17182 Fix it", headRefName: "BL-17182-fix", author: { login: "bloom-greenhouse", __typename: "Bot" },
     merged: true, mergedAt: "2026-12-07T21:51:03Z", comments: none, reviews: none, commits: none };
-  const f = prFacts({ ...base, mergedBy: { login: "JohnThomson", __typename: "User", name: "John Thomson" } }, ME);
-  assert.deepEqual(f.mine, ["2026-12-07T21:51:03.000Z"]);
-  assert.deepEqual(cardReviewers([f], []), [ME]);
-  assert.deepEqual(prFacts({ ...base, mergedBy: { login: "bloom-greenhouse", __typename: "Bot" } }, ME).people, {});
-  assert.deepEqual(prFacts({ ...base, author: { login: "JohnThomson" }, mergedBy: { login: "JohnThomson", __typename: "User" } }, ME).mine, []);
-  assert.deepEqual(prFacts({ ...base, merged: false, mergedAt: null, mergedBy: null }, ME).mine, []);
+  const f = prFacts({ ...base, mergedBy: { login: "JohnThomson", name: "John Thomson" } }, ME);
+  assert.deepEqual(f.myActs, [{ at: "2026-12-07T21:51:03.000Z", act: "merged", comments: 0 }]);
+  assert.deepEqual(f.mine, []);
+  assert.deepEqual(cardReviewers([f], []), []);
+  // Someone else's merge, the author's own merge, and no merge at all are none of the developer's acts.
+  assert.deepEqual(prFacts({ ...base, mergedBy: { login: "andrew-polk" } }, ME).myActs, []);
+  assert.deepEqual(prFacts({ ...base, author: { login: "JohnThomson" }, mergedBy: { login: "JohnThomson" } }, ME).myActs, []);
+  assert.deepEqual(prFacts({ ...base, merged: false, mergedAt: null, mergedBy: null }, ME).myActs, []);
 });
 
 test("prFacts: what each of the developer's actions was, with the comments it posted", () => {
@@ -107,7 +109,7 @@ test("prFacts: what each of the developer's actions was, with the comments it po
     commits: { nodes: [] },
   }, ME);
   assert.deepEqual(f.myActs.map(a => [a.act, a.comments]), [["commented", 1], ["changes", 4], ["commented", 1], ["approved", 0]]);
-  assert.equal(f.authorName, "Andrew Polk");
+  assert.equal(f.owner, "Andrew Polk");
   assert.equal(f.mergedByName, "Andrew Polk");
 });
 
@@ -118,7 +120,7 @@ test("workerOwner: the person named in a worker's comment, or nobody", () => {
 
 // The rule both lists share: who a card's reviewers are.
 const JOHN = [{ login: "john_thomson", fullName: "John Thomson" }];
-const said = (who, name = "") => ({ [who]: { name, at: ["2026-11-09T10:00:00.000Z"] } });
+const said = (who, name = "") => ({ [who]: { name, acts: [{ at: "2026-11-09T10:00:00.000Z", act: "commented", comments: 1 }] } });
 
 test("cardReviewers: whoever commented, apart from anyone who is or was assigned to the card", () => {
   const prs = [pr(1, { people: { ...said("stephenmcconnel"), ...said("johnthomson", "John Thomson") } })];

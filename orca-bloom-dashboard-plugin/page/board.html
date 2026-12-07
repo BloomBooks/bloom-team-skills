@@ -613,8 +613,8 @@ function lineItem(f, time, timeTitle, end = null) {
     // A PR back with you to review carries Reviewable's rabbit too.
     // A History line names who else merged a PR that the developer reviewed.
     f.mergedByOther ? el("span", { class: "merged-by" }, "merged by " + f.mergedByOther) : null,
-    // A worker's PR names the worker's owner, where History knows them (authorName).
-    f.pr && !isPr ? el("span", { class: "id pr-by" }, f.author ? authorAvatar(f.byWorker ? f.authorName || f.author : f.author, f.byWorker) : null, REVIEW_NEXT.has(f.followUp) ? prLinks(f.pr, PR_TONE[prState]) : markMerged(toned(f.pr, "PR " + f.pr.split("/").pop(), PR_TONE[prState]), prState)) : null,
+    // A worker's PR names the worker's owner, where History knows them (owner).
+    f.pr && !isPr ? el("span", { class: "id pr-by" }, f.author ? authorAvatar(f.owner || f.author, f.byWorker) : null, REVIEW_NEXT.has(f.followUp) ? prLinks(f.pr, PR_TONE[prState]) : markMerged(toned(f.pr, "PR " + f.pr.split("/").pop(), PR_TONE[prState]), prState)) : null,
     prSize({ prAdditions: f.additions, prDeletions: f.deletions }),
     time ? el("span", { class: "when", "data-day": time, title: timeTitle + " " + new Date(time).toLocaleString() }, daysAgo(time)) : null,
     ...[end].flat());
