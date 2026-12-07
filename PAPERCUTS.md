@@ -2,6 +2,12 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
 
 ---
 
+## 2026-12-07 — The Supabase CLI's default local ports fall inside a range that Windows reserves
+
+- **Cut:** On John's machine, `supabase start` could not bind its default ports 54321 (API) and 54322 (Postgres), because the TCP excluded port ranges that Hyper-V and WinNAT reserve (`netsh int ipv4 show excludedportrange protocol=tcp`) included 54255-54354. The Docker error names the port and does not say that Windows reserved it.
+- **Idea:** A line in `windows-agent-gotchas`: when a local server cannot bind a port, check the excluded ranges first. For Supabase, move the ports in `supabase/config.toml` (bloom-accounts uses 553xx), and write the chosen ports where every agent and script reads them.
+- **Context:** bloom-accounts, first local Supabase stack; a subagent of Claude Fable 5.2 following a prompt from Hatton. The Vitest entry of 2026-10-17 below is the same cause on another port.
+
 ## 2026-12-07 — The team rule puts a test run's log inside the folder Playwright empties
 
 - **Cut:** TEAM-AGENTS.md "Every test run keeps the evidence of its failures" says to keep the console output in `<folder>/run.log`, where `<folder>` is the run's own `--output` folder. Playwright empties `--output` as it starts, so it deleted that `run.log` part way through the run, and the failing test's `trace.zip` that was left would not unzip. The run's error message was lost.
