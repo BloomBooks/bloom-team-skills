@@ -2,6 +2,12 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
 
 ---
 
+## 2026-12-07 — A clean Greptile re-review posts no review, so preflight's wait never ends
+
+- **Cut:** after a `@greptile-apps review` re-trigger, Greptile reviewed the new commit but only edited its summary comment ("Reviews (3) · Last reviewed commit: …", "no new actionable issues"). It posted no PR review object and no check run. preflight's rule for a comment-posting bot ("a review/comment dated after the latest commit") therefore never matched, and a wait on `pulls/<n>/reviews` ran to the 30-min cap although Greptile had finished minutes earlier.
+- **Idea:** In preflight's Phase 4 step 5, say that Greptile is complete for HEAD when its summary comment's "Last reviewed commit" link names the HEAD sha (check `issues/<n>/comments` for that link, not only `pulls/<n>/reviews`).
+- **Context:** bloom-image-gallery PR 28 (BL-17152), Claude Opus 5.5 from Andrew Polk's machine during preflight.
+
 ## 2026-12-03 — youtrack-upload can't attach a Playwright trace (HTTP 413)
 
 - **Cut:** `tools.mjs youtrack-upload BL-17296 trace.zip test-failed-1.png` got HTTP 413 from Cloudflare in front of the tool server, because the e2e trace was 172 MB. Nothing was attached, not even the small screenshot, and node then crashed with `Assertion failed: !(handle->flags & UV_HANDLE_CLOSING), file src\win\async.c`. Uploading the screenshot alone worked.
