@@ -143,6 +143,13 @@ yt POST "/issues/<issue-id>/comments" @comment.json
 Before posting, list existing comments and check you are not creating a duplicate (e.g. when
 posting a PR link, `grep -i "github.com.*pull"` the existing comment text first).
 
+**Name another card as plain `BL-12345`, never as a Markdown link or a URL.** YouTrack turns a
+bare id into a link on its own, and it also records the mention on the other card, which then
+lists it under "inward mentions". A `[BL-12345](https://…/issue/BL-12345)` link, or the card's
+URL, gets neither of those, so the other card never learns that this one mentions it. This holds
+everywhere text is written on a card: comments, descriptions, and the summary. (Links to
+anything else, such as PRs and decider pages, stay ordinary Markdown links.)
+
 To retract a comment the Bot posted, mark it deleted: `POST .../issues/<issue-id>/comments/<comment-id>`
 with `{"deleted": true}`. A hard `DELETE` returns 403, and so does either kind of delete, or an
 edit, of a comment posted under a human's account.
