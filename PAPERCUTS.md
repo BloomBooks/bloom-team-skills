@@ -162,3 +162,17 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
   `patch-report-chip.mjs` takes only `ready` or `merged`. I edited the marked span by hand.
 - **Idea:** Accept `draft` too, writing `data-pr-state="draft"` and "Draft PR".
 - **Context:** BL-16822, answering John Thomson's review of PR 8530.
+
+## 2026-12-07 — A node_modules shared into a scratch worktree is deleted along with it
+
+- **Cut:** To compare typecheck errors with master, I made a scratch `git worktree add` of
+  origin/master and ran `ln -s <worktree>/node_modules node_modules` in it from Git Bash. Without
+  native symlinks Git Bash copies the folder instead, and pnpm's top-level packages are junctions
+  into the real `node_modules/.pnpm`, so the copy kept pointing at the real packages.
+  `git worktree remove --force` then deleted through those junctions, emptying `typescript` and
+  others in the real worktree. Plain `pnpm install` said "Already up to date" and then failed with
+  ENOENT; `pnpm install --force --frozen-lockfile` restored it.
+- **Idea:** Add this to `windows-agent-gotchas`: never share a pnpm `node_modules` into a scratch
+  checkout. Run `pnpm install --frozen-lockfile` there instead, or compare against a stash-free
+  WIP commit in the same worktree.
+- **Context:** BL-17152, bloom-image-gallery preflight.
