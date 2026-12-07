@@ -294,6 +294,21 @@ ul.lines button.orca-icon svg { width: 24px; height: 14px; }
 ul.lines .when { font-family: var(--font-mono); font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; flex: none; }
 ul.lines .yt { flex: none; }
 ul.lines button.claim { flex: none; font-size: 12px; }
+/* A review line's Bloom button (board.html, bloomButton). With no build: a grey outline with a sparkle on
+   its corner. While building: the icon dimmed under a spinning ring. Ready to run: solid in Bloom's orange.
+   After a failed build: a red dashed outline with a "!" on its corner. */
+ul.lines button.bloom-icon { --bloom: #e8591b; position: relative; flex: none; display: grid; place-items: center; width: 34px; height: 26px; padding: 0; color: var(--muted); background: transparent; border: 1px solid var(--line); border-radius: var(--radius-sm); cursor: pointer; }
+ul.lines button.bloom-icon svg { display: block; }
+ul.lines button.bloom-icon .sparkle { position: absolute; top: -7px; right: -7px; fill: var(--you); }
+ul.lines button.bloom-icon.ready { color: #fff; background: var(--bloom); border-color: var(--bloom); }
+ul.lines button.bloom-icon.failed { color: #c62828; border-color: #c62828; border-style: dashed; }
+ul.lines button.bloom-icon .bang { position: absolute; top: -6px; right: -6px; width: 11px; height: 11px; border-radius: 50%; background: #c62828; color: #fff; font: 700 8px/11px var(--font-mono); text-align: center; }
+ul.lines button.bloom-icon.building { color: var(--bloom); border-color: var(--bloom); }
+ul.lines button.bloom-icon.building svg { opacity: 0.3; }
+ul.lines button.bloom-icon .ring { position: absolute; inset: 0; margin: auto; box-sizing: border-box; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--bloom); border-top-color: transparent; animation: spin 0.9s linear infinite; }
+ul.lines button.bloom-icon:hover { filter: brightness(1.12); }
+ul.lines button.bloom-icon:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { ul.lines button.bloom-icon .ring { animation: none; } }
 ul.lines .pr-by { display: inline-flex; align-items: center; gap: 5px; }
 ul.lines .avatar { flex: none; width: 20px; height: 20px; border-radius: 50%; background: var(--line); }
 ul.lines .avatar.worker { border-radius: 0; background: none; }

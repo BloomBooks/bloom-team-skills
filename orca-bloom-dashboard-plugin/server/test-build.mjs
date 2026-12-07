@@ -1,0 +1,115 @@
+// A reviewer's test build of a BloomDesktop PR: the repo's setup script, then a Release build of
+// Bloom, in the PR's Orca worktree. The service starts this file as a script in a terminal tab of
+// that worktree (service.mjs, startTestBuild), so the tab shows the output and the build goes on
+// when the service restarts. The script keeps what it has reached in a status file, which the
+// service reads to draw the PR's Bloom button (buildView).
+//
+//   node test-build.mjs <status file>
+//
+// The status file: { pr, worktree, setup, state: "building" | "ready" | "failed", step, reason,
+// commit, changes, pid, tab, startedAt, endedAt }. The service writes pr, worktree, setup (the setup
+// command), state "building", step "starting" and startedAt before it starts the script. `commit`
+// and `changes` are the worktree's checkoutNow (git.mjs) when the build began, and `tab` is the
+// Orca handle of the script's terminal.
+import fs from "node:fs";
+import path from "node:path";
+import { spawn, execFileSync } from "node:child_process";
+import { isMain } from "../../is-main.mjs";
+import { parsePr } from "../../orca-worktrees.mjs";
+import { checkoutNow } from "./git.mjs";
+import { writeJsonFile } from "./env.mjs";
+
+// The only repo whose PRs get a test build ("owner/name", lower case, as parsePr gives it).
+export const TEST_REPO = "bloombooks/bloomdesktop";
+// The Release build of Bloom, from the worktree's root.
+export const BLOOM_EXE = "output/Release/AnyCPU/Bloom.exe";
+// The setup command when Orca has none for the repo.
+export const DEFAULT_SETUP = "bash ./init.sh";
+// The title of the terminal tab that the build runs in.
+export const TAB_TITLE = "Test build";
+// A build whose script has not started within this long of being asked for has failed.
+export const START_MS = 2 * 60_000;
+
+/** Whether a PR (its GitHub URL) can have a test build: a PR of TEST_REPO. */
+export const canTest = pr => parsePr(pr)?.repo === TEST_REPO;
+
+/** The status file of a PR's test build in the folder `dir`. */
+export function statusFile(dir, pr) {
+  const p = parsePr(pr);
+  if (!p) throw new Error("not a GitHub PR: " + pr);
+  return path.join(dir, `${p.repo.replace("/", "-")}-${p.number}.json`);
+}
+
+/**
+ * What the page shows for a status file's content, or null when there is none:
+ * { state, step, reason, commit, changes, worktree, tab, startedAt, endedAt }. A build that the
+ * file says is running has failed when its script's process is gone (`alive(pid)` is false), or
+ * when no script wrote its pid within START_MS.
+ */
+export function buildView(status, { now, alive }) {
+  if (!status?.pr || !status.worktree) return null;
+  const view = { state: status.state, step: status.step || "", reason: status.reason || "", commit: status.commit || "", changes: status.changes || "", worktree: status.worktree, tab: status.tab || "", startedAt: status.startedAt || 0, endedAt: status.endedAt || 0 };
+  if (status.state !== "building") return view;
+  if (status.pid) return alive(status.pid) ? view : { ...view, state: "failed", reason: `its ${TAB_TITLE} tab closed before the build finished` };
+  return now - view.startedAt < START_MS ? view : { ...view, state: "failed", reason: `the build never started in the ${TAB_TITLE} tab` };
+}
+
+/**
+ * Whether a click on a PR's Bloom button runs the PR's build, where otherwise it starts one: the
+ * build is ready, its Bloom.exe is there (`built`), and it is of the code that the worktree holds
+ * now, `head` and `changes` being the worktree's checkoutNow (git.mjs).
+ */
+export const runsBuild = (view, { head, changes, built }) =>
+  view?.state === "ready" && !!built && view.commit === head && view.changes === changes;
+
+/**
+ * Runs the build that `status` describes, recording each step through `write(changes)`. Returns
+ * the last changes written: state "ready", or state "failed" with the step and the reason.
+ *   run(command, args)  runs a program in the worktree and resolves to its exit code
+ *   bloomRunning()      whether the worktree's Release build of Bloom is running, which locks its files
+ *   checkout()          resolves to the worktree's checkoutNow, { head, changes }
+ *   built()             whether BLOOM_EXE is there
+ */
+export async function runBuild(status, { run, write, bloomRunning, checkout, built, now = Date.now }) {
+  const fail = (step, reason) => { const c = { state: "failed", step, reason, endedAt: now() }; write(c); return c; };
+  if (bloomRunning()) return fail("starting", "the Release build of Bloom from this worktree is running; close it and build again");
+  const { head, changes } = await checkout();
+  write({ step: "setup", commit: head, changes });
+  const setup = await run("bash", ["-c", status.setup]);
+  if (setup !== 0) return fail("setup", `the setup script (${status.setup}) exited with code ${setup}`);
+  write({ step: "build" });
+  const build = await run("dotnet", ["build", "src/BloomExe/BloomExe.csproj", "-c", "Release"]);
+  if (build !== 0) return fail("build", `dotnet build exited with code ${build}`);
+  if (!built()) return fail("build", `the build left no ${BLOOM_EXE}`);
+  const done = { state: "ready", step: "", reason: "", endedAt: now() };
+  write(done);
+  return done;
+}
+
+if (isMain(import.meta.url)) {
+  const file = process.argv[2];
+  const status = JSON.parse(fs.readFileSync(file, "utf8"));
+  const wt = status.worktree;
+  const exe = path.join(wt, BLOOM_EXE);
+  const write = changes => writeJsonFile(file, Object.assign(status, changes));
+  write({ pid: process.pid, tab: process.env.ORCA_TERMINAL_HANDLE || "", setup: status.setup || DEFAULT_SETUP });
+  const say = text => console.log(`\n[test build] ${text}`);
+  const result = await runBuild(status, {
+    write: changes => { if (changes.step) say(changes.step === "setup" ? `running the setup script: ${status.setup}` : "making the Release build of Bloom"); write(changes); },
+    run: (command, args) => new Promise(resolve => {
+      const child = spawn(command, args, { cwd: wt, stdio: "inherit" });
+      child.on("error", e => { console.error(`could not start ${command}: ${e.message}`); resolve(-1); });
+      child.on("exit", code => resolve(code ?? -1));
+    }),
+    bloomRunning: () => {
+      try {
+        const out = execFileSync("powershell.exe", ["-NoProfile", "-Command", "(Get-Process Bloom -ErrorAction SilentlyContinue).Path"], { encoding: "utf8", windowsHide: true });
+        return out.split(/\r?\n/).some(p => p.trim() && path.resolve(p.trim()).toLowerCase() === path.resolve(exe).toLowerCase());
+      } catch { return false; }
+    },
+    checkout: () => checkoutNow(wt),
+    built: () => fs.existsSync(exe),
+  });
+  say(result.state === "ready" ? `Bloom is built. The PR's Bloom button on the dashboard runs ${exe}` : `FAILED at ${result.step}: ${result.reason}`);
+  process.exit(result.state === "ready" ? 0 : 1);
+}

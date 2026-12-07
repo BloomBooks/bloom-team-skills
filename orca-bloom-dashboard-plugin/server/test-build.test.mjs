@@ -1,0 +1,107 @@
+// Tests for test-build.mjs. Run: node --test "**/*.test.mjs"
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import path from "node:path";
+import { canTest, statusFile, buildView, runsBuild, runBuild, START_MS } from "./test-build.mjs";
+
+const PR = "https://github.com/BloomBooks/BloomDesktop/pull/8123";
+
+test("only a BloomDesktop PR can have a test build", () => {
+  assert.equal(canTest(PR), true);
+  assert.equal(canTest("https://github.com/BloomBooks/bloom-player/pull/12"), false);
+  assert.equal(canTest("https://github.com/BloomBooks/BloomDesktop/issues/8123"), false);
+  assert.equal(canTest(""), false);
+});
+
+test("a PR's status file is named for its repo and number, whatever the case of the URL", () => {
+  assert.equal(statusFile("d", PR), path.join("d", "bloombooks-bloomdesktop-8123.json"));
+  assert.equal(statusFile("d", PR.replace("BloomBooks/BloomDesktop", "bloombooks/bloomdesktop")), statusFile("d", PR));
+  assert.throws(() => statusFile("d", "https://example.com/x"), /not a GitHub PR/);
+});
+
+const building = { pr: PR, worktree: "D:/wt", setup: "bash ./init.sh", state: "building", step: "setup", startedAt: 1000 };
+
+test("a build whose script runs shows as building, with its step and its tab", () => {
+  const v = buildView({ ...building, pid: 7, tab: "term_1" }, { now: 5000, alive: pid => pid === 7 });
+  assert.equal(v.state, "building");
+  assert.equal(v.step, "setup");
+  assert.equal(v.tab, "term_1");
+});
+
+test("a build whose script's process is gone has failed", () => {
+  const v = buildView({ ...building, pid: 7 }, { now: 5000, alive: () => false });
+  assert.equal(v.state, "failed");
+  assert.match(v.reason, /tab closed/);
+});
+
+test("a build whose script never started has failed once START_MS has passed", () => {
+  const alive = () => { throw new Error("no pid to ask about"); };
+  assert.equal(buildView(building, { now: 1000 + START_MS - 1, alive }).state, "building");
+  const late = buildView(building, { now: 1000 + START_MS, alive });
+  assert.equal(late.state, "failed");
+  assert.match(late.reason, /never started/);
+});
+
+test("a finished build shows as the script left it, and no status shows nothing", () => {
+  const alive = () => false;
+  assert.equal(buildView({ ...building, state: "ready", pid: 7, commit: "abc" }, { now: 1e9, alive }).state, "ready");
+  assert.equal(buildView({ ...building, state: "failed", pid: 7, reason: "x" }, { now: 1e9, alive }).reason, "x");
+  assert.equal(buildView(null, { now: 0, alive }), null);
+});
+
+test("the Bloom button runs a ready build of the code that the worktree holds", () => {
+  const ready = { state: "ready", commit: "abc", changes: "m1" };
+  const now = { head: "abc", changes: "m1", built: true };
+  assert.equal(runsBuild(ready, now), true);
+  assert.equal(runsBuild(ready, { ...now, built: false }), false);
+  assert.equal(runsBuild({ ...ready, state: "failed" }, now), false);
+  assert.equal(runsBuild({ ...ready, state: "building" }, now), false);
+  assert.equal(runsBuild(null, now), false);
+});
+
+test("the Bloom button builds again when the worktree is on another commit or has other uncommitted changes", () => {
+  const ready = { state: "ready", commit: "abc", changes: "m1" };
+  assert.equal(runsBuild(ready, { head: "def", changes: "m1", built: true }), false);
+  assert.equal(runsBuild(ready, { head: "abc", changes: "m2", built: true }), false);
+  assert.equal(runsBuild(ready, { built: true }), false);
+});
+
+// Runs runBuild with programs that exit with the given codes, and returns what ran and what was written.
+async function build({ codes = {}, bloomRunning = false, built = true, setup = building.setup } = {}) {
+  const ran = [], written = [];
+  const result = await runBuild({ ...building, setup }, {
+    run: async (command, args) => { ran.push([command, ...args].join(" ")); return codes[command] ?? 0; },
+    write: c => written.push(c),
+    bloomRunning: () => bloomRunning, checkout: async () => ({ head: "abc123", changes: "m1" }), built: () => built, now: () => 42,
+  });
+  return { ran, written, result };
+}
+
+test("a build runs the setup command, then the Release build, and records the code it built", async () => {
+  const { ran, written, result } = await build({ setup: "bash ./mine.sh" });
+  assert.deepEqual(ran, ["bash -c bash ./mine.sh", "dotnet build src/BloomExe/BloomExe.csproj -c Release"]);
+  assert.deepEqual(written[0], { step: "setup", commit: "abc123", changes: "m1" });
+  assert.deepEqual(result, { state: "ready", step: "", reason: "", endedAt: 42 });
+});
+
+test("a setup script that fails ends the build before dotnet runs", async () => {
+  const { ran, result } = await build({ codes: { bash: 3 } });
+  assert.equal(ran.length, 1);
+  assert.equal(result.state, "failed");
+  assert.equal(result.step, "setup");
+  assert.match(result.reason, /code 3/);
+});
+
+test("a failed dotnet build, or one that leaves no Bloom.exe, is a failed build", async () => {
+  assert.match((await build({ codes: { dotnet: 1 } })).result.reason, /dotnet build exited with code 1/);
+  const none = (await build({ built: false })).result;
+  assert.equal(none.state, "failed");
+  assert.match(none.reason, /left no output\/Release\/AnyCPU\/Bloom\.exe/);
+});
+
+test("a build is refused while the worktree's Release build of Bloom runs", async () => {
+  const { ran, result } = await build({ bloomRunning: true });
+  assert.deepEqual(ran, []);
+  assert.equal(result.state, "failed");
+  assert.match(result.reason, /close it/);
+});
