@@ -1,7 +1,7 @@
 // Tests for the rules of History in standup.mjs (reviewed.mjs has its own). Run: node --test "orca-bloom-dashboard-plugin/**/*.test.mjs"
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { beforeStandup, dayOf, didOf, historyStart, readyTimes, teamRepos } from "./standup.mjs";
+import { beforeStandup, dayOf, didOf, historyStart, lineKey, readyTimes, teamRepos } from "./standup.mjs";
 
 const ready = at => ({ __typename: "ReadyForReviewEvent", createdAt: at });
 const draft = at => ({ __typename: "ConvertToDraftEvent", createdAt: at });
@@ -58,4 +58,14 @@ test("didOf adds up a line's actions and their comments", () => {
     { merged: true, approved: false, changes: true, commented: true, comments: 4 });
   assert.deepEqual(didOf([{ act: "approved", comments: 0 }]), { merged: false, approved: true, changes: false, commented: false, comments: 0 });
   assert.equal(didOf().comments, 0);
+});
+
+test("lineKey: each reviewed PR is a line of its own; other work is one line per card, split at stand-up", () => {
+  const ev = (kind, pr) => ({ kind, id: "BL-1", pr });
+  assert.notEqual(lineKey(ev("reviewed", "pr/1"), false), lineKey(ev("reviewed", "pr/2"), false));
+  assert.equal(lineKey(ev("finished", "pr/1"), false), lineKey(ev("finished", "pr/2"), false));
+  assert.equal(lineKey(ev("worked", ""), false), lineKey(ev("worked", "pr/1"), false));
+  assert.notEqual(lineKey(ev("worked", ""), true), lineKey(ev("worked", ""), false));
+  // A finished card's key still matches its worked key, which is how a finished card leaves Worked on.
+  assert.equal(lineKey(ev("finished", "pr/1"), true), lineKey(ev("worked", ""), true));
 });

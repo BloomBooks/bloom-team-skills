@@ -371,7 +371,7 @@ ul.lines li.k-finished { --kind: var(--accent); }
 ul.lines li.k-reviewed { --kind: var(--done); }
 ul.lines li.k-worked { --kind: var(--line); }
 ul.lines li[class^="k-"] { box-shadow: inset 3px 0 0 var(--kind); }
-ul.lines .did { flex: none; width: 15em; font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+ul.lines .did { flex: none; width: 15em; font-size: 12.5px; color: var(--muted); }
 ul.lines li.k-finished .did, ul.lines li.k-reviewed .did { color: var(--kind); }
 ul.lines .merged-by { flex: none; font-size: 12px; color: var(--muted); white-space: nowrap; }
 /* A History day's stand-up: a rule with the meeting's time, then the work before it. */

@@ -1,7 +1,7 @@
 // Tests for the rules of "Back with you for review" in reviewed.mjs. Run: node --test "orca-bloom-dashboard-plugin/**/*.test.mjs"
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cardFollowUps, cardReviewers, graphqlBatches, isAssignee, prFacts, workerOwner } from "./reviewed.mjs";
+import { cardFollowUps, cardReviewers, cardsUnderReview, graphqlBatches, isAssignee, mergedByMe, prFacts, workerOwner } from "./reviewed.mjs";
 import { grabbable } from "./up-for-grabs.mjs";
 
 const ME = "johnthomson";
@@ -197,4 +197,42 @@ test("graphqlBatches asks again in halves when GitHub times out, and gives up on
   assert.equal(Object.keys(data).length, 30);
   assert.deepEqual(sizes, [25, 13, 7, 6, 12, 6, 6, 5]);
   assert.throws(() => graphqlBatches(parts, () => { throw new Error("gh api graphql failed: gh: HTTP 401"); }), /401/);
+});
+
+test("mergedByMe: the developer's merges, from each organization's merged PRs one day at a time, asking again only for a day with more", () => {
+  const today = new Date().toISOString().slice(0, 10);
+  const pr = (org, n, by) => ({ url: `https://github.com/${org}/r/pull/${n}`, number: n, repository: { name: "r", owner: { login: org } }, mergedBy: by && { login: by } });
+  const page = (nodes, next) => ({ nodes, pageInfo: { hasNextPage: !!next, endCursor: next || null } });
+  // The searches each request asks, by their query and cursor.
+  const asked = [];
+  const ask = query => {
+    const parts = [...query.matchAll(/(s\d+): search\(query: ("(?:[^"\\]|\\.)*"), type: ISSUE, first: 100, after: (null|"[^"]*")\)/g)];
+    asked.push(parts.map(([, , q, after]) => JSON.parse(q) + " after " + after));
+    return { data: Object.fromEntries(parts.map(([, alias, q, after]) => {
+      q = JSON.parse(q);
+      if (q.includes("org:BloomBooks") && q.endsWith("merged:" + today)) {
+        return [alias, after === "null" ? page([pr("BloomBooks", 1, "Hatton"), pr("BloomBooks", 2, "andrew-polk")], "c1") : page([pr("BloomBooks", 3, "hatton"), pr("BloomBooks", 4, null)])];
+      }
+      if (q.includes("org:sillsdev") && q.endsWith("merged:" + today)) return [alias, page([pr("sillsdev", 5, "hatton")])];
+      return [alias, page([])];
+    })) };
+  };
+  assert.deepEqual(mergedByMe("hatton", today, ask).map(p => `${p.owner}/${p.repo}#${p.number}`), ["BloomBooks/r#1", "sillsdev/r#5", "BloomBooks/r#3"]);
+  // The day before `from`, `from` itself and the day after, for each organization, in one request.
+  assert.equal(asked[0].length, 6);
+  assert.ok(asked[0].every(q => q.includes("is:merged") && q.includes("-author:hatton") && q.endsWith("after null")));
+  // Then only the day that had more.
+  assert.deepEqual(asked.slice(1), [[`is:pr is:merged org:BloomBooks -author:hatton merged:${today} after "c1"`]]);
+});
+
+test("cardsUnderReview: a card in Ready For Code Review counts once the developer commented or reviewed, not for a merge alone", () => {
+  const line = (id, said, state = "Ready For Code Review") => ({ id, state, said, pr: id + "-pr" });
+  const cards = cardsUnderReview([
+    line("BL-1", false),
+    line("BL-2", true),
+    line("BL-3", false), line("BL-3", true),
+    line("BL-4", true, "Ready For Testing"),
+  ]);
+  assert.deepEqual([...cards.keys()], ["BL-2", "BL-3"]);
+  assert.equal(cards.get("BL-3").said, true);
 });

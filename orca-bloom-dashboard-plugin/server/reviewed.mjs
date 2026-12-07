@@ -3,8 +3,7 @@
 // backForReview).
 //
 // reviewedCards asks GitHub for PRs in the team's organizations (ORGS) opened by someone else that the developer reviewed,
-// commented on or was asked to review, and keeps those where the developer commented, reviewed or
-// merged in the last DAYS days (Reviewable posts its comments as the reviewer's GitHub reviews, so
+// commented on or merged, and keeps those where the developer did any of these in the last DAYS days (Reviewable posts its comments as the reviewer's GitHub reviews, so
 // they count). Each PR becomes
 // one line per card its title names (or, failing that, its branch), with the card's title and
 // State from YouTrack; a PR that names no card is one line under its own title. acts lists
@@ -24,7 +23,8 @@
 // Run on its own to see both lists: node reviewed.mjs
 
 import { execFileSync } from "node:child_process";
-import { orgsQuery } from "./row-facts.mjs";
+import { ORGS, orgsQuery } from "./row-facts.mjs";
+import { historyStart } from "./standup.mjs";
 import { isMain } from "../../is-main.mjs";
 
 const DAYS = 14;
@@ -42,6 +42,7 @@ const login = u => (u?.login || "").toLowerCase();
  * greenhouse repository has it start every PR title with "🐝 ". */
 export const byGreenhouseWorker = title => (title || "").startsWith("🐝");
 
+const GH_OPTIONS = { encoding: "utf8", maxBuffer: 64 << 20, stdio: ["ignore", "pipe", "pipe"], windowsHide: true };
 function gh(args) {
   try {
     return JSON.parse(execFileSync("gh", args, { encoding: "utf8", maxBuffer: 64 << 20, stdio: ["ignore", "pipe", "pipe"] }));
@@ -203,12 +204,44 @@ export function graphqlBatches(parts, ask = query => gh(["api", "graphql", "-f",
 }
 
 /**
+ * Other people's PRs in the team's organizations that the developer (githubLogin) merged from the
+ * day before `from` (a "YYYY-MM-DD" date) on: [{ url, owner, repo, number }]. A merge with no
+ * review or comment shows only in History, so `from` is where History starts (historyStart), and
+ * the day before covers the gap between this machine's time zone and GitHub's UTC dates.
+ *
+ * GitHub's search has no "merged by", and the developer's own event feed leaves out merges, so
+ * this reads every merged PR (well over a hundred a day) with only its merger's login. It asks for
+ * each organization's merges one day at a time, all in one request, then asks again only for the
+ * days that have more than a hundred.
+ */
+export function mergedByMe(githubLogin, from = historyStart(), ask = query => gh(["api", "graphql", "-f", "query=" + query])) {
+  const me = githubLogin.toLowerCase();
+  const days = [];
+  for (let t = Date.parse(from) - 864e5; t <= Date.now() + 864e5; t += 864e5) days.push(new Date(t).toISOString().slice(0, 10));
+  let pending = ORGS.flatMap(org => days.map(day => ({ q: `is:pr is:merged org:${org} -author:${githubLogin} merged:${day}`, after: null })));
+  const out = [];
+  while (pending.length) {
+    const data = ask("{" + pending.map((p, n) => `s${n}: search(query: ${JSON.stringify(p.q)}, type: ISSUE, first: 100, after: ${JSON.stringify(p.after)}) {
+      pageInfo { hasNextPage endCursor } nodes { ... on PullRequest { url number repository { name owner { login } } mergedBy { login } } } }`).join("\n") + "}").data;
+    pending = pending.flatMap((p, n) => {
+      const s = data[`s${n}`];
+      for (const pr of s.nodes) {
+        if (login(pr.mergedBy) === me) out.push({ url: pr.url, owner: pr.repository.owner.login, repo: pr.repository.name, number: pr.number });
+      }
+      return s.pageInfo.hasNextPage ? [{ q: p.q, after: s.pageInfo.endCursor }] : [];
+    });
+  }
+  return out;
+}
+
+/**
  * yt(path, params) calls the YouTrack REST API and returns the parsed JSON; githubLogin and
  * youtrackLogin are the developer's logins, and gh must be signed in. Returns
- * [{ id, url, summary, state, pr, merged, commentedAt, acts, author, owner, byWorker,
+ * [{ id, url, summary, state, pr, merged, commentedAt, acts, said, author, owner, byWorker,
  * mergedByOther }], newest first. id is the card id, or "<repo>#<number>" for a PR that names no
- * card, whose url is then the PR's; commentedAt is the time of the developer's latest act; acts
- * and owner are as prFacts gives them (myActs, owner); author is the PR's GitHub login; and
+ * card (whose url is then the PR's, and whose state is ""); commentedAt is the time of the
+ * developer's latest act; acts and owner are as prFacts gives them (myActs, owner); said is
+ * whether the developer commented or reviewed, not only merged; author is the PR's GitHub login; and
  * mergedByOther names whoever else merged the PR, or is "".
  */
 export async function reviewedCards(yt, githubLogin, youtrackLogin) {
@@ -217,12 +250,11 @@ export async function reviewedCards(yt, githubLogin, youtrackLogin) {
   const me = githubLogin.toLowerCase();
 
   // PRs the developer reviewed or commented on that changed in the last FOLLOW_UP_DAYS, and the
-  // merged ones that still ask the developer for a review: a claim on the dashboard asks for one,
-  // and GitHub keeps asking after the developer merges the PR without reviewing it.
+  // ones they merged lately (mergedByMe).
   const found = new Map(); // url -> { owner, repo, number }
-  for (const who of ["reviewed-by:", "commenter:", "is:merged review-requested:"]) {
+  for (const who of ["reviewed-by", "commenter"]) {
     for (let page = 1; ; page++) {
-      const r = gh(["api", "-X", "GET", "search/issues", "-f", `q=is:pr ${orgsQuery} ${who}${githubLogin} -author:${githubLogin} updated:>=${day}`, "-f", "per_page=100", "-f", "page=" + page]);
+      const r = gh(["api", "-X", "GET", "search/issues", "-f", `q=is:pr ${orgsQuery} ${who}:${githubLogin} -author:${githubLogin} updated:>=${day}`, "-f", "per_page=100", "-f", "page=" + page]);
       for (const i of r.items) {
         const [owner, repo] = i.repository_url.split("/").slice(-2);
         found.set(i.html_url, { owner, repo, number: i.number });
@@ -230,6 +262,7 @@ export async function reviewedCards(yt, githubLogin, youtrackLogin) {
       if (r.items.length < 100) break;
     }
   }
+  for (const { url, ...pr } of mergedByMe(githubLogin)) found.set(url, pr);
 
   const prs = [...found.values()];
   const data = graphqlBatches(prs.map((p, n) => `p${n}: repository(owner: ${JSON.stringify(p.owner)}, name: ${JSON.stringify(p.repo)}) { pullRequest(number: ${p.number}) { ${prFields("comments { totalCount }")} } }`));
@@ -245,7 +278,7 @@ export async function reviewedCards(yt, githubLogin, youtrackLogin) {
   const last = l => l.myActs.at(-1).at;
   const recent = l => Date.parse(last(l)) >= since;
   const line = (l, more) => ({
-    pr: l.url, merged: l.merged, commentedAt: last(l), acts: l.myActs, author: l.author, owner: l.owner, byWorker: l.byWorker,
+    pr: l.url, merged: l.merged, commentedAt: last(l), acts: l.myActs, said: l.mine.length > 0, author: l.author, owner: l.owner, byWorker: l.byWorker,
     mergedByOther: l.merged && l.mergedBy !== me ? l.mergedByName : "", ...more,
   });
   for (const l of lines) {
@@ -262,6 +295,17 @@ export async function reviewedCards(yt, githubLogin, youtrackLogin) {
 }
 
 /**
+ * The cards in Ready For Code Review whose PRs the developer commented on or reviewed (said), from
+ * reviewedCards' lines: Map id -> the first such line. Merging one of a card's PRs alone does not
+ * make the developer its reviewer.
+ */
+export function cardsUnderReview(reviewed) {
+  const cards = new Map();
+  for (const r of reviewed) if (r.state === READY_FOR_REVIEW && r.said && !cards.has(r.id)) cards.set(r.id, r);
+  return cards;
+}
+
+/**
  * The "Back with you for review" list, from reviewedCards' lines: for each reviewed card in Ready
  * For Code Review, every PR whose title or branch names the card is fetched from GitHub, and
  * cardFollowUps says what, if anything, the card needs from the developer. Returns
@@ -272,8 +316,7 @@ export async function reviewedCards(yt, githubLogin, youtrackLogin) {
  */
 export function backForReview(reviewed, githubLogin) {
   const me = githubLogin.toLowerCase();
-  const cards = new Map();
-  for (const r of reviewed) if (r.state === READY_FOR_REVIEW && /^BL-\d+$/.test(r.id) && !cards.has(r.id)) cards.set(r.id, r);
+  const cards = cardsUnderReview(reviewed);
   const ids = [...cards.keys()];
   const byCard = cardPrs(ids, me);
   const out = [];

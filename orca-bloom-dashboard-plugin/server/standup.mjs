@@ -18,7 +18,7 @@
 //     not reached a file yet;
 //   a card finished that day is listed only as finished;
 // - reviewed: the developer commented on, reviewed or merged someone else's PR that day (reviewed.mjs,
-//   which also leaves out comments that agents posted for them).
+//   which also leaves out comments that agents posted for them), one line per PR.
 // A line is a card when its PR's title or branch, its worktree's branch, or its commit's message
 // names one; a PR that names no card is the line "<repo>#<number>", and other work in a repo is the
 // line "<repo>". Repos are the repos Orca knows in the team's organizations (ORGS). Agents commit under the developer's
@@ -101,6 +101,14 @@ export function historyStart(now = new Date()) {
   const d = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   for (let n = 0; n < WEEKDAYS - 1;) { d.setDate(d.getDate() - 1); if (d.getDay() % 6) n++; }
   return dayOf(d);
+}
+/**
+ * Which History line of its day and kind an event ({ kind, id, pr }) joins: one per card or repo,
+ * split at stand-up (early: before it). A review line says what the developer did on its own PR,
+ * so each reviewed PR is a line of its own.
+ */
+export function lineKey(e, early) {
+  return (early ? e.id + " before stand-up" : e.id) + (e.kind === "reviewed" ? " " + e.pr : "");
 }
 /**
  * What a History line's actions add up to, for the words the page shows (row.js, historyVerb):
@@ -312,7 +320,7 @@ export async function standupDays({ yt, githubLogin, youtrackLogin, gitName, wor
     if (!byDay.has(date)) byDay.set(date, { finished: new Map(), worked: new Map(), reviewed: new Map() });
     const list = byDay.get(date)[e.kind];
     const early = beforeStandup(e.at);
-    const key = early ? e.id + " before stand-up" : e.id;
+    const key = lineKey(e, early);
     const was = list.get(key);
     if (!was) { list.set(key, { ...e, early, acts: e.act ? [e.act] : [] }); continue; }
     if (e.act) was.acts.push(e.act);

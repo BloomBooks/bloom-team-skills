@@ -314,7 +314,6 @@ function daysAgo(iso, now = new Date()) {
 // "worked" or "reviewed" (someone else's PR), and `d` is standup.mjs's didOf summary of the
 // line's actions that day, absent from an older service. "You approved and merged",
 // "You commented (3) and merged", "You asked for changes (4 comments)", "Your PR was merged".
-// The words fit the width that dashboard.css gives them (ul.lines .did).
 function historyVerb(kind, d) {
   if (kind === "worked") return "You worked on";
   // Without the summary, only the kind is known.
