@@ -468,12 +468,13 @@ body.with-rail { display: flex; flex-direction: column; height: 100dvh; overflow
 .rail-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .rail-item[aria-current="page"] { color: var(--fg); background: var(--idle-bg); font-weight: 600; }
 .rail-count { min-width: 20px; padding: 0 6px; font-size: 12px; font-weight: 600; line-height: 20px; text-align: center; font-variant-numeric: tabular-nums; color: var(--fg); background: var(--line); border-radius: 10px; }
-/* The Greenhouse's items are a green block: dark steps of the leaf greens in the Greenhouse app's
-   dark theme (its index.css), with that theme's ink and its needs-help lavender. */
+/* The Greenhouse's items sit on the rail's own background, in greens of their own: steps of the leaf
+   greens in the Greenhouse app's dark theme (its index.css), with that theme's ink and its
+   needs-help lavender. */
 .rail-bottom {
-  --gh-page: #16231a; --gh-surface: #24382a; --gh-frame: #355a3d; --gh-ink: #f2ead8; --gh-ink-2: #c9d8c2; --gh-muted: #8cba68;
+  --gh-page: var(--bg); --gh-surface: #24382a; --gh-frame: #355a3d; --gh-ink: #f2ead8; --gh-ink-2: #c9d8c2; --gh-muted: #8cba68;
   --gh-needs-help: #b294e6; --gh-needs-help-ink: #1a1027;
-  padding: 10px 6px 8px; background: var(--gh-page); border: 1px solid var(--gh-frame); border-radius: 6px;
+  padding: 10px 6px 8px; border: 1px solid var(--gh-frame); border-radius: 6px;
 }
 .rail-bottom .rail-heading { color: var(--gh-muted); }
 .rail-bottom .rail-item { color: var(--gh-ink-2); }
