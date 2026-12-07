@@ -312,7 +312,7 @@ for i in $(seq 1 60); do
   [ "$STATUS" = "completed" ] && [ "$VERSION_ID" != "none" ] && { echo "COMPLETED: $RES"; DONE=1; break; }
   sleep 25
 done
-[ -z "$DONE" ] && echo "TIMED OUT after 30 min: $RES"
+[ -n "$DONE" ] || echo "TIMED OUT after 30 min: $RES"   # ends with status 0 when the loop finished
 ```
 
 - `nojob` on the first minute or two → the load may not have registered the trigger yet;
