@@ -1,7 +1,8 @@
 // Tests for the rules of History in standup.mjs (reviewed.mjs has its own). Run: node --test "orca-bloom-dashboard-plugin/**/*.test.mjs"
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { beforeStandup, dayOf, didOf, historyStart, lineKey, readyTimes, teamRepos } from "./standup.mjs";
+import { beforeStandup, didOf, lineKey, readyTimes, teamRepos } from "./standup.mjs";
+import { dayOf, historyStart } from "./history-days.mjs";
 
 const ready = at => ({ __typename: "ReadyForReviewEvent", createdAt: at });
 const draft = at => ({ __typename: "ConvertToDraftEvent", createdAt: at });

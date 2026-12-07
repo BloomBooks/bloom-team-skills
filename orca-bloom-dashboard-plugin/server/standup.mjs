@@ -43,10 +43,10 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { ORGS, orgsQuery } from "./row-facts.mjs";
+import { dayOf, historyStart } from "./history-days.mjs";
 import { mayHoldPrompt, promptText, typedPrompt } from "./transcripts.mjs";
 import { isMain } from "../../is-main.mjs";
 
-export const WEEKDAYS = 3;
 // The stand-up meeting's time of day, Monday to Friday, in its time zone (which follows daylight
 // saving time). board.html gets it from /api/state, and has its own copy of standupClock().
 export const STANDUP = { zone: "America/Denver", hour: 8, minute: 45 };
@@ -90,18 +90,6 @@ function git(dir, ...args) {
   catch { return ""; }
 }
 
-// The local calendar day of a time, as "2026-11-06".
-export function dayOf(t) {
-  const d = new Date(t);
-  const two = n => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
-}
-// The first day that History covers: the weekday WEEKDAYS - 1 weekdays before today.
-export function historyStart(now = new Date()) {
-  const d = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  for (let n = 0; n < WEEKDAYS - 1;) { d.setDate(d.getDate() - 1); if (d.getDay() % 6) n++; }
-  return dayOf(d);
-}
 /**
  * Which History line of its day and kind an event ({ kind, id, pr }) joins: one per card or repo,
  * split at stand-up (early: before it). A review line says what the developer did on its own PR,

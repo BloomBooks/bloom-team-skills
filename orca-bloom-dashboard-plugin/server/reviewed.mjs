@@ -24,7 +24,7 @@
 
 import { execFileSync } from "node:child_process";
 import { ORGS, orgsQuery } from "./row-facts.mjs";
-import { historyStart } from "./standup.mjs";
+import { historyStart } from "./history-days.mjs";
 import { isMain } from "../../is-main.mjs";
 
 const DAYS = 14;
