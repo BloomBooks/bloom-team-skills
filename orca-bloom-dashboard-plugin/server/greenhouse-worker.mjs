@@ -19,7 +19,7 @@ import { dataFile, readJsonFile, writeJsonFile, log, TRIAL } from "./env.mjs";
 import { withoutOrcaSession, orcaFailure } from "./orca-call.mjs";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { cleanSettings, withValues, plan, shutDownReason, hoursBegan, restBegan, restWindow, restNow, supervisorOf, workerShareBeside, workerGate, mayWorkBeforeUsage, workToTake, startDecision, startsInFlight, slept, workerWeekLeft } from "./greenhouse-worker-plan.mjs";
+import { cleanSettings, withValues, plan, shutDownReason, hoursBegan, restBegan, restWindow, restNow, supervisorOf, workerShareBeside, workerGate, mayWorkBeforeUsage, workToTake, startDecision, startsInFlight, slept, workerWeekLeft, workerChatIds, START_PROMPT } from "./greenhouse-worker-plan.mjs";
 
 const settingsFile = () => dataFile("greenhouse-worker.json");
 const historyFile = () => dataFile("greenhouse-history.jsonl");
@@ -271,7 +271,7 @@ async function checkShutDown(event, since) {
   // could take, or the gate refused it (the 5-hour ceiling, nothing left of the week).
   // Otherwise the next tick looks again.
   if (event === "workerStopped") {
-    const decision = await decideStart(now, { orca: true });
+    const decision = await decideStart(now, { orca: true, people: true });
     // The gate refused the worker since its last start or claim: to the service, or to the session
     // that stopped, perhaps before it claimed anything.
     const refused = gateNoAt() > Math.max(lastStartAt, ...claimTimes());
@@ -376,9 +376,10 @@ function noteWake(since) {
   if (claimingSessions(since - AT_WORK_MS).length) wokeAt = Date.now();
 }
 
-/** The worker's chats, other than its Home Chat, that Orca shows at work, by their ids. */
-async function liveWorkerChats() {
-  const chats = new Set((await orcaJson(["bot", "chats", "--bot", "Greenhouse Worker"])).chats.filter(c => !c.home && !c.closed).map(c => c.id.toLowerCase()));
+/** The worker's chats that may be sessions that the service started, or with `people` any of its
+ * chats but the Home Chat (workerChatIds), that Orca shows at work, by their ids. */
+async function liveWorkerChats({ people = false } = {}) {
+  const chats = new Set(workerChatIds((await orcaJson(["bot", "chats", "--bot", "Greenhouse Worker"])).chats, { people }));
   return (await orcaJson(["agent", "list"])).agents.filter(a => chats.has(String(a.orcaSessionId).toLowerCase()) && a.state !== "done").map(a => String(a.orcaSessionId).toLowerCase());
 }
 /** Whether the installed worker counts its tokens by session, without which two of its sessions at
@@ -404,9 +405,10 @@ function offerUsedUp(now) {
  * started it in the last ten minutes and no claim has answered that start yet, or (with `orca`) when
  * Orca shows its chat at work and it holds no work item: a chat whose turn ended while it waits on a
  * command may show as done, and Orca may be slow to show a new chat. Orca is asked only when the rest would start a session,
- * or with `orca`.
+ * or with `orca`. A chat in which a person or another agent talks to the bot counts only with
+ * `people`, which the shutdown check passes so that it never cuts such a chat off.
  */
-async function decideStart(now, { orca = false } = {}) {
+async function decideStart(now, { orca = false, people = false } = {}) {
   starts = starts.filter(t => now.getTime() - t < 2 * 60 * 60_000);
   const noted = readJsonFile(CLAIM_MISS_FILE(), null);
   const missAt = noted?.at ? Date.parse(noted.at) : 0;
@@ -432,7 +434,7 @@ async function decideStart(now, { orca = false } = {}) {
   // Live chats that hold no work item may be the starts on their way or other sessions (one cleaning
   // up after its report); counting both errs toward a session too many, which only delays a start.
   const holding = new Set(claiming.map(([id, s]) => s.orca ?? id));
-  const others = (await liveWorkerChats()).filter(chat => !holding.has(chat)).length;
+  const others = (await liveWorkerChats({ people })).filter(chat => !holding.has(chat)).length;
   return decide(known + others);
 }
 
@@ -475,9 +477,8 @@ async function startWorker(why) {
     const runs = (await orcaJson(["automations", "runs", "--id", a.id])).runs;
     if (runs.length && runs.every(r => RUN_ENDED.has(r.status))) await orcaJson(["automations", "remove", a.id]);
   }
-  const prompt = "Work on the Greenhouse as your SOUL.md says: before each claim run `node greenhouse.mjs gate`, and stop when it says that you may not work.";
   const by = new Date(Date.now() + 5_000).toISOString();
-  await orcaJson(["automations", "create", "--name", `${START_NAME} ${new Date().toISOString()}`, "--bot", "Greenhouse Worker", "--runs-in", "new", "--results-to", "chat", "--model", WORKER_MODEL, "--effort", WORKER_EFFORT, "--once", "--by", by, "--prompt", prompt]);
+  await orcaJson(["automations", "create", "--name", `${START_NAME} ${new Date().toISOString()}`, "--bot", "Greenhouse Worker", "--runs-in", "new", "--results-to", "chat", "--model", WORKER_MODEL, "--effort", WORKER_EFFORT, "--once", "--by", by, "--prompt", START_PROMPT]);
   lastStartAt = Date.now();
   starts.push(lastStartAt);
   workerStoppedAt = 0;

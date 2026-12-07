@@ -265,6 +265,27 @@ export function startsInFlight({ starts, claims, now, boardAt, recentMs = 10 * 6
   return { unclaimed: recent.length, pending: starts.filter(start => start > boardAt).length + recent.filter(start => start <= boardAt).length };
 }
 
+/** What the service asks each session of the worker that it starts. Orca shows it as the chat's
+ * `lastAsked`, with Orca's note on the time after it, until someone asks the chat something else. */
+export const START_PROMPT = "Work on the Greenhouse as your SOUL.md says: before each claim run `node greenhouse.mjs gate`, and stop when it says that you may not work.";
+/** What Orca asks a chat when it carries on the chat's turn by itself, such as after a restart. */
+export const ORCA_CONTINUE_PROMPT = "Continue where you left off.";
+
+/**
+ * The ids, in lower case, of the worker's chats (`orca bot chats`) that may be sessions that the
+ * service started: neither the Home Chat nor closed, and still at the start prompt, or at Orca's
+ * prompt to carry on, which carries on whatever the chat was doing. A chat whose last ask is
+ * anything else is a person, or another agent, talking to the bot, and is not a worker session even
+ * while it is at work. Orca cuts `lastAsked` short (at 200 characters), and a chat that has just
+ * started may have none yet: a missing, empty or cut-short ask still counts, since a start on its
+ * way must count. With `people`, a chat with a person or another agent counts as well: a chat that
+ * is still answering keeps the machine from shutting down, whoever asked it.
+ */
+export function workerChatIds(chats, { people = false } = {}) {
+  const started = asked => asked == null || asked.trim() === "" || asked.startsWith(START_PROMPT) || START_PROMPT.startsWith(asked) || asked.trim() === ORCA_CONTINUE_PROMPT;
+  return chats.filter(c => !c.home && !c.closed && (people || started(c.lastAsked))).map(c => String(c.id).toLowerCase());
+}
+
 /** Whether a tick at `now`, after the one at `since`, comes after the machine slept. */
 export const slept = (now, since) => now.getTime() - since >= SLEPT_MS;
 
