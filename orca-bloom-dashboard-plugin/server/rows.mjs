@@ -618,6 +618,18 @@ export function claimShown(lists, { pr, claimed }) {
 }
 
 /**
+ * The PRs that were under "Yours to review" (`before`, a list of lines or null) and that a newer
+ * gather (`after`) no longer lists there. When the developer reviews such a PR, GitHub drops the
+ * request, so the PR leaves "Yours to review" at the next quick gather. It then belongs under "Back
+ * with you for review", which only the full gather reads, so the service starts a full gather when
+ * this returns any PR. A list that was not read (null) yields none.
+ */
+export function leftReviewRequests(before, after) {
+  if (!before || !after) return [];
+  return before.filter(b => !after.some(a => a.pr === b.pr)).map(b => b.pr);
+}
+
+/**
  * The whole row for one card, ready to draw. Besides stateOf's arguments:
  *   activity  { working, asking, question, since, orcaOk, orcaError } for the worktree
  *   launch    { skill, at, failed } when a button was pressed and its run has not begun yet
