@@ -2,6 +2,12 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
 
 ---
 
+## 2026-12-07 — Two preflight reports whose names differ only in case show as an uncommitted change forever on Windows
+
+- **Cut:** `dev-process-artifacts` tracks both `deciders/BloomDesktop-BL-16822-inline-4-interactions.html` and `deciders/bloomdesktop-bl-16822-inline-4-interactions.html`. A Windows checkout can hold only one of them, so `git status` always shows the other as modified, with a diff of over 200 lines. It reads as someone's unpublished rewrite of a report, and a session spent a decider question on whether to publish or discard it.
+- **Idea:** Have the preflight report's file name take the repo's name in one fixed case (`report-artifact.md` says `deciders/<sourceRepo>-<branch>.html` and does not say which), and delete the older of each pair that already collides (`git ls-files | sort -f | uniq -di` finds them).
+- **Context:** bloom-team-skills PR 25; Claude Fable 5.2 from Hatton's machine during preflight.
+
 ## 2026-12-07 — A clean Greptile re-review posts no review, so preflight's wait never ends
 
 - **Cut:** after a `@greptile-apps review` re-trigger, Greptile reviewed the new commit but only edited its summary comment ("Reviews (3) · Last reviewed commit: …", "no new actionable issues"). It posted no PR review object and no check run. preflight's rule for a comment-posting bot ("a review/comment dated after the latest commit") therefore never matched, and a wait on `pulls/<n>/reviews` ran to the 30-min cap although Greptile had finished minutes earlier.
