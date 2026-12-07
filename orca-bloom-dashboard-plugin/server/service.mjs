@@ -72,7 +72,7 @@ import { STANDUP } from "./standup.mjs";
 import { changeTask, readTasks, TASK_ACTIONS } from "./tasks.mjs";
 import { unconfirmed } from "./stale-worktrees.mjs";
 import { withoutOrcaSession } from "./orca-call.mjs";
-import { orca, norm, setLog, bringOrcaToFront, openWorktree, createWorktree, runSkill, sendPrompt, openInVsCode, launchClaude, openPrWorktree, ensurePrWorktree, orcaRepoId, agentTerminal, quote } from "../../orca-worktrees.mjs";
+import { orca, norm, setLog, bringOrcaToFront, openWorktree, createWorktree, runSkill, sendPrompt, openInVsCode, launchClaude, openPrWorktree, ensurePrWorktree, orcaRepoId, agentTerminal } from "../../orca-worktrees.mjs";
 import { developer } from "../../developer.mjs";
 import { openChange, openCommit } from "./open-change.mjs";
 import { workerState, workerGateNow, saveSettings, saveDeveloperSettings, recordHook, startRecording, workerLeftNow } from "./greenhouse-worker.mjs";
@@ -1455,13 +1455,14 @@ async function testPr(pr, front) {
 async function startTestBuild(pr, wt) {
   const file = statusFile(testBuildDir, pr);
   writeJsonFile(file, { pr, worktree: wt.path, setup: await setupCommand(), state: "building", step: "starting", startedAt: Date.now() });
-  // quote leaves a path bare when it needs no quotes: an Orca CLI that is a .cmd file
-  // (orca-worktrees.mjs, orca) refuses an argument that has a quote in it.
-  const arg = p => quote(p.replace(/\\/g, "/"));
+  // A path goes into the command bare when it needs no quotes: an Orca CLI that is a .cmd file
+  // refuses an argument that has a quote in it (orca-worktrees.mjs, orca). quote is not used here,
+  // because it also refuses characters that only such a CLI cannot take.
+  const inCommand = p => { const slashed = p.replace(/\\/g, "/"); return /^[\w.:\/@-]+$/.test(slashed) ? slashed : `"${slashed}"`; };
   try {
     // Git Bash, because the setup script is a bash command.
     await orca("terminal", "create", "--worktree", "path:" + wt.path, "--title", TAB_TITLE, "--shell", "git-bash",
-      "--command", `node ${arg(path.join(serviceDir, "test-build.mjs"))} ${arg(file)}`);
+      "--command", `node ${inCommand(path.join(serviceDir, "test-build.mjs"))} ${inCommand(file)}`);
   } catch (e) {
     try { fs.rmSync(file); } catch {}
     throw new Error(`could not start the build in a terminal of ${wt.path}: ${e.message}`);
