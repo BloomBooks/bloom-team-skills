@@ -27,6 +27,7 @@ import {
   openWorktree, createWorktree, launchClaude, bringOrcaToFront,
 } from "../orca-worktrees.mjs";
 import { developer } from "../developer.mjs";
+import { isMain } from "../is-main.mjs";
 import { tellDashboard } from "../orca-bloom-dashboard-plugin/report/tell.mjs";
 
 const execFileP = promisify(execFile);
@@ -76,8 +77,8 @@ async function yt(path, body) {
   return r.json();
 }
 const field = (i, name) => i.customFields?.find(c => c.name === name)?.value ?? null;
-async function cardFields(id) {
-  const i = await yt(`/issues/${id}?fields=customFields(name,value(name,login,fullName,ordinal))`);
+async function cardFields(id, api = yt) {
+  const i = await api(`/issues/${id}?fields=customFields(name,value(name,login,fullName,ordinal))`);
   const state = field(i, "State"), assignee = field(i, "Assignee");
   return { state: state?.name ?? null, stateOrdinal: state?.ordinal ?? null, assignee: assignee && { login: assignee.login, fullName: assignee.fullName || assignee.login } };
 }
@@ -99,19 +100,23 @@ async function inProgressOrdinal(id) {
   if (!v) throw new Error(`the ${project} project has no "${IN_PROGRESS}" state`);
   return v.ordinal;
 }
-// Assigns the card to `login` when it has no assignee and moves it to In Progress when its State
-// comes before that. Reads both fields back. Returns { assigned, movedTo }.
-async function takeCard(id, info, login, target) {
-  const out = { assigned: false, movedTo: null };
-  if (!info.assignee) {
-    await yt("/commands", { query: `Assignee ${login}`, issues: [{ idReadable: id }] });
-    out.assigned = true;
-  }
+// Moves the card to In Progress when its State comes before that, and assigns it to `login` when it
+// has no assignee. Reads both fields back. Returns { assigned, movedTo }. `api` is the YouTrack
+// caller (yt), which a test replaces.
+//
+// The State moves first: BL's "auto-update-assignee" workflow assigns a card that moves from Ready
+// For Work to In Progress to whoever moved it, which here is the Bot, so an Assignee set before the
+// move is overwritten.
+export async function takeCard(id, info, login, target, api = yt) {
+  const out = { assigned: !info.assignee, movedTo: null };
   if (info.stateOrdinal === null || info.stateOrdinal < target) {
-    await yt(`/issues/${id}?fields=id`, { customFields: [{ name: "State", $type: "StateIssueCustomField", value: { name: IN_PROGRESS } }] });
+    await api(`/issues/${id}?fields=id`, { customFields: [{ name: "State", $type: "StateIssueCustomField", value: { name: IN_PROGRESS } }] });
     out.movedTo = IN_PROGRESS;
   }
-  const now = await cardFields(id);
+  if ((await cardFields(id, api)).assignee?.login !== login) {
+    await api("/commands", { query: `Assignee ${login}`, issues: [{ idReadable: id }] });
+  }
+  const now = await cardFields(id, api);
   if (now.assignee?.login !== login) throw new Error(`assigning ${id} to ${login} did not take (the Assignee is ${now.assignee?.login ?? "empty"}); see the youtrack-api skill, §1`);
   if (out.movedTo && now.state !== IN_PROGRESS) throw new Error(`moving ${id} to ${IN_PROGRESS} did not take (the State is ${now.state})`);
   return out;
@@ -361,4 +366,4 @@ async function main() {
   return result;
 }
 
-main().then(finish, e => finish({ ok: false, error: e.message }));
+if (isMain(import.meta.url)) main().then(finish, e => finish({ ok: false, error: e.message }));
