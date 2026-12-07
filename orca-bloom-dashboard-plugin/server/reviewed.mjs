@@ -306,6 +306,15 @@ export function cardsUnderReview(reviewed) {
 }
 
 /**
+ * reviewedCards' lines for card `id` whose PRs the search by title (cardPrs) did not find (`known`,
+ * their URLs): PRs that name the card only in their branch. They are the card's PRs too, when the
+ * developer commented on or reviewed them; one they only merged shows in History, not here.
+ */
+export function foundByBranch(reviewed, id, known) {
+  return reviewed.filter(r => r.id === id && r.said && !known.has(r.pr));
+}
+
+/**
  * The "Back with you for review" list, from reviewedCards' lines: for each reviewed card in Ready
  * For Code Review, every PR whose title or branch names the card is fetched from GitHub, and
  * cardFollowUps says what, if anything, the card needs from the developer. Returns
@@ -323,9 +332,7 @@ export function backForReview(reviewed, githubLogin) {
   ids.forEach(id => {
     const card = cards.get(id);
     const found = byCard.get(id);
-    // A PR found only by its branch (reviewedCards' lines) is one of the card's too.
-    const known = new Set(found.map(p => p.url));
-    const missing = reviewed.filter(r => r.id === id && !known.has(r.pr));
+    const missing = foundByBranch(reviewed, id, new Set(found.map(p => p.url)));
     if (missing.length) {
       const more = graphqlBatches(missing.map((r, k) => {
         const [, owner, repo, number] = r.pr.match(/github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)/) || [];

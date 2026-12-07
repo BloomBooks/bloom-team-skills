@@ -1,7 +1,7 @@
 // Tests for the rules of "Back with you for review" in reviewed.mjs. Run: node --test "orca-bloom-dashboard-plugin/**/*.test.mjs"
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cardFollowUps, cardReviewers, cardsUnderReview, graphqlBatches, isAssignee, mergedByMe, prFacts, workerOwner } from "./reviewed.mjs";
+import { cardFollowUps, cardReviewers, cardsUnderReview, foundByBranch, graphqlBatches, isAssignee, mergedByMe, prFacts, workerOwner } from "./reviewed.mjs";
 import { grabbable } from "./up-for-grabs.mjs";
 
 const ME = "johnthomson";
@@ -235,4 +235,10 @@ test("cardsUnderReview: a card in Ready For Code Review counts once the develope
   ]);
   assert.deepEqual([...cards.keys()], ["BL-2", "BL-3"]);
   assert.equal(cards.get("BL-3").said, true);
+});
+
+test("foundByBranch: a card's PRs that the search by title missed, unless the developer only merged them", () => {
+  const line = (id, pr, said) => ({ id, pr, said });
+  const reviewed = [line("BL-1", "a", true), line("BL-1", "b", false), line("BL-1", "c", true), line("BL-2", "d", true)];
+  assert.deepEqual(foundByBranch(reviewed, "BL-1", new Set(["a"])).map(r => r.pr), ["c"]);
 });
