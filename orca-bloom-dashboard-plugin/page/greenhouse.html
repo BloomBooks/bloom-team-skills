@@ -153,6 +153,7 @@ input[type=number] { width: 64px; }
 input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 input[type=checkbox], input[type=radio] { accent-color: var(--accent); width: 16px; height: 16px; margin: 0; }
 .check { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.check:has(input:disabled) { color: var(--muted); cursor: default; }
 .weekdays { display: flex; flex-wrap: wrap; gap: 4px; }
 .weekdays label { cursor: pointer; }
 .weekdays input { position: absolute; opacity: 0; pointer-events: none; }
@@ -269,7 +270,8 @@ input:disabled { opacity: 0.5; }
       <div><div class="line"><input type="time" name="workerStart" aria-label="The worker's hours start"> to <input type="time" name="workerEnd" aria-label="The worker's hours end"></div></div>
 
       <span class="name">If the machine is asleep</span>
-      <div><label class="check"><input type="checkbox" name="wakeForWorkerHours"> Wake it when these hours begin</label></div>
+      <!-- Disabled: nothing reads wakeForWorkerHours yet. See the comment on it in server/greenhouse-worker-plan.mjs. -->
+      <div><label class="check"><input type="checkbox" name="wakeForWorkerHours" disabled> Todo if possible: Wake it when these hours begin</label></div>
 
       <span class="name">When the worker is done<span class="info" tabindex="0" role="button" aria-label="When the machine shuts down" aria-describedby="shutdown-tip"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg><span class="tip" role="tooltip" id="shutdown-tip">When these hours end, or when the worker stops in them because your offer is used up or the Greenhouse has no work. Not while you have sent a prompt in the last 20 minutes. Windows warns 5 minutes ahead, and <code>shutdown /a</code> cancels it.</span></span></span>
       <div><label class="check"><input type="checkbox" name="shutDownAfterWorker"> Shut the machine down</label></div>
