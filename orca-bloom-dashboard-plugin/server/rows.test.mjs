@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { allowAction, cardRows, codeSince, computeRow, groupOf, originalBranch, originalPrNote, prRowTitle, parseSequencePlan, reviewLine, withClaims, claimShown, prSets, sequenceOf, sequencePosition, sequenceViews, splitOffBrief, splitOffCheck, splittingWorktree, stateOf, wantsRow, readyForWork, workUpForGrabs } from "./rows.mjs";
+import { allowAction, cardRows, codeSince, computeRow, groupOf, originalBranch, originalPrNote, prRowTitle, parseSequencePlan, reviewLine, withClaims, claimShown, leftReviewRequests, prSets, sequenceOf, sequencePosition, sequenceViews, splitOffBrief, splitOffCheck, splittingWorktree, stateOf, wantsRow, readyForWork, workUpForGrabs } from "./rows.mjs";
 
 const card = { id: "BL-1", url: "u", summary: "A card", state: "In Progress", approvedPlan: false, updated: "2026-11-01" };
 const pr = { url: "https://github.com/BloomBooks/BloomDesktop/pull/9", isDraft: true, mergeable: "MERGEABLE", checks: "SUCCESS", changedFiles: 3, additions: 10, deletions: 2, report: "https://bloombooks.github.io/dev-process-artifacts/r.html", reportDecisions: 0 };
@@ -578,6 +578,14 @@ test("claimShown: whether the gathered lists show a claim or unclaim yet", () =>
   assert.equal(claimShown({ reviewRequests: [{ pr, claimed: true }], upForGrabs: [] }, unclaim), false, "search not caught up");
   assert.equal(claimShown({ reviewRequests: [], upForGrabs: [{ pr }] }, unclaim), true);
   assert.equal(claimShown({ reviewRequests: null, upForGrabs: null }, unclaim), false, "not read");
+});
+
+test("leftReviewRequests: the PRs that a newer gather no longer lists under Yours to review", () => {
+  const pr = n => "https://github.com/BloomBooks/BloomDesktop/pull/" + n;
+  assert.deepEqual(leftReviewRequests([{ pr: pr(1) }, { pr: pr(2) }], [{ pr: pr(2) }, { pr: pr(3) }]), [pr(1)], "reviewed, so GitHub dropped the request");
+  assert.deepEqual(leftReviewRequests([{ pr: pr(1) }], [{ pr: pr(1) }]), [], "still requested");
+  assert.deepEqual(leftReviewRequests([{ pr: pr(1) }], null), [], "the newer gather could not read the requests");
+  assert.deepEqual(leftReviewRequests(null, [{ pr: pr(1) }]), [], "nothing read before");
 });
 
 const readyCard = (id, state, assignedToDeveloper = true) => ({ id, url: "u/" + id, summary: "t " + id, state, assignedToDeveloper, board: "Bloom 6.6" });
