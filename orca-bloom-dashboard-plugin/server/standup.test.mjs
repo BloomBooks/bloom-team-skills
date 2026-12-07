@@ -1,7 +1,7 @@
 // Tests for the rules of History in standup.mjs (reviewed.mjs has its own). Run: node --test "orca-bloom-dashboard-plugin/**/*.test.mjs"
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { beforeStandup, dayOf, historyStart, readyTimes, teamRepos } from "./standup.mjs";
+import { beforeStandup, dayOf, didOf, historyStart, readyTimes, teamRepos } from "./standup.mjs";
 
 const ready = at => ({ __typename: "ReadyForReviewEvent", createdAt: at });
 const draft = at => ({ __typename: "ConvertToDraftEvent", createdAt: at });
@@ -51,4 +51,11 @@ test("teamRepos keeps the repos Orca knows in the team's organizations", () => {
   ];
   assert.deepEqual(teamRepos(repos), [{ path: "D:/bloom", slug: "BloomBooks/BloomDesktop", name: "BloomDesktop" }, { path: "D:/l10n", slug: "sillsdev/l10nsharp", name: "l10nsharp" }]);
   assert.deepEqual(teamRepos(undefined), []);
+});
+
+test("didOf adds up a line's actions and their comments", () => {
+  assert.deepEqual(didOf([{ act: "commented", comments: 1 }, { act: "changes", comments: 3 }, { act: "merged", comments: 0 }]),
+    { ready: false, merged: true, approved: false, changes: true, commented: true, comments: 4 });
+  assert.deepEqual(didOf([{ act: "ready" }]), { ready: true, merged: false, approved: false, changes: false, commented: false, comments: 0 });
+  assert.equal(didOf().comments, 0);
 });

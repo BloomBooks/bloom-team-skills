@@ -1,7 +1,7 @@
 // Tests for the rules of "Back with you for review" in reviewed.mjs. Run: node --test "orca-bloom-dashboard-plugin/**/*.test.mjs"
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cardFollowUps, cardReviewers, graphqlBatches, isAssignee, prFacts } from "./reviewed.mjs";
+import { cardFollowUps, cardReviewers, graphqlBatches, isAssignee, prFacts, workerOwner } from "./reviewed.mjs";
 import { grabbable } from "./up-for-grabs.mjs";
 
 const ME = "johnthomson";
@@ -76,6 +76,44 @@ test("prFacts: a PR whose title starts with a bee was opened by a Greenhouse wor
     comments: none, reviews: none, commits: none }, ME);
   assert.equal(f.byWorker, true);
   assert.equal(f.author, "hatton");
+});
+
+test("prFacts: merging someone else's PR counts as the merger's activity, unless a bot or the author merged it", () => {
+  const none = { nodes: [] };
+  const base = { url: "u", number: 9, title: "🐝 BL-17182 Fix it", headRefName: "BL-17182-fix", author: { login: "bloom-greenhouse", __typename: "Bot" },
+    merged: true, mergedAt: "2026-12-07T21:51:03Z", comments: none, reviews: none, commits: none };
+  const f = prFacts({ ...base, mergedBy: { login: "JohnThomson", __typename: "User", name: "John Thomson" } }, ME);
+  assert.deepEqual(f.mine, ["2026-12-07T21:51:03.000Z"]);
+  assert.deepEqual(cardReviewers([f], []), [ME]);
+  assert.deepEqual(prFacts({ ...base, mergedBy: { login: "bloom-greenhouse", __typename: "Bot" } }, ME).people, {});
+  assert.deepEqual(prFacts({ ...base, author: { login: "JohnThomson" }, mergedBy: { login: "JohnThomson", __typename: "User" } }, ME).mine, []);
+  assert.deepEqual(prFacts({ ...base, merged: false, mergedAt: null, mergedBy: null }, ME).mine, []);
+});
+
+test("prFacts: what each of the developer's actions was, with the comments it posted", () => {
+  const me = { login: "JohnThomson", __typename: "User", name: "John Thomson" };
+  const f = prFacts({
+    url: "u", number: 9, title: "🐝 BL-17182 Fix it", headRefName: "b", author: { login: "bloom-greenhouse", __typename: "Bot" },
+    merged: true, mergedAt: "2026-12-07T21:00:00Z", mergedBy: { login: "andrew-polk", __typename: "User", name: "Andrew Polk" },
+    comments: { nodes: [
+      { author: { login: "bloom-greenhouse", __typename: "Bot" }, createdAt: "2026-12-05T01:00:00Z", body: "[🐝 Greenhouse Worker for work item 611. Andrew Polk's machine, Opus 5.5]\n\nReady." },
+      { author: me, createdAt: "2026-12-07T10:00:00Z", body: "why?" },
+    ] },
+    reviews: { nodes: [
+      { author: me, submittedAt: "2026-12-07T11:00:00Z", body: "", state: "CHANGES_REQUESTED", comments: { totalCount: 4 } },
+      { author: me, submittedAt: "2026-12-07T12:00:00Z", body: "Looks fine now", state: "COMMENTED", comments: { totalCount: 0 } },
+      { author: me, submittedAt: "2026-12-07T13:00:00Z", body: "LGTM", state: "APPROVED", comments: { totalCount: 0 } },
+    ] },
+    commits: { nodes: [] },
+  }, ME);
+  assert.deepEqual(f.myActs.map(a => [a.act, a.comments]), [["commented", 1], ["changes", 4], ["commented", 1], ["approved", 0]]);
+  assert.equal(f.authorName, "Andrew Polk");
+  assert.equal(f.mergedByName, "Andrew Polk");
+});
+
+test("workerOwner: the person named in a worker's comment, or nobody", () => {
+  assert.equal(workerOwner([{ body: "hi" }, { body: "[🐝 Greenhouse Worker for work item 604. John Thomson's machine, Opus 5.5]" }]), "John Thomson");
+  assert.equal(workerOwner([{ body: "hi" }]), "");
 });
 
 // The rule both lists share: who a card's reviewers are.

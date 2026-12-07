@@ -2,9 +2,10 @@
 // (standup.mjs, from reviewedCards) and for the dashboard's "Back with you for review" list (from
 // backForReview).
 //
-// reviewedCards asks GitHub for PRs in the team's organizations (ORGS) opened by someone else that the developer reviewed
-// or commented on, and keeps those where the developer commented or reviewed in the last DAYS days
-// (Reviewable posts its comments as the reviewer's GitHub reviews, so they count). Each PR becomes
+// reviewedCards asks GitHub for PRs in the team's organizations (ORGS) opened by someone else that the developer reviewed,
+// commented on or was asked to review, and keeps those where the developer commented, reviewed or
+// merged in the last DAYS days (Reviewable posts its comments as the reviewer's GitHub reviews, so
+// they count). Each PR becomes
 // one line per card its title names (or, failing that, its branch), with the card's title and
 // State from YouTrack; a PR that names no card is one line under its own title. commentDates lists
 // the times of all the developer's comments and reviews on the PR, oldest first; commentedAt is the
@@ -57,32 +58,58 @@ function gh(args) {
 // The GraphQL fields of a PR that prFacts reads. __typename tells a bot (Devin, Greptile, Copilot)
 // from a person; a person's name lets them be matched to a YouTrack user (isAssignee).
 const WHO = "author { login __typename ... on User { name } }";
-const PR_FIELDS = `url number title headRefName isDraft merged closed mergedAt createdAt additions deletions mergedBy { login } author { login }
+const PR_FIELDS = `url number title headRefName isDraft merged closed mergedAt createdAt additions deletions mergedBy { login __typename ... on User { name } } ${WHO}
   repository { name }
   reviewRequests(first: 20) { nodes { requestedReviewer { ... on User { login } } } }
   comments(last: 100) { nodes { ${WHO} createdAt body } }
-  reviews(last: 100) { nodes { ${WHO} submittedAt body } }
+  reviews(last: 100) { nodes { ${WHO} submittedAt body state comments { totalCount } } }
   commits(last: 1) { nodes { commit { committedDate } } }`;
+
+// What a GitHub review's state says the reviewer did.
+const REVIEW_ACT = { APPROVED: "approved", CHANGES_REQUESTED: "changes", COMMENTED: "commented" };
+// The first line of every comment a Greenhouse worker posts names the machine it runs on:
+// "[🐝 Greenhouse Worker for work item 611. Andrew Polk's machine, Opus 5.5]".
+const WORKER_MACHINE = /Greenhouse Worker for work item \d+\.\s*(.+?)'s machine/;
+/** The person whose Greenhouse worker posted any of these comments ({ body }), or "". */
+export function workerOwner(comments) {
+  for (const c of comments || []) { const m = String(c.body || "").match(WORKER_MACHINE); if (m) return m[1]; }
+  return "";
+}
 
 /**
  * What the rules need from a PR as GraphQL returns it (PR_FIELDS), for the developer's GitHub
- * login me (lower case): the cards it names, its state, who merged it, the people who commented
- * or reviewed (people: { login: { name, at } }, the times oldest first; the PR's author, bots and
- * an agent's posts left out), the developer's own times among them (mine), the time of the
- * author's latest comment, review or commit (authorAt), the logins asked to review it, and the
- * lines it adds and removes (null when GitHub did not give them).
+ * login me (lower case): the cards it names, its state, who merged it, the people who commented,
+ * reviewed or merged it (people: { login: { name, at, acts } }, the times oldest first; the PR's
+ * author, bots and an agent's posts left out), the developer's own times among them (mine) and
+ * what each was (myActs: [{ at, act, comments }], where act is "commented", "approved", "changes"
+ * or "merged" and comments counts the comments it posted), the time of the author's latest
+ * comment, review or commit (authorAt), the logins asked to review it, the lines it adds and
+ * removes (null when GitHub did not give them), and who opened it in words (authorName: the
+ * owner of the Greenhouse worker that opened it, or the author's GitHub name).
  */
 export function prFacts(pr, me) {
   const author = login(pr.author);
   const people = {};
-  const add = (n, at) => {
+  const add = (n, at, act, comments) => {
     const who = login(n.author);
     if (!who || who === author || n.author.__typename === "Bot" || AGENT_POST.test(n.body || "")) return;
-    (people[who] ||= { name: n.author.name || "", at: [] }).at.push(new Date(at).toISOString());
+    const p = (people[who] ||= { name: n.author.name || "", at: [], acts: [] });
+    const iso = new Date(at).toISOString();
+    p.at.push(iso);
+    p.acts.push({ at: iso, act, comments });
   };
-  for (const c of pr.comments.nodes) add(c, c.createdAt);
-  for (const r of pr.reviews.nodes) if (r.submittedAt) add(r, r.submittedAt);
-  for (const p of Object.values(people)) p.at.sort();
+  for (const c of pr.comments.nodes) add(c, c.createdAt, "commented", 1);
+  for (const r of pr.reviews.nodes) {
+    if (!r.submittedAt) continue;
+    const act = REVIEW_ACT[r.state] || "commented";
+    // A review's own text is a comment only when the review says nothing else.
+    const inline = r.comments?.totalCount || 0;
+    add(r, r.submittedAt, act, inline || (act === "commented" && (r.body || "").trim() ? 1 : 0));
+  }
+  // Merging someone else's PR is reviewing it, even with no review or comment.
+  if (pr.merged && pr.mergedBy && pr.mergedAt) add({ author: pr.mergedBy, body: "" }, pr.mergedAt, "merged", 0);
+  for (const p of Object.values(people)) { p.at.sort(); p.acts.sort((a, b) => a.at.localeCompare(b.at)); }
+  const byWorker = byGreenhouseWorker(pr.title);
   // Reviewable's replies arrive as reviews, so the author's count too.
   const theirs = [
     ...pr.comments.nodes.filter(c => login(c.author) === author).map(c => c.createdAt),
@@ -92,10 +119,11 @@ export function prFacts(pr, me) {
   return {
     url: pr.url, repo: pr.repository?.name || "", number: pr.number, title: pr.title,
     cards: [...new Set((pr.title.match(CARDS) || pr.headRefName.match(CARDS) || []).map(c => c.toUpperCase()))],
-    author, byWorker: byGreenhouseWorker(pr.title), draft: !!pr.isDraft, merged: !!pr.merged, closed: !!pr.closed,
-    mergedAt: pr.mergedAt || "", mergedBy: login(pr.mergedBy), openedAt: pr.createdAt || "",
+    author, byWorker, draft: !!pr.isDraft, merged: !!pr.merged, closed: !!pr.closed,
+    authorName: (byWorker && workerOwner(pr.comments.nodes)) || pr.author?.name || author,
+    mergedAt: pr.mergedAt || "", mergedBy: login(pr.mergedBy), mergedByName: pr.mergedBy?.name || login(pr.mergedBy), openedAt: pr.createdAt || "",
     requested: (pr.reviewRequests?.nodes || []).map(n => login(n.requestedReviewer)).filter(Boolean),
-    people, mine: people[me]?.at || [], authorAt: theirs.at(-1) || "",
+    people, mine: people[me]?.at || [], myActs: people[me]?.acts || [], authorAt: theirs.at(-1) || "",
     additions: pr.additions ?? null, deletions: pr.deletions ?? null,
   };
 }
@@ -174,17 +202,21 @@ export function graphqlBatches(parts, ask = query => gh(["api", "graphql", "-f",
 /**
  * yt(path, params) calls the YouTrack REST API and returns the parsed JSON; githubLogin and
  * youtrackLogin are the developer's logins, and gh must be signed in. Returns
- * [{ id, url, summary, state, pr, merged, commentedAt, commentDates }], newest first. id is the
- * card id, or "<repo>#<number>" for a PR that names no card, whose url is then the PR's.
+ * [{ id, url, summary, state, pr, merged, commentedAt, commentDates, acts, author, authorName,
+ * byWorker, mergedBy, mergedByName }], newest first. id is the card id, or "<repo>#<number>" for
+ * a PR that names no card, whose url is then the PR's; acts is prFacts' myActs; author is the PR's
+ * GitHub login, authorName and mergedByName are as prFacts gives them.
  */
 export async function reviewedCards(yt, githubLogin, youtrackLogin) {
   const since = Date.now() - DAYS * 864e5;
   const day = new Date(Date.now() - FOLLOW_UP_DAYS * 864e5).toISOString().slice(0, 10);
   const me = githubLogin.toLowerCase();
 
-  // PRs the developer reviewed or commented on that changed in the last FOLLOW_UP_DAYS.
+  // PRs the developer reviewed or commented on that changed in the last FOLLOW_UP_DAYS, and the
+  // ones that still ask the developer for a review: a claim on the dashboard asks for one, and
+  // GitHub keeps asking after the developer merges the PR without reviewing it.
   const found = new Map(); // url -> { owner, repo, number }
-  for (const who of ["reviewed-by", "commenter"]) {
+  for (const who of ["reviewed-by", "commenter", "review-requested"]) {
     for (let page = 1; ; page++) {
       const r = gh(["api", "-X", "GET", "search/issues", "-f", `q=is:pr ${orgsQuery} ${who}:${githubLogin} -author:${githubLogin} updated:>=${day}`, "-f", "per_page=100", "-f", "page=" + page]);
       for (const i of r.items) {
@@ -207,7 +239,10 @@ export async function reviewedCards(yt, githubLogin, youtrackLogin) {
   const known = { [me]: youtrackLogin };
   const out = [];
   const recent = l => Date.parse(l.mine.at(-1)) >= since;
-  const line = (l, more) => ({ pr: l.url, merged: l.merged, commentedAt: l.mine.at(-1), commentDates: l.mine, ...more });
+  const line = (l, more) => ({
+    pr: l.url, merged: l.merged, commentedAt: l.mine.at(-1), commentDates: l.mine, acts: l.myActs,
+    author: l.author, authorName: l.authorName, byWorker: l.byWorker, mergedBy: l.mergedBy, mergedByName: l.mergedByName, ...more,
+  });
   for (const l of lines) {
     if (!l.cards.length) { if (recent(l)) out.push(line(l, { id: `${l.repo}#${l.number}`, url: l.url, summary: l.title, state: "" })); continue; }
     for (const id of l.cards) {
