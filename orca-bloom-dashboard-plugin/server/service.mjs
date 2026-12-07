@@ -77,7 +77,7 @@ import { developer } from "../../developer.mjs";
 import { openChange, openCommit } from "./open-change.mjs";
 import { workerState, workerGateNow, saveSettings, saveDeveloperSettings, recordHook, startRecording, workerLeftNow } from "./greenhouse-worker.mjs";
 import { readNeeds, passChange } from "./greenhouse-needs.mjs";
-import { READINESS_TARGETS, readinessTarget, mergeOffer } from "./readiness.mjs";
+import { READINESS_TARGETS, readinessTarget, mergeOffer, followOffer, followEntryOf } from "./readiness.mjs";
 import { HARVESTER_REPO, HARVESTER_TARGETS, harvesterTarget, lastSource, harvesterMergeOffer } from "./harvester.mjs";
 import { CROWDIN_NAME, DONE_FILE, CROWDIN_MODEL, CROWDIN_SYNC_PAGE, crowdinWorktree, languagesOf, strayFiles, strayCommits, crowdinStartOffer, crowdinBrief } from "./crowdin.mjs";
 import { parseDone } from "./agent-run.mjs";
@@ -704,7 +704,7 @@ function buildState() {
     // Why a list could not be read in full (gather.mjs); the review requests and the Ready For
     // Work column come with every gather, the rest with the full one.
     unavailable: { ...extras.unavailable, reviewRequests: remote?.unavailable?.reviewRequests, readyColumn: remote?.unavailable?.readyColumn },
-    readiness: READINESS_TARGETS.map(t => ({ key: t.key, name: t.name, ...readiness.get(t.key), merge: mergeOffer(t, readiness.get(t.key)) })),
+    readiness: READINESS_TARGETS.map(t => ({ key: t.key, name: t.name, ...readiness.get(t.key), merge: mergeOffer(t, readiness.get(t.key)), follow: readiness.get(t.key) ? followOffer(t, readiness.get(t.key)) : null })),
     harvesters: HARVESTER_TARGETS.map(t => ({ ...t, ...harvesters.get(t.key), merge: harvesterMergeOffer(t, harvesters.get(t.key)) })),
     crowdin: crowdinState(),
     chain: chainState(),
@@ -873,6 +873,7 @@ async function act(b) {
   if (action === "show-decider") return showDeciderChat(String(b.id || ""), b.front === true);
   if (action === "readiness") return checkReadiness(readinessTarget(String(b.target || "")));
   if (action === "release-merge") return releaseMerge(readinessTarget(String(b.target || "")));
+  if (action === "release-follow-merge") return followMerge(readinessTarget(String(b.target || "")));
   if (action === "harvester-check") return checkHarvester(harvesterTarget(String(b.target || "")));
   if (action === "harvester-merge") return mergeHarvester(harvesterTarget(String(b.target || "")));
   if (action === "crowdin-check") return checkCrowdin();
@@ -1092,6 +1093,23 @@ async function releaseMerge(target) {
   } catch (e) { throw new Error(`${target.from} is merged into ${target.to}, but GitHub did not merge ${target.to} into ${target.then}: ` + String(e.stderr || e.message).trim().split("\n")[0]); }
   note(null, `merged ${target.to} into ${target.then} of ${target.repo} from the dashboard`);
   return { message: `Merged ${target.from} into ${target.to}, then ${target.to} into ${target.then}.` };
+}
+// The button that merges `to` into `then` (Bloom Library's release into embed) when the last check
+// found commits of `to` that `then` lacks: merges the head of `to` that the check read, by the rule
+// that set the button's enabled state (readiness.mjs, followOffer), then checks the target again.
+async function followMerge(target) {
+  const result = readiness.get(target.key);
+  const offer = result && followOffer(target, result);
+  if (!offer?.enabled) throw new Error(offer?.reason ?? `${target.name} has nothing of ${target.to} to merge into ${target.then ?? "another branch"}; run the check`);
+  const sha = followEntryOf(result).headSha;
+  try {
+    await execFileP("gh", ["api", "-X", "POST", `repos/${target.repo}/merges`, "-f", `base=${target.then}`, "-f", `head=${sha}`, "-f", `commit_message=Merge ${target.to} into ${target.then}`], { windowsHide: true, timeout: 60_000 });
+  } catch (e) { throw new Error("GitHub did not merge it: " + String(e.stderr || e.message).trim().split("\n")[0]); }
+  result.followMerged = { at: Date.now(), sha };
+  note(null, `merged ${target.to} (${sha.slice(0, 10)}) into ${target.then} of ${target.repo} from the dashboard`);
+  recompute();
+  checkReadiness(target).catch(() => {});
+  return { message: `Merged ${target.to} into ${target.then}.` };
 }
 /** GETs a GitHub REST path through `gh` and returns its JSON. */
 const githubGet = async p => JSON.parse((await execFileP("gh", ["api", p], { windowsHide: true, timeout: 60_000, maxBuffer: 32 << 20 })).stdout);

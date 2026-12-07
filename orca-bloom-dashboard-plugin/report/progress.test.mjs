@@ -144,7 +144,12 @@ test("record.mjs --check passes only a finished walkaround of the code as it sta
   assert.equal(record(home, "--check"), 1);
 }));
 
-test("record.mjs --check passes after a merge that git made with no hand edits, and only then", () => withHome((run, read, home) => {
+/**
+ * Calls fn in a new repository whose branch `pr` has a walkaround record of its one commit and
+ * then a merge of branch `base`, which moved on after `pr` left it. fn gets `repo`, `git`, `check` (the
+ * exit status of record.mjs --check) and `edit` (writes a file and commits it with --amend).
+ */
+function withMergedBranch(home, fn) {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), "walkaround-merge-test-"));
   const git = (...a) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", ...a],
     { encoding: "utf8", stdio: "pipe" }).trim();
@@ -154,6 +159,11 @@ test("record.mjs --check passes after a merge that git made with no hand edits, 
         { env: { ...process.env, HOME: home, USERPROFILE: home }, stdio: "pipe" });
       return 0;
     } catch (e) { return e.status; }
+  };
+  const edit = (file, text) => {
+    fs.writeFileSync(path.join(repo, file), text);
+    git("add", "-A");
+    git("commit", "-q", "--amend", "--no-edit");
   };
   try {
     git("init", "-q", "-b", "pr");
@@ -172,10 +182,36 @@ test("record.mjs --check passes after a merge that git made with no hand edits, 
     git("commit", "-q", "-m", "base moves");
     git("checkout", "-q", "pr");
     git("merge", "-q", "--no-edit", "base");
-    assert.equal(check(), 0);
-    fs.writeFileSync(path.join(repo, "b.txt"), "edited during the merge\n");
-    git("add", "-A");
-    git("commit", "-q", "--amend", "--no-edit");
-    assert.equal(check(), 1);
+    fn({ repo, git, check, edit });
   } finally { fs.rmSync(repo, { recursive: true, force: true }); }
+}
+
+test("record.mjs --check passes after a merge that git made with no hand edits, and only then", () => withHome((run, read, home) => {
+  withMergedBranch(home, ({ check, edit }) => {
+    assert.equal(check(), 0);
+    edit("b.txt", "edited during the merge\n");
+    assert.equal(check(), 1);
+  });
+}));
+
+test("record.mjs --check passes after request-peer-review squashes the tree that its Step 1 check passed, and only then", () => withHome((run, read, home) => {
+  withMergedBranch(home, ({ git, check, edit }) => {
+    assert.equal(check(), 0); // Step 1
+    // Step 2's squash: back to the merge base with the base, keeping the tree.
+    git("reset", "--soft", git("merge-base", "HEAD", "base"));
+    git("commit", "-q", "-m", "squashed");
+    assert.equal(check(), 0);
+    edit("b.txt", "edited during the squash\n");
+    assert.equal(check(), 1);
+  });
+}));
+
+test("record.mjs --check fails a hand edit committed after a passing check, with a commit on top of it", () => withHome((run, read, home) => {
+  withMergedBranch(home, ({ repo, git, check }) => {
+    assert.equal(check(), 0);
+    fs.writeFileSync(path.join(repo, "b.txt"), "a hand edit\n");
+    git("commit", "-q", "-am", "hand edit");
+    git("commit", "-q", "--allow-empty", "-m", "on top of the hand edit");
+    assert.equal(check(), 1);
+  });
 }));

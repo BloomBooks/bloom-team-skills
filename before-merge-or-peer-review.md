@@ -27,7 +27,9 @@ Check all of the following. **Any failure → go no further** (see "Not clean" b
 - **Mergeable** with the base branch.
 - **A finished walkaround has read this code**: `node "$HOME/.claude/skills/walkaround/record.mjs"
   --check`, from the worktree, exits 0. It exits 1 when no walkaround record matches the code as
-  it stands (a base merge that git made with no hand edits does not count as a change), or the
+  it stands (a base merge that git made with no hand edits does not count as a change, and a tree
+  that an earlier check passed passes again, so Step 2's squash of the tree checked here keeps
+  passing), or the
   record does not say that `/simplify` ran or was not needed. Never go on
   without it, and never run the walkaround here.
 - **The tests came with the change** (preflight's "Tests come with the change"). Read the `Test

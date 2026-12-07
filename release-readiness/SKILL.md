@@ -33,6 +33,13 @@ With `blorg` or `b-p`, the first entry is the branch merge, whose `lastBuild` is
 release branch (when it last published). Every entry from these repos has `versionCardsNotWaiting`
 null: their cards carry no version prefix, so leave out "Not in yet" (step 4 below).
 
+Bloom Library's `embed` branch (the embeddable build) must take every commit of `release`, by a
+merge of `release` into `embed` after each release. So `blorg` adds a second entry (`channel:
+"follow"`): `pendingChangeCount` and `commits` are the commits on `release` that `embed` lacks, and
+`headSha` the head of `release`. Report it after the merge as its own line: "embed has everything on
+release", or "N commits of release are not in embed yet: merge release into embed", with the
+commits. Nothing holds that merge up: the commits are already released.
+
 bloom-player reaches users only through the products that ship it, so `b-p` adds one entry per
 product (`channel: "consumer"`): what is on bloom-player's `release` that the product's shipped
 version lacks. `playerVersion` is the version it ships, read from the lockfile where it publishes

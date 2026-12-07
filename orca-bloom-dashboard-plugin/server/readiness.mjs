@@ -39,3 +39,21 @@ export function mergeOffer(target, result, now = Date.now()) {
   if (now - result.at > MERGE_FRESH_MS) return { label, enabled: false, reason: "This check is more than 30 minutes old; run it again first" };
   return { label, enabled: true, reason: `Publishes ${entry.pendingChangeCount} ${entry.pendingChangeCount === 1 ? "commit" : "commits"} of ${target.from} (up to ${result.fromSha.slice(0, 10)}) by merging them into ${target.to}` + (target.then ? `, then merges ${target.to} into ${target.then}` : "") };
 }
+
+/** The report's entry for `then` (readiness.mjs's channel "follow"): the commits of `to` that `then` lacks. */
+export const followEntryOf = result => result?.report?.find(e => e.channel === "follow") ?? null;
+
+/**
+ * The button that merges `to` into `then` when the last check found commits of `to` missing from
+ * `then`, as { label, enabled, reason }, or null when there is nothing to merge. Nothing holds it
+ * up, because those commits are already released; it merges the head of `to` that the check read.
+ */
+export function followOffer(target, result) {
+  const entry = followEntryOf(result);
+  if (!target.then || result.error || !entry?.pendingChangeCount) return null;
+  const label = `Merge ${target.to} into ${target.then}`;
+  if (result.running) return { label, enabled: false, reason: "The check is running again" };
+  if (result.merged || result.followMerged) return { label, enabled: false, reason: "Merged; run the check again to see what is left" };
+  const n = entry.pendingChangeCount;
+  return { label, enabled: true, reason: `Merges ${n} ${n === 1 ? "commit" : "commits"} of ${target.to} (up to ${entry.headSha.slice(0, 10)}) that ${target.then} lacks into ${target.then}` };
+}

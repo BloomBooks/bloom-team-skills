@@ -3,7 +3,9 @@
 //
 //   node record.mjs --simplify ran "<one-line summary of the walkaround's report>"
 //   node record.mjs --simplify not-needed "<why /simplify was skipped>" "<one-line summary>"
-//   node record.mjs --check     exits 1 unless a finished walkaround has recorded the code as it stands
+//   node record.mjs --check     exits 1 unless a finished walkaround has recorded the code as it stands;
+//                               a pass (here or in `walkaround done`) adds the working copy's tree
+//                               to the record's checkedTrees
 //
 // Run from inside the checkout (or pass --worktree <path>) as the walkaround's last step, after its
 // fixes and fast checks. It writes ~/.claude/walkaround/<checkout>.json holding the HEAD, the tree
@@ -12,7 +14,8 @@
 // --simplify, because a walkaround whose /simplify could not run is not finished and is not
 // recorded. orca-bloom-dashboard-plugin/report/progress.mjs refuses `walkaround done`, and request-peer-review and
 // merge-without-peer-review bounce to preflight (through --check), for a checkout whose working
-// copy no longer has that tree (apart from later merges that git made with no hand edits), or whose
+// copy no longer has that tree (apart from later merges that git made with no hand edits, and a
+// tree that an earlier check passed, such as the one request-peer-review's squash keeps), or whose
 // record does not say that /simplify ran or was not needed, so a walkaround that never ran on this
 // code cannot be reported as done.
 import fs from "node:fs";
@@ -63,15 +66,19 @@ export function readRecord(worktree) {
   try { return JSON.parse(fs.readFileSync(recordFile(worktree), "utf8")); } catch { return null; }
 }
 
+/** Saves a checkout's walkaround record. */
+function writeRecord(worktree, record) {
+  const file = recordFile(worktree);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(record, null, 2));
+}
+
 /**
- * Whether the code as it stands is the code that a record with this tree read: the same working
- * tree, or a clean working copy whose commits since that tree are merges that git made with no
- * hand edits. Preflight merges the base after its walkaround; such a merge leaves the PR's own
- * diff as the walkaround read it.
+ * Whether a working copy with this tree is clean and its commits since the recorded tree are
+ * merges that git made with no hand edits. Preflight merges the base after its walkaround; such a
+ * merge leaves the PR's own diff as the walkaround read it.
  */
-function matchesRecord(worktree, recordTree) {
-  const tree = workingTree(worktree);
-  if (tree === recordTree) return true;
+function isMergedSinceRecord(worktree, recordTree, tree) {
   if (tree !== git(worktree, ["rev-parse", "HEAD^{tree}"])) return false;
   let commit = "HEAD";
   for (;;) {
@@ -88,16 +95,22 @@ function matchesRecord(worktree, recordTree) {
 
 /**
  * The checkout's record when a finished walkaround has read its code as it stands now, else
- * `{ problem }` saying what is missing.
+ * `{ problem }` saying what is missing. The code passes when its tree is the recorded tree, a tree
+ * that passed before (the record's `checkedTrees`), or the recorded tree with base merges since
+ * (isMergedSinceRecord). A tree that passes is added to `checkedTrees`, so that the same code
+ * passes again whatever its history becomes: request-peer-review's squash removes the merge
+ * commits but keeps the tree that its Step 1 check passed.
  */
 export function finishedRecord(worktree) {
+  const noWalkaround = {
+    problem: "no walkaround has read this code. Run the walkaround skill on this checkout; its " +
+      "last step (record.mjs) records the code it read.",
+  };
   const record = readRecord(worktree);
-  if (!record || !matchesRecord(worktree, record.tree)) {
-    return {
-      problem: "no walkaround has read this code. Run the walkaround skill on this checkout; its " +
-        "last step (record.mjs) records the code it read.",
-    };
-  }
+  if (!record) return noWalkaround;
+  const tree = workingTree(worktree);
+  const known = tree === record.tree || record.checkedTrees?.includes(tree);
+  if (!known && !isMergedSinceRecord(worktree, record.tree, tree)) return noWalkaround;
   if (!SIMPLIFY_STATUSES.includes(record.simplify?.status)) {
     return {
       problem: "the walkaround record does not say that /simplify ran or was not needed. /simplify " +
@@ -105,6 +118,7 @@ export function finishedRecord(worktree) {
         "stop and ask the developer.",
     };
   }
+  if (!known) writeRecord(worktree, { ...record, checkedTrees: [...(record.checkedTrees ?? []), tree] });
   return { record };
 }
 
@@ -150,8 +164,6 @@ if (isMain(import.meta.url)) {
     simplify: reason === undefined ? { status } : { status, reason },
     at: new Date().toISOString(),
   };
-  const file = recordFile(worktree);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(record, null, 2));
+  writeRecord(worktree, record);
   console.log(`walkaround recorded for ${worktree} at tree ${record.tree.slice(0, 10)}`);
 }

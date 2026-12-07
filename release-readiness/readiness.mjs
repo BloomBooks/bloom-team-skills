@@ -20,12 +20,14 @@
 // TeamCity is read as a guest, GitHub through `gh`. YouTrack is read through the team's tool
 // server (bloom-services), so no token is needed.
 import { execFileSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
 import { callService, configure } from "../bloom-services/sources.mjs";
 
 // The repos released by merging a branch: `from` is the one that deploys continuously (alpha),
-// `to` the one whose push publishes the release.
+// `to` the one whose push publishes the release, and `follow` a branch that must take every commit of
+// `to` by a merge of its own (Bloom Library's embeddable build).
 const REPOS = {
-    blorg: { name: "Bloom Library release", repo: "BloomBooks/BloomLibrary2", from: "master", to: "release" },
+    blorg: { name: "Bloom Library release", repo: "BloomBooks/BloomLibrary2", from: "master", to: "release", follow: "embed" },
     "b-p": { name: "bloom-player release", repo: "BloomBooks/bloom-player", from: "master", to: "release" },
 };
 // What uses bloom-player, and where each records the version it ships: a lockfile on the branch
@@ -154,7 +156,30 @@ function branchRelease({ repo, from, to }) {
     const head = github(`repos/${repo}/commits/${to}`);
     return {
         pending: ahead.commits.map(asChange).filter((c) => !picked.has(firstLine(c.comment))),
-        lastBuild: { number: head.sha.slice(0, 10), status: `head of ${to}`, finishDate: head.commit.committer.date },
+        lastBuild: { number: head.sha.slice(0, 10), sha: head.sha, status: `head of ${to}`, finishDate: head.commit.committer.date },
+    };
+}
+
+/**
+ * The entry of a target's `follow` branch: whether it has every commit of `to`. `compare` is GitHub's
+ * compare of `follow...to` (the commits on `to` that `follow` lacks) and `headSha` the head of `to`,
+ * which is what a merge into `follow` merges. Nothing holds such a merge up: what it brings is
+ * already released.
+ */
+export function followEntry({ repo, to, follow }, compare, headSha) {
+    if (compare.total_commits > compare.commits.length) throw new Error(`${repo}: ${compare.total_commits} commits of ${to} are not in ${follow}, more than the ${compare.commits.length} GitHub lists at once`);
+    return {
+        config: `${to} not yet in ${follow}`,
+        repo,
+        merge: `${to} into ${follow}`,
+        channel: "follow",
+        headSha,
+        pendingChangeCount: compare.commits.length,
+        commits: compare.commits.map(asChange).map((c) => ({ commit: c.version.slice(0, 10), date: c.date.slice(0, 8), author: c.username, title: firstLine(c.comment) })),
+        holdingUp: [],
+        resolvedAndWaiting: [],
+        changesWithoutCard: [],
+        versionCardsNotWaiting: null,
     };
 }
 
@@ -186,6 +211,10 @@ function playerConsumers(betaVersion) {
 const ids = (text) => [...new Set(text.match(CARD_ID) ?? [])];
 const firstLine = (comment) => comment.split("\n")[0];
 
+// The script runs only when node runs it, so a test can import followEntry.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();
+
+async function main() {
 configure();
 const which = process.argv[2]?.toLowerCase();
 const target = which ? REPOS[ALIASES[which] ?? which] : null;
@@ -194,6 +223,7 @@ const report = [];
 if (target) {
     const { pending, lastBuild } = branchRelease(target);
     report.push({ config: target.name, repo: target.repo, merge: `${target.from} into ${target.to}`, channel: "release", lastBuild, ...(await waiting(pending)), versionCardsNotWaiting: null });
+    if (target.follow) report.push(followEntry(target, github(`repos/${target.repo}/compare/${target.follow}...${target.to}?per_page=250`), lastBuild.sha));
     // bloom-player reaches users only through the products that ship it, each at a version of its own.
     if (target.repo === "BloomBooks/bloom-player") {
         const beta = (await publishConfigs()).find((c) => c.channel === "beta");
@@ -226,6 +256,7 @@ for (const config of target ? [] : await publishConfigs()) {
     });
 }
 console.log(JSON.stringify(report, (k, v) => (k === "pendingIds" ? undefined : v), 1));
+}
 
 /** The cards that waiting changes name, split into unresolved and resolved, and the changes that name none. */
 async function waiting(pending) {

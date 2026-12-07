@@ -111,6 +111,12 @@
 </div>
 
 <div class="wrap view" data-view="tools" id="tab-tools" hidden>
+  <!-- Release readiness comes first; a tool with something to do (section.tool.todo) still goes above it. -->
+  <section class="group tool" id="readiness">
+    <h2>Release readiness <span class="info" tabindex="0" role="button" aria-label="About this tool" aria-describedby="readiness-tip"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg><span class="tip" role="tooltip" id="readiness-tip">Check runs the release-readiness skill's script for that product: the changes waiting for its next publish, and which of the cards they name are not resolved yet, so they hold the publish up. Bloom Desktop's beta and release publish from TeamCity: each of its publish configs has a button that opens that config in TeamCity, where its Run button starts the publish. Bloom Library and bloom-player publish by merging master into release: when nothing holds that up, Merge does it on GitHub, taking master as it was when the check ran, and then checks again. For Bloom Library it then merges release into embed too.</span></span></h2>
+    <div class="tool-rows" id="readiness-targets"></div>
+  </section>
+
   <section class="group tool" id="chain">
     <h2>Merge up BloomDesktop's version chain <span class="info" tabindex="0" role="button" aria-label="About this tool" aria-describedby="chain-tip"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg><span class="tip" role="tooltip" id="chain-tip">BloomDesktop only. A fix made on a version branch must also reach every newer version branch and master, by merging each branch into the next one up: Version6.4 into Version6.5, Version6.5 into master. The live versions are the ones whose Beta or Release Publish config on TeamCity is not paused. The dashboard reads each step from GitHub every 15 minutes and on Refresh, and the rail counts the steps with commits waiting. Merge up makes a worktree from the upper branch and starts Claude, on Opus, there: it merges everything, which is the norm (it proposes holding a commit back only when a code comment or commit message says that change must not come up), builds the C#, runs the tests that the changes touch, and asks you on a decider form under "Waiting for your answers" on My Work. It pushes straight to the upper branch only on your yes. When it is done its report shows here and the dashboard removes the worktree. The steps go up oldest first, so a step waits while the one below it has commits waiting.</span></span></h2>
     <div class="tool-rows" id="chain-steps"></div>
@@ -124,11 +130,6 @@
   <section class="group tool" id="crowdin">
     <h2>Merge Crowdin translations <span class="info" tabindex="0" role="button" aria-label="About this tool" aria-describedby="crowdin-tip"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg><span class="tip" role="tooltip" id="crowdin-tip">Check reads, in your BloomDesktop clone, what Crowdin's l10n_master branch holds for master: how many commits, which languages, and whether anything in it is not a translation. Open Crowdin, click Pause Sync there, and tick "I paused the sync"; then Start merge makes a crowdin-merge worktree from master (or uses the one that is there) and starts Claude, on Opus, on the merge-crowdin-translations skill. It asks you its questions on decider forms, under "Waiting for your answers" on My Work, and pushes nothing you haven't approved there. When it is done it writes its report, which shows here, and the dashboard removes the worktree. Then resume the sync on Crowdin.</span></span></h2>
     <div class="tool-rows" id="crowdin-row"></div>
-  </section>
-
-  <section class="group tool" id="readiness">
-    <h2>Release readiness <span class="info" tabindex="0" role="button" aria-label="About this tool" aria-describedby="readiness-tip"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg><span class="tip" role="tooltip" id="readiness-tip">Check runs the release-readiness skill's script for that product: the changes waiting for its next publish, and which of the cards they name are not resolved yet, so they hold the publish up. Bloom Desktop's beta and release publish from TeamCity. Bloom Library and bloom-player publish by merging master into release: when nothing holds that up, Merge does it on GitHub, taking master as it was when the check ran, and then checks again. For Bloom Library it then merges release into embed too.</span></span></h2>
-    <div class="tool-rows" id="readiness-targets"></div>
   </section>
 </div>
 
@@ -680,7 +681,7 @@ function renderReadiness(targets) {
     const head = el("div", { class: "rr-head" }, el("h3", {}, t.name),
       t.at && !t.running ? el("span", { class: "when", title: "Checked " + new Date(t.at).toLocaleString() }, "checked " + daysAgo(new Date(t.at).toISOString()).toLowerCase()) : null,
       run, t.merge ? mergeButton(t) : null);
-    const body = t.error ? [el("p", { class: "unreadable", role: "status" }, "The check failed: " + t.error)] : (t.report || []).map(e => readinessEntry(e));
+    const body = t.error ? [el("p", { class: "unreadable", role: "status" }, "The check failed: " + t.error)] : (t.report || []).map(e => e.channel === "follow" ? followReadiness(t, e) : readinessEntry(e));
     return el("div", { class: "rr" }, head, ...body);
   }));
 }
@@ -689,6 +690,23 @@ function mergeButton(t) {
   const b = action("orca skill", t.merge.reason, t.merge.label, () => act({ action: "release-merge", target: t.key }, "Couldn't merge " + t.name), "merge:" + t.key);
   b.disabled = !t.merge.enabled;
   return b;
+}
+// The report's entry for a branch that must take every commit of the release branch (Bloom Library's
+// embed): whether it has them all, the commits it lacks, and the button that merges them.
+function followReadiness(t, e) {
+  const [to, then] = e.merge.split(" into ");
+  const n = e.pendingChangeCount;
+  let button = null;
+  if (t.follow) {
+    button = action("orca skill", t.follow.reason, t.follow.label, () => act({ action: "release-follow-merge", target: t.key }, `Couldn't merge ${to} into ${then}`), "follow-merge:" + t.key);
+    button.disabled = !t.follow.enabled;
+  }
+  return el("div", { class: "rr-entry" + (n ? " held" : "") },
+    el("p", { class: "rr-verdict" + (n ? " rr-resume" : "") },
+      el("span", {}, el("strong", {}, `${to} into ${then}`), n ? `: ${n} ${n === 1 ? "commit" : "commits"} of ${to} ${n === 1 ? "is" : "are"} not in ${then} yet` : `: ${then} has everything on ${to}`),
+      button),
+    n ? keptOpen("follow:" + t.key, "The commits, newest first",
+      el("ul", { class: "lines" }, ...[...e.commits].reverse().map(c => lineItem({ summary: c.title, id: c.commit, url: `https://github.com/${e.repo}/commit/${c.commit}` }, isoDate(c.date), "By " + c.author + ";")))) : null);
 }
 // One entry of readiness.mjs's report: a publish config, a branch merge, or a product that ships
 // bloom-player (channel "consumer").
@@ -701,8 +719,13 @@ function readinessEntry(e) {
   const last = e.lastBuild?.finishDate ? `; last published ${daysAgo(isoDate(e.lastBuild.finishDate)).toLowerCase()}` : "";
   const commitRepo = e.channel === "consumer" ? "BloomBooks/bloom-player" : e.repo || "BloomBooks/BloomDesktop";
   const list = (heading, lines) => lines.length ? [el("h4", {}, heading), el("ul", { class: "lines" }, ...lines)] : [];
+  // A Bloom Desktop publish config opens in TeamCity, where its own Run button starts the publish.
+  const teamcity = e.configId
+    ? el("a", { class: "btn", href: `https://build.palaso.org/buildConfiguration/${e.configId}`, target: "_blank", rel: "noopener",
+        title: `Opens ${e.config} in TeamCity; its Run button there starts the publish` + (held ? `, although ${held} ${held === 1 ? "card holds" : "cards hold"} it up` : "") }, `Open ${e.channel === "beta" ? "beta" : "release"} publish in TeamCity`)
+    : null;
   return el("div", { class: "rr-entry" + (held ? " held" : "") },
-    el("p", { class: "rr-verdict" }, el("strong", {}, title), `: ${verdict}${last}`),
+    el("p", { class: "rr-verdict" + (teamcity ? " rr-line" : "") }, el("span", {}, el("strong", {}, title), `: ${verdict}${last}`), teamcity),
     ...list("Holding it up", e.holdingUp.map(c => lineItem({ ...c, url: cardUrl(c.id) }, null, "", [
       el("span", { class: "rr-who" + (c.state === "Ready For Testing" && !c.assignee ? " warn" : "") }, c.assignee || "no assignee"),
       infoIcon("The waiting commits that name this card: " + c.commits.join("; "), "rr-tip-" + (++tipCount))]))),
