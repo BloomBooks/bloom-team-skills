@@ -310,6 +310,26 @@ function daysAgo(iso, now = new Date()) {
   const days = Math.round((midnight(now) - midnight(t)) / 86_400_000);
   return days <= 0 ? "Today" : days === 1 ? "Yesterday" : `${days} days ago`;
 }
+// What the developer did on a History line, in words: `kind` is "finished" (their own PR),
+// "worked" or "reviewed" (someone else's PR), and `d` is standup.mjs's didOf summary of the
+// line's actions that day, absent from an older service. "You approved and merged",
+// "You commented (3) and merged", "You asked for changes (4 comments)", "Your PR was merged".
+function historyVerb(kind, d) {
+  if (kind === "worked") return "You worked on";
+  // Without the summary, only the kind is known.
+  if (!d) return kind === "finished" ? "Your PR" : "You reviewed";
+  if (kind === "finished") return d.merged ? "Your PR was merged" : "Your PR went to review";
+  // The review's verbs, the comment count after the first of them, then the merge.
+  const review = [];
+  if (d.changes) review.push("asked for changes");
+  if (d.approved) review.push("approved");
+  const onlyComments = !review.length;
+  if (onlyComments && d.commented) review.push("commented");
+  if (review.length && d.comments) review[0] += onlyComments ? ` (${d.comments})` : ` (${d.comments} ${d.comments === 1 ? "comment" : "comments"})`;
+  const parts = d.merged ? [...review, "merged"] : review;
+  if (!parts.length) return "You reviewed";
+  return "You " + (parts.length > 1 ? parts.slice(0, -1).join(", ") + " and " + parts.at(-1) : parts[0]);
+}
 // A row's ISO timestamp as "11-03 14:02", or "today 14:02", in the viewer's own time zone.
 function localTime(iso) {
   const t = new Date(iso || "");

@@ -18,7 +18,7 @@
 //     not reached a file yet;
 //   a card finished that day is listed only as finished;
 // - reviewed: the developer commented on, reviewed or merged someone else's PR that day (reviewed.mjs,
-//   which also leaves out comments that agents posted for them).
+//   which also leaves out comments that agents posted for them), one line per PR.
 // A line is a card when its PR's title or branch, its worktree's branch, or its commit's message
 // names one; a PR that names no card is the line "<repo>#<number>", and other work in a repo is the
 // line "<repo>". Repos are the repos Orca knows in the team's organizations (ORGS). Agents commit under the developer's
@@ -43,10 +43,10 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { ORGS, orgsQuery } from "./row-facts.mjs";
+import { dayOf, historyStart } from "./history-days.mjs";
 import { mayHoldPrompt, promptText, typedPrompt } from "./transcripts.mjs";
 import { isMain } from "../../is-main.mjs";
 
-export const WEEKDAYS = 3;
 // The stand-up meeting's time of day, Monday to Friday, in its time zone (which follows daylight
 // saving time). board.html gets it from /api/state, and has its own copy of standupClock().
 export const STANDUP = { zone: "America/Denver", hour: 8, minute: 45 };
@@ -90,17 +90,26 @@ function git(dir, ...args) {
   catch { return ""; }
 }
 
-// The local calendar day of a time, as "2026-11-06".
-export function dayOf(t) {
-  const d = new Date(t);
-  const two = n => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+/**
+ * Which History line of its day and kind an event ({ kind, id, pr }) joins: one per card or repo,
+ * split at stand-up (early: before it). A review line says what the developer did on its own PR,
+ * so each reviewed PR is a line of its own.
+ */
+export function lineKey(e, early) {
+  return (early ? e.id + " before stand-up" : e.id) + (e.kind === "reviewed" ? " " + e.pr : "");
 }
-// The first day that History covers: the weekday WEEKDAYS - 1 weekdays before today.
-export function historyStart(now = new Date()) {
-  const d = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  for (let n = 0; n < WEEKDAYS - 1;) { d.setDate(d.getDate() - 1); if (d.getDay() % 6) n++; }
-  return dayOf(d);
+/**
+ * What a History line's actions add up to, for the words the page shows (row.js, historyVerb):
+ * { merged, approved, changes, commented, comments }. acts are [{ act, comments }], where act is
+ * "merged", "approved", "changes" (asked for changes) or "commented", and comments counts the
+ * comments an action posted.
+ */
+export function didOf(acts = []) {
+  const has = a => acts.some(x => x.act === a);
+  return {
+    merged: has("merged"), approved: has("approved"), changes: has("changes"),
+    commented: has("commented"), comments: acts.reduce((n, x) => n + (x.comments || 0), 0),
+  };
 }
 /**
  * The times a PR was offered for review, from GitHub's { createdAt, isDraft, timelineItems } with
@@ -127,9 +136,11 @@ const normPath = p => String(p || "").replace(/\\/g, "/").replace(/\/+$/, "").to
  * the team's repos Orca knows ({ name, slug: "BloomBooks/x", path }); reviewed is
  * reviewedCards' list. Returns [{ date, finished, worked, reviewed }] for the days from
  * historyStart() on that have any activity, newest day first, each list
- * [{ id, url, summary, state, pr, prState, at, beforeStandup }] newest first, where at is the
- * latest time that counted, prState is "merged", "draft" or "open" (for a line with a pr), and
- * beforeStandup says the line covers only the work before that day's stand-up.
+ * [{ id, url, summary, state, pr, prState, at, beforeStandup, did }] newest first, where at is the
+ * latest time that counted, prState is "merged", "draft" or "open" (for a line with a pr),
+ * beforeStandup says the line covers only the work before that day's stand-up, and did is what
+ * the line's actions add up to (didOf). A reviewed line also has the PR's author, owner, byWorker
+ * and mergedByOther, as reviewedCards gives them.
  */
 export async function standupDays({ yt, githubLogin, youtrackLogin, gitName, worktrees = [], repos = [], reviewed = [] }) {
   const since = Date.now() - LOOK_BACK_DAYS * 864e5;
@@ -174,7 +185,7 @@ export async function standupDays({ yt, githubLogin, youtrackLogin, gitName, wor
       for (const c of pr.commits.nodes) counted.add(c.commit.oid);
       for (const id of keys) {
         for (const at of readyAt) events.push({ kind: "finished", id, pr: url, at, title: pr.title, needsOwnCard: ids.length > 0 });
-        if (pr.mergedAt) events.push({ kind: "finished", id, pr: url, at: pr.mergedAt, title: pr.title, needsOwnCard: ids.length > 0 });
+        if (pr.mergedAt) events.push({ kind: "finished", id, pr: url, at: pr.mergedAt, title: pr.title, needsOwnCard: ids.length > 0, act: { act: "merged" } });
         for (const c of pr.commits.nodes) {
           if ((c.commit.author?.user?.login || "").toLowerCase() === me) events.push({ kind: "worked", id, pr: url, at: c.commit.authoredDate, title: pr.title, needsOwnCard: byBot && ids.length > 0, fromCommit: true });
         }
@@ -269,7 +280,8 @@ export async function standupDays({ yt, githubLogin, youtrackLogin, gitName, wor
 
   // ---- comments and reviews on other people's PRs
   for (const r of reviewed) {
-    for (const at of r.commentDates || [r.commentedAt]) events.push({ kind: "reviewed", id: r.id, pr: r.pr, at, title: r.summary });
+    const who = { author: r.author, owner: r.owner, byWorker: r.byWorker, mergedByOther: r.mergedByOther };
+    for (const a of r.acts) events.push({ kind: "reviewed", id: r.id, pr: r.pr, at: a.at, title: r.summary, act: a, who });
   }
 
   // ---- the cards' titles and States, and whether each is or was the developer's
@@ -296,9 +308,10 @@ export async function standupDays({ yt, githubLogin, youtrackLogin, gitName, wor
     if (!byDay.has(date)) byDay.set(date, { finished: new Map(), worked: new Map(), reviewed: new Map() });
     const list = byDay.get(date)[e.kind];
     const early = beforeStandup(e.at);
-    const key = early ? e.id + " before stand-up" : e.id;
+    const key = lineKey(e, early);
     const was = list.get(key);
-    if (!was) { list.set(key, { ...e, early }); continue; }
+    if (!was) { list.set(key, { ...e, early, acts: e.act ? [e.act] : [] }); continue; }
+    if (e.act) was.acts.push(e.act);
     if (e.at > was.at) was.at = e.at;
     if (!was.pr && e.pr) was.pr = e.pr;
     // A repo line says what a commit says, if any commit that day has a message.
@@ -313,7 +326,7 @@ export async function standupDays({ yt, githubLogin, youtrackLogin, gitName, wor
       summary: i?.summary || e.title || e.id,
       state: card ? i?.customFields?.find(c => c.name === "State")?.value?.name ?? "" : "",
       pr: e.pr, prState: e.pr ? prState.get(e.pr) || "open" : "", at: new Date(e.at).toISOString(),
-      beforeStandup: e.early,
+      beforeStandup: e.early, did: didOf(e.acts), ...(e.who || {}),
     };
   };
   const newest = (a, b) => b.at.localeCompare(a.at);

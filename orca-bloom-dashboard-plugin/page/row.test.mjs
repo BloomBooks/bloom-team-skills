@@ -7,7 +7,7 @@ import vm from "node:vm";
 
 const context = vm.createContext({});
 vm.runInContext(fs.readFileSync(new URL("./row.js", import.meta.url), "utf8"), context);
-const { daysAgo } = context;
+const { daysAgo, historyVerb } = context;
 
 test("daysAgo counts calendar days in the viewer's time zone, not 24-hour spans", () => {
   const now = new Date(2026, 11, 3, 9, 0);
@@ -19,4 +19,21 @@ test("daysAgo counts calendar days in the viewer's time zone, not 24-hour spans"
   assert.equal(daysAgo(new Date(2026, 10, 3, 12, 0).toISOString(), now), "30 days ago");
   assert.equal(daysAgo(at(4, 1), now), "Today", "a time later than now");
   assert.equal(daysAgo("", now), "");
+});
+
+test("historyVerb says what the developer did on a History line", () => {
+  const did = more => ({ merged: false, approved: false, changes: false, commented: false, comments: 0, ...more });
+  assert.equal(historyVerb("reviewed", did({ approved: true, merged: true })), "You approved and merged");
+  assert.equal(historyVerb("reviewed", did({ merged: true })), "You merged");
+  assert.equal(historyVerb("reviewed", did({ commented: true, comments: 3 })), "You commented (3)");
+  assert.equal(historyVerb("reviewed", did({ commented: true, comments: 2, merged: true })), "You commented (2) and merged");
+  assert.equal(historyVerb("reviewed", did({ changes: true, commented: true, comments: 4 })), "You asked for changes (4 comments)");
+  assert.equal(historyVerb("reviewed", did({ approved: true, comments: 1 })), "You approved (1 comment)");
+  assert.equal(historyVerb("reviewed", did({ changes: true, approved: true, merged: true })), "You asked for changes, approved and merged");
+  // A line from a service that does not say what was done yet.
+  assert.equal(historyVerb("reviewed", undefined), "You reviewed");
+  assert.equal(historyVerb("finished", undefined), "Your PR");
+  assert.equal(historyVerb("finished", did({ merged: true })), "Your PR was merged");
+  assert.equal(historyVerb("finished", did({})), "Your PR went to review");
+  assert.equal(historyVerb("worked", did({})), "You worked on");
 });

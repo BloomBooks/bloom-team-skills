@@ -1,7 +1,7 @@
 // Tests for the rules of "Back with you for review" in reviewed.mjs. Run: node --test "orca-bloom-dashboard-plugin/**/*.test.mjs"
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cardFollowUps, cardReviewers, graphqlBatches, isAssignee, prFacts } from "./reviewed.mjs";
+import { cardFollowUps, cardReviewers, cardsUnderReview, foundByBranch, graphqlBatches, isAssignee, mergedByMe, prFacts, workerOwner } from "./reviewed.mjs";
 import { grabbable } from "./up-for-grabs.mjs";
 
 const ME = "johnthomson";
@@ -78,9 +78,49 @@ test("prFacts: a PR whose title starts with a bee was opened by a Greenhouse wor
   assert.equal(f.author, "hatton");
 });
 
+test("prFacts: the developer's merge of someone else's PR is one of their acts, but not a review that the other lists count", () => {
+  const none = { nodes: [] };
+  const base = { url: "u", number: 9, title: "🐝 BL-17182 Fix it", headRefName: "BL-17182-fix", author: { login: "bloom-greenhouse", __typename: "Bot" },
+    merged: true, mergedAt: "2026-12-07T21:51:03Z", comments: none, reviews: none, commits: none };
+  const f = prFacts({ ...base, mergedBy: { login: "JohnThomson", name: "John Thomson" } }, ME);
+  assert.deepEqual(f.myActs, [{ at: "2026-12-07T21:51:03.000Z", act: "merged", comments: 0 }]);
+  assert.deepEqual(f.mine, []);
+  assert.deepEqual(cardReviewers([f], []), []);
+  // Someone else's merge, the author's own merge, and no merge at all are none of the developer's acts.
+  assert.deepEqual(prFacts({ ...base, mergedBy: { login: "andrew-polk" } }, ME).myActs, []);
+  assert.deepEqual(prFacts({ ...base, author: { login: "JohnThomson" }, mergedBy: { login: "JohnThomson" } }, ME).myActs, []);
+  assert.deepEqual(prFacts({ ...base, merged: false, mergedAt: null, mergedBy: null }, ME).myActs, []);
+});
+
+test("prFacts: what each of the developer's actions was, with the comments it posted", () => {
+  const me = { login: "JohnThomson", __typename: "User", name: "John Thomson" };
+  const f = prFacts({
+    url: "u", number: 9, title: "🐝 BL-17182 Fix it", headRefName: "b", author: { login: "bloom-greenhouse", __typename: "Bot" },
+    merged: true, mergedAt: "2026-12-07T21:00:00Z", mergedBy: { login: "andrew-polk", __typename: "User", name: "Andrew Polk" },
+    comments: { nodes: [
+      { author: { login: "bloom-greenhouse", __typename: "Bot" }, createdAt: "2026-12-05T01:00:00Z", body: "[🐝 Greenhouse Worker for work item 611. Andrew Polk's machine, Opus 5.5]\n\nReady." },
+      { author: me, createdAt: "2026-12-07T10:00:00Z", body: "why?" },
+    ] },
+    reviews: { nodes: [
+      { author: me, submittedAt: "2026-12-07T11:00:00Z", body: "", state: "CHANGES_REQUESTED", comments: { totalCount: 4 } },
+      { author: me, submittedAt: "2026-12-07T12:00:00Z", body: "Looks fine now", state: "COMMENTED", comments: { totalCount: 0 } },
+      { author: me, submittedAt: "2026-12-07T13:00:00Z", body: "LGTM", state: "APPROVED", comments: { totalCount: 0 } },
+    ] },
+    commits: { nodes: [] },
+  }, ME);
+  assert.deepEqual(f.myActs.map(a => [a.act, a.comments]), [["commented", 1], ["changes", 4], ["commented", 1], ["approved", 0]]);
+  assert.equal(f.owner, "Andrew Polk");
+  assert.equal(f.mergedByName, "Andrew Polk");
+});
+
+test("workerOwner: the person named in a worker's comment, or nobody", () => {
+  assert.equal(workerOwner([{ body: "hi" }, { body: "[🐝 Greenhouse Worker for work item 604. John Thomson's machine, Opus 5.5]" }]), "John Thomson");
+  assert.equal(workerOwner([{ body: "hi" }]), "");
+});
+
 // The rule both lists share: who a card's reviewers are.
 const JOHN = [{ login: "john_thomson", fullName: "John Thomson" }];
-const said = (who, name = "") => ({ [who]: { name, at: ["2026-11-09T10:00:00.000Z"] } });
+const said = (who, name = "") => ({ [who]: { name, acts: [{ at: "2026-11-09T10:00:00.000Z", act: "commented", comments: 1 }] } });
 
 test("cardReviewers: whoever commented, apart from anyone who is or was assigned to the card", () => {
   const prs = [pr(1, { people: { ...said("stephenmcconnel"), ...said("johnthomson", "John Thomson") } })];
@@ -157,4 +197,48 @@ test("graphqlBatches asks again in halves when GitHub times out, and gives up on
   assert.equal(Object.keys(data).length, 30);
   assert.deepEqual(sizes, [25, 13, 7, 6, 12, 6, 6, 5]);
   assert.throws(() => graphqlBatches(parts, () => { throw new Error("gh api graphql failed: gh: HTTP 401"); }), /401/);
+});
+
+test("mergedByMe: the developer's merges, from each organization's merged PRs one day at a time, asking again only for a day with more", () => {
+  const today = new Date().toISOString().slice(0, 10);
+  const pr = (org, n, by) => ({ url: `https://github.com/${org}/r/pull/${n}`, number: n, repository: { name: "r", owner: { login: org } }, mergedBy: by && { login: by } });
+  const page = (nodes, next) => ({ nodes, pageInfo: { hasNextPage: !!next, endCursor: next || null } });
+  // The searches each request asks, by their query and cursor.
+  const asked = [];
+  const ask = query => {
+    const parts = [...query.matchAll(/(s\d+): search\(query: ("(?:[^"\\]|\\.)*"), type: ISSUE, first: 100, after: (null|"[^"]*")\)/g)];
+    asked.push(parts.map(([, , q, after]) => JSON.parse(q) + " after " + after));
+    return { data: Object.fromEntries(parts.map(([, alias, q, after]) => {
+      q = JSON.parse(q);
+      if (q.includes("org:BloomBooks") && q.endsWith("merged:" + today)) {
+        return [alias, after === "null" ? page([pr("BloomBooks", 1, "Hatton"), pr("BloomBooks", 2, "andrew-polk")], "c1") : page([pr("BloomBooks", 3, "hatton"), pr("BloomBooks", 4, null)])];
+      }
+      if (q.includes("org:sillsdev") && q.endsWith("merged:" + today)) return [alias, page([pr("sillsdev", 5, "hatton")])];
+      return [alias, page([])];
+    })) };
+  };
+  assert.deepEqual(mergedByMe("hatton", today, ask).map(p => `${p.owner}/${p.repo}#${p.number}`), ["BloomBooks/r#1", "sillsdev/r#5", "BloomBooks/r#3"]);
+  // The day before `from`, `from` itself and the day after, for each organization, in one request.
+  assert.equal(asked[0].length, 6);
+  assert.ok(asked[0].every(q => q.includes("is:merged") && q.includes("-author:hatton") && q.endsWith("after null")));
+  // Then only the day that had more.
+  assert.deepEqual(asked.slice(1), [[`is:pr is:merged org:BloomBooks -author:hatton merged:${today} after "c1"`]]);
+});
+
+test("cardsUnderReview: a card in Ready For Code Review counts once the developer commented or reviewed, not for a merge alone", () => {
+  const line = (id, said, state = "Ready For Code Review") => ({ id, state, said, pr: id + "-pr" });
+  const cards = cardsUnderReview([
+    line("BL-1", false),
+    line("BL-2", true),
+    line("BL-3", false), line("BL-3", true),
+    line("BL-4", true, "Ready For Testing"),
+  ]);
+  assert.deepEqual([...cards.keys()], ["BL-2", "BL-3"]);
+  assert.equal(cards.get("BL-3").said, true);
+});
+
+test("foundByBranch: a card's PRs that the search by title missed, unless the developer only merged them", () => {
+  const line = (id, pr, said) => ({ id, pr, said });
+  const reviewed = [line("BL-1", "a", true), line("BL-1", "b", false), line("BL-1", "c", true), line("BL-2", "d", true)];
+  assert.deepEqual(foundByBranch(reviewed, "BL-1", new Set(["a"])).map(r => r.pr), ["c"]);
 });
