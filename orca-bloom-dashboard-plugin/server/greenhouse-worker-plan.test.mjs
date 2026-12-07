@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cleanSettings, cleanValues, plan, shutDownReason, hoursBegan, restBegan, restWindow, restNow, supervisorOf, workerShareBeside, workerGate, mayWorkBeforeUsage, workToTake, startDecision, startsInFlight, slept, DEFAULTS, VALUE_DEFAULTS } from "./greenhouse-worker-plan.mjs";
+import { cleanSettings, cleanValues, plan, shutDownReason, hoursBegan, restBegan, restWindow, restNow, supervisorOf, workerShareBeside, workerGate, mayWorkBeforeUsage, workToTake, startDecision, startsInFlight, slept, workerChatIds, START_PROMPT, ORCA_CONTINUE_PROMPT, DEFAULTS, VALUE_DEFAULTS } from "./greenhouse-worker-plan.mjs";
 
 // November 2026: the 19th and the 26th are Thursdays. Times are local, as the plan's are.
 const at = (day, hour, minute = 0) => new Date(2026, 10, day, hour, minute);
@@ -368,4 +368,25 @@ test("on the Greenhouse Supervisor's plan, the worker's share is at most what th
   near(workerShareBeside(0.3, { share: 0.05 }), 0.3);
   near(workerShareBeside(0.97, null), 0.97);
   near(workerShareBeside(0.5, { share: 1 }), 0);
+});
+
+test("only the chats that the service started count as worker sessions, never a person's chat with the bot", () => {
+  // As Orca gives `lastAsked`: the start prompt with Orca's note after it, cut at 200 characters.
+  const started = (START_PROMPT + " [Orca: it is 2026-12-07T18:27:10.617Z, the time you were asked to act at.]").slice(0, 200);
+  const chats = [
+    { id: "HOME", home: true, closed: false, lastAsked: started },
+    { id: "closed", home: false, closed: true, lastAsked: started },
+    { id: "Worker", home: false, closed: false, lastAsked: started },
+    { id: "just-started", home: false, closed: false, lastAsked: null },
+    { id: "no-ask-yet", home: false, closed: false },
+    { id: "empty-ask", home: false, closed: false, lastAsked: "" },
+    { id: "cut-in-the-prompt", home: false, closed: false, lastAsked: START_PROMPT.slice(0, 40) },
+    { id: "continued", home: false, closed: false, lastAsked: ORCA_CONTINUE_PROMPT },
+    { id: "person", home: false, closed: false, lastAsked: "Why did you report that one as failed?" },
+    { id: "agent", home: false, closed: false, lastAsked: "──── From: ORCA_SESSION_ID:43765118-5081-454B-82F0-B5CAF95B48D9 (orca_session_id:43765118)" },
+    { id: "person-quoting", home: false, closed: false, lastAsked: "Look at this: " + START_PROMPT },
+  ];
+  assert.deepEqual(workerChatIds(chats), ["worker", "just-started", "no-ask-yet", "empty-ask", "cut-in-the-prompt", "continued"]);
+  // For the shutdown check, a chat with a person or another agent counts too, but never the Home Chat or a closed one.
+  assert.deepEqual(workerChatIds(chats, { people: true }), ["worker", "just-started", "no-ask-yet", "empty-ask", "cut-in-the-prompt", "continued", "person", "agent", "person-quoting"]);
 });
