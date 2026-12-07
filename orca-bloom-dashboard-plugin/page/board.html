@@ -647,7 +647,7 @@ function renderReadiness(targets) {
     const head = el("div", { class: "rr-head" }, el("h3", {}, t.name),
       t.at && !t.running ? el("span", { class: "when", title: "Checked " + new Date(t.at).toLocaleString() }, "checked " + daysAgo(new Date(t.at).toISOString()).toLowerCase()) : null,
       run, t.merge ? mergeButton(t) : null);
-    const body = t.error ? [el("p", { class: "unreadable", role: "status" }, "The check failed: " + t.error)] : (t.report || []).map(e => readinessEntry(e));
+    const body = t.error ? [el("p", { class: "unreadable", role: "status" }, "The check failed: " + t.error)] : (t.report || []).map(e => e.channel === "follow" ? followReadiness(t, e) : readinessEntry(e));
     return el("div", { class: "rr" }, head, ...body);
   }));
 }
@@ -656,6 +656,23 @@ function mergeButton(t) {
   const b = action("orca skill", t.merge.reason, t.merge.label, () => act({ action: "release-merge", target: t.key }, "Couldn't merge " + t.name), "merge:" + t.key);
   b.disabled = !t.merge.enabled;
   return b;
+}
+// The report's entry for a branch that must take every commit of the release branch (Bloom Library's
+// embed): whether it has them all, the commits it lacks, and the button that merges them.
+function followReadiness(t, e) {
+  const [to, then] = e.merge.split(" into ");
+  const n = e.pendingChangeCount;
+  let button = null;
+  if (t.follow) {
+    button = action("orca skill", t.follow.reason, t.follow.label, () => act({ action: "release-follow-merge", target: t.key }, `Couldn't merge ${to} into ${then}`), "follow-merge:" + t.key);
+    button.disabled = !t.follow.enabled;
+  }
+  return el("div", { class: "rr-entry" + (n ? " held" : "") },
+    el("p", { class: "rr-verdict" + (n ? " rr-resume" : "") },
+      el("span", {}, el("strong", {}, `${to} into ${then}`), n ? `: ${n} ${n === 1 ? "commit" : "commits"} of ${to} ${n === 1 ? "is" : "are"} not in ${then} yet` : `: ${then} has everything on ${to}`),
+      button),
+    n ? keptOpen("follow:" + t.key, "The commits, newest first",
+      el("ul", { class: "lines" }, ...[...e.commits].reverse().map(c => lineItem({ summary: c.title, id: c.commit, url: `https://github.com/${e.repo}/commit/${c.commit}` }, isoDate(c.date), "By " + c.author + ";")))) : null);
 }
 // One entry of readiness.mjs's report: a publish config, a branch merge, or a product that ships
 // bloom-player (channel "consumer").
