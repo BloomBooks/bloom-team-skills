@@ -118,16 +118,22 @@ export async function readGit(wt, since = null) {
 }
 
 /**
- * HEAD's commit and a digest of the uncommitted changes (the diff of tracked files and the names
- * of untracked ones), to tell whether an agent changed the checkout: { head, changes }.
+ * HEAD's commit and a digest of the uncommitted changes (the diff of tracked files, and the name,
+ * size and time of last change of each untracked file that git does not ignore), to tell whether
+ * the checkout's code changed: { head, changes }.
  */
 export async function checkoutNow(wt) {
   const [head, diff, status] = await Promise.all([
     git(wt, "rev-parse", "HEAD"),
     git(wt, "diff", "HEAD", "--binary"),
-    git(wt, "status", "--porcelain=v1", "-uall"),
+    git(wt, "status", "--porcelain=v1", "-uall", "-z"),
   ]);
-  return { head, changes: crypto.createHash("sha1").update(diff).update("\0").update(status).digest("hex") };
+  const hash = crypto.createHash("sha1").update(diff).update("\0").update(status);
+  // An untracked file is a "?? <name>" entry of the status.
+  const untracked = status.split("\0").filter(e => e.startsWith("?? ")).map(e => e.slice(3));
+  const stats = await Promise.all(untracked.map(name => fs.promises.stat(path.join(wt, name)).catch(() => null)));
+  untracked.forEach((name, i) => hash.update(`\0${name}\0${stats[i]?.size}\0${stats[i]?.mtimeMs}`));
+  return { head, changes: hash.digest("hex") };
 }
 
 /**

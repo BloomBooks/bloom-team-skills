@@ -72,7 +72,7 @@ import { STANDUP } from "./standup.mjs";
 import { changeTask, readTasks, TASK_ACTIONS } from "./tasks.mjs";
 import { unconfirmed } from "./stale-worktrees.mjs";
 import { withoutOrcaSession } from "./orca-call.mjs";
-import { orca, norm, setLog, bringOrcaToFront, openWorktree, createWorktree, runSkill, sendPrompt, openInVsCode, launchClaude, openPrWorktree, ensurePrWorktree, orcaRepoId, agentTerminal } from "../../orca-worktrees.mjs";
+import { orca, norm, setLog, bringOrcaToFront, openWorktree, createWorktree, runSkill, sendPrompt, openInVsCode, launchClaude, openPrWorktree, ensurePrWorktree, orcaRepoId, agentTerminal, quote } from "../../orca-worktrees.mjs";
 import { developer } from "../../developer.mjs";
 import { openChange, openCommit } from "./open-change.mjs";
 import { workerState, workerGateNow, saveSettings, saveDeveloperSettings, recordHook, startRecording, workerLeftNow } from "./greenhouse-worker.mjs";
@@ -1416,9 +1416,9 @@ async function setupCommand() {
 // is of the code that the worktree holds (runsBuild), or starts a build. A new worktree skips Orca's
 // own run of the setup script, because the build runs that script itself, as it must again for each
 // later build. When GitHub or Orca cannot be asked about the PR, a build that is ready counts as it
-// stands, and the message says so.
-async function testPr(pr, front) {
-  if (!canTest(pr)) throw new Error("only a PR of BloomDesktop can be built for testing");
+// stands. Whenever the worktree could not move up to the PR's latest commit, the answer's message
+// says why, and the page shows the message.
+async function runOrBuild(pr, front) {
   const view = testBuildOf(pr);
   if (view?.state === "building") return showTestBuild(view, front);
   const { line, card } = reviewTarget(pr);
@@ -1426,7 +1426,7 @@ async function testPr(pr, front) {
   try { wt = await ensurePrWorktree({ pr, card, title: line.summary, setup: "skip" }); }
   catch (e) {
     if (view?.state !== "ready") throw e;
-    wt = { path: view.worktree, created: false, updated: false, fact: `The PR's latest commit could not be read (${String(e.message).split("\n")[0]}), so this is the build of the worktree as it stands.` };
+    wt = { path: view.worktree, created: false, updated: false, fact: `The PR's latest commit could not be read (${String(e.message).split("\n")[0]}).` };
   }
   const exe = path.join(wt.path, BLOOM_EXE);
   const now = view?.state === "ready" && norm(view.worktree) === norm(wt.path) ? await checkoutNow(wt.path).catch(() => ({})) : {};
@@ -1438,23 +1438,36 @@ async function testPr(pr, front) {
     child.once("spawn", () => { child.unref(); resolve(); });
   });
   note(norm(wt.path), `ran the test build of ${pr}`);
-  return { message: "Started Bloom." + (wt.fact ? " " + wt.fact : "") };
+  return { message: wt.fact ? "Started Bloom, though perhaps not on the PR's latest code. " + wt.fact : "Started Bloom." };
+}
+// The test-pr action: runOrBuild, one click per PR at a time, so that a second click on a PR (from
+// another window, say) cannot start a second build in the same worktree before the first has
+// written its status file.
+const testing = new Set();
+async function testPr(pr, front) {
+  if (!canTest(pr)) throw new Error("only a PR of BloomDesktop can be built for testing");
+  if (testing.has(pr)) throw new Error("an earlier click on this PR's Bloom button is still being handled");
+  testing.add(pr);
+  try { return await runOrBuild(pr, front); } finally { testing.delete(pr); }
 }
 // Starts a test build of a PR in its worktree `wt` (ensurePrWorktree's): runs test-build.mjs in a
 // new terminal tab of the worktree.
 async function startTestBuild(pr, wt) {
   const file = statusFile(testBuildDir, pr);
   writeJsonFile(file, { pr, worktree: wt.path, setup: await setupCommand(), state: "building", step: "starting", startedAt: Date.now() });
-  const slashes = p => p.replace(/\\/g, "/");
+  // quote leaves a path bare when it needs no quotes: an Orca CLI that is a .cmd file
+  // (orca-worktrees.mjs, orca) refuses an argument that has a quote in it.
+  const arg = p => quote(p.replace(/\\/g, "/"));
   try {
     // Git Bash, because the setup script is a bash command.
     await orca("terminal", "create", "--worktree", "path:" + wt.path, "--title", TAB_TITLE, "--shell", "git-bash",
-      "--command", `node "${slashes(path.join(serviceDir, "test-build.mjs"))}" "${slashes(file)}"`);
+      "--command", `node ${arg(path.join(serviceDir, "test-build.mjs"))} ${arg(file)}`);
   } catch (e) {
     try { fs.rmSync(file); } catch {}
     throw new Error(`could not start the build in a terminal of ${wt.path}: ${e.message}`);
   }
-  const before = wt.created ? "Made a worktree for the PR." : wt.fact || (wt.updated ? "Pulled the PR's latest commits." : "The worktree already had the PR's latest commit.");
+  const before = wt.created ? "Made a worktree for the PR." : wt.fact ? "The build is of the worktree as it stands, perhaps not the PR's latest code. " + wt.fact
+    : wt.updated ? "Pulled the PR's latest commits." : "The worktree already had the PR's latest commit.";
   note(norm(wt.path), `test build of ${pr} started (${before})`);
   readPsSoon();
   if (wt.created) gather(false);

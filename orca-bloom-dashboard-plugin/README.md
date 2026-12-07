@@ -260,8 +260,11 @@ making the worktree when Orca has none (`ensurePrWorktree` in `../../orca-worktr
 Orca button uses too). Then it runs the PR's build when that is ready and is of the code that the
 worktree holds (`runsBuild` in `server/test-build.mjs`), and otherwise starts a build. So a PR with
 new commits is built again and not run, and so is a worktree that is on another commit or whose
-uncommitted changes differ from the ones that were built (`checkoutNow` in `server/git.mjs`). A
-worktree that cannot move up to the PR's latest commit keeps its build, and the page's note says why.
+uncommitted changes differ from the ones that were built (`checkoutNow` in `server/git.mjs`, which
+covers edits to untracked files too). A worktree that cannot move up to the PR's latest commit keeps
+its build, and the service's answer says why in its message, which the page shows in its top
+note. The service handles one click per PR at a time, so two windows cannot start two builds in
+one worktree.
 
 A test build (`startTestBuild` in `server/service.mjs`) runs `server/test-build.mjs` in a new Git
 Bash terminal tab of the PR's worktree, named "Test build". The script runs the setup command that

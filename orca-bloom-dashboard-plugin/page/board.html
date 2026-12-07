@@ -578,7 +578,11 @@ function bloomButton(pr) {
     ready: () => `Run the Release build of this PR that was made at ${clock(build.endedAt)} from commit ${build.commit.slice(0, 7)}. A click first looks for newer code, on GitHub and in the worktree; when there is some, it builds that and Bloom does not start.`,
     failed: () => `The test build failed${step ? " during " + step : ""}: ${build.reason}. Click to build again; ${tab} shows the output.`,
   }[build.state]();
-  const b = action("bloom-icon " + build.state, title, "", () => act({ action: "test-pr", pr, front: FRONT }, "Couldn't run or build the PR"), "test-pr:" + pr);
+  const b = action("bloom-icon " + build.state, title, "", async () => {
+    // The service's message says what the click did, and why when Bloom or the build is perhaps not of the PR's latest code.
+    const answer = await act({ action: "test-pr", pr, front: FRONT }, "Couldn't run or build the PR");
+    if (answer?.message) showNote(answer.message);
+  }, "test-pr:" + pr);
   b.setAttribute("aria-label", title);
   b.innerHTML = BLOOM_ICON + BLOOM_MARK[build.state];
   return b;
