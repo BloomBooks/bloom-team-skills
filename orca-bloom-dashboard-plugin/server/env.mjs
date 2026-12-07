@@ -56,6 +56,7 @@ export const dataFile = name => path.join(dataDir(), name);
  *   greenhouse-history.jsonl  prompt times and bot activity, for the Greenhouse worker (greenhouse-worker.mjs)
  *   progress/          a preflight run's phases, one file per worktree (progress.mjs)
  *   deciders/          the forms waiting for the developer's answers (deciders.mjs)
+ *   test-builds/       a reviewer's test build of a PR, one status file per PR (test-build.mjs)
  */
 export function serviceKey() {
   const file = dataFile("service.key");

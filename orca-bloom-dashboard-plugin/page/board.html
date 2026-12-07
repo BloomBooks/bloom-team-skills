@@ -303,6 +303,7 @@ function show(state) {
   showChecked();
   renderDeciders(state.deciders);
   unavailable = state.unavailable || {};
+  testBuilds = state.testBuilds || {};
   renderRequests(state.reviewRequests);
   render(state.rows);
   renderInReview(state.inReview);
@@ -549,6 +550,38 @@ function reviewOrcaButton(pr) {
   b.innerHTML = orcaIcon(false);
   return b;
 }
+// The test builds, from the service (server/service.mjs, testBuilds): PR -> { state: "none" |
+// "building" | "ready" | "failed", step, reason, commit, startedAt, endedAt }, for each PR that has
+// a build and each PR whose line gets a Bloom button.
+let testBuilds = {};
+const clock = at => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+// Bloom's icon (BloomIcon.svg in BloomDesktop's src/BloomBrowserUI), drawn in the button's colour.
+const BLOOM_ICON = '<svg viewBox="0 0 19 20" width="17" height="18" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" clip-rule="evenodd" d="M1.0313 0.758624C1.35542 0.53462 1.75493 0.451382 2.14031 0.527563C4.01486 0.89812 6.63338 1.91316 8.05195 2.94341C8.06001 2.94926 8.06801 2.9552 8.07594 2.96121C8.12449 2.99801 8.17587 3.03646 8.22975 3.0768C8.89891 3.57774 9.95461 4.36805 10.7875 5.85042C11.6833 7.44456 12.2548 9.69439 12.1954 13.0604L9.26397 13.0075C9.31724 9.99254 8.79876 8.31124 8.23795 7.31315C7.71792 6.38764 7.10503 5.92563 6.45447 5.43522C6.41307 5.40401 6.37152 5.37269 6.32983 5.34112C5.62803 4.83512 4.33088 4.24741 3.07341 3.83634C2.74277 6.8609 2.98133 9.9625 3.8896 12.3447C4.41909 13.7335 5.14742 14.805 6.04857 15.5086C6.92693 16.1943 8.05448 16.599 9.5431 16.5298C11.4521 16.4411 12.7194 16.015 13.583 15.42C14.4278 14.838 15.0132 14.0071 15.4089 12.8537C15.8144 11.6715 16.0074 10.1845 16.0556 8.36977C16.0922 6.99257 16.0449 5.48213 15.9649 3.83888C14.6793 4.05297 13.8042 4.3425 13.2443 4.58333C12.8656 4.74617 12.6286 4.88783 12.5037 4.97137C12.4418 5.01272 12.4068 5.04027 12.3952 5.0497C12.3519 5.08971 12.3062 5.12707 12.2584 5.16156L11.9953 5.35151L10.2909 2.94099L10.4936 2.79468C10.5121 2.77877 10.5325 2.76165 10.5549 2.74341C10.6376 2.67608 10.7467 2.5937 10.8855 2.50086C11.1635 2.31495 11.5584 2.08864 12.096 1.85742C13.1715 1.39482 14.8082 0.916768 17.2124 0.69596C17.6084 0.659592 18.0021 0.787332 18.3031 1.04989C18.604 1.31244 18.7866 1.68728 18.8088 2.08845C18.9337 4.34575 19.0382 6.50074 18.9864 8.44926C18.9348 10.3921 18.7271 12.2263 18.1791 13.8239C17.6212 15.4503 16.7005 16.8579 15.2346 17.8678C13.7876 18.8647 11.94 19.3841 9.67784 19.4893C7.53604 19.5888 5.71605 18.9928 4.25603 17.8529C2.81881 16.7309 1.81796 15.1519 1.15375 13.4098C-0.164735 9.95164 -0.268761 5.56852 0.416062 1.7192C0.485541 1.32867 0.707174 0.982628 1.0313 0.758624Z"/></svg>';
+// The Bloom button of a line whose PR the service lists in testBuilds, or null. It runs the PR's test
+// build once there is one; before that, and after a build failed, it starts a build; while a build
+// runs, it shows the build's tab in Orca. The service decides which when it is clicked, and starts a
+// new build when the PR has newer commits on GitHub or the worktree's code has changed since the
+// last one.
+const BUILD_STEP = { setup: "the setup script", build: "the Release build of Bloom" };
+const BLOOM_MARK = {
+  none: '<svg class="sparkle" viewBox="0 0 20 20" width="13" height="13" aria-hidden="true"><path d="M10 0 Q11.4 8.6 20 10 Q11.4 11.4 10 20 Q8.6 11.4 0 10 Q8.6 8.6 10 0 Z"/></svg>',
+  building: '<span class="ring"></span>', ready: "", failed: '<span class="bang">!</span>',
+};
+function bloomButton(pr) {
+  const build = testBuilds[pr];
+  if (!build) return null;
+  const step = BUILD_STEP[build.step], tab = "the Test build tab of the PR's worktree in Orca";
+  const title = {
+    none: () => "Get this PR ready to run: opens its worktree in Orca (making it when there is none), runs the setup script and makes a Release build of Bloom there",
+    building: () => `Building this PR for testing since ${clock(build.startedAt)}${step ? ", now running " + step : ""}. Click to see the build's output in ${tab}.`,
+    ready: () => `Run the Release build of this PR that was made at ${clock(build.endedAt)} from commit ${build.commit.slice(0, 7)}. A click first looks for newer code, on GitHub and in the worktree; when there is some, it builds that and Bloom does not start.`,
+    failed: () => `The test build failed${step ? " during " + step : ""}: ${build.reason}. Click to build again; ${tab} shows the output.`,
+  }[build.state]();
+  const b = action("bloom-icon " + build.state, title, "", () => act({ action: "test-pr", pr, front: FRONT }, "Couldn't run or build the PR"), "test-pr:" + pr);
+  b.setAttribute("aria-label", title);
+  b.innerHTML = BLOOM_ICON + BLOOM_MARK[build.state];
+  return b;
+}
 // The GitHub avatar of the person who opened a PR (a GitHub login), with their login as its tip. A
 // PR that a Greenhouse worker opened (byWorker) comes from its owner's account, so it shows the
 // worker's avatar, with the owner named in the tip.
@@ -596,13 +629,13 @@ function renderRequests(items) {
   requestedPrs = new Set((items || []).map(f => f.pr));
   const ul = document.getElementById("requests-list");
   ul.replaceChildren(...(items || []).map(f => lineItem({ ...f, url: f.url === f.pr ? null : f.url, followUp: "requested" },
-    f.openedAt, `Opened by ${f.author}`, [f.claimed ? claimButton(f.pr, false) : null, reviewOrcaButton(f.pr)])));
+    f.openedAt, `Opened by ${f.author}`, [f.claimed ? claimButton(f.pr, false) : null, bloomButton(f.pr), reviewOrcaButton(f.pr)])));
   document.getElementById("requests").hidden = !showUnreadable(ul, unavailable.reviewRequests) && !ul.childNodes.length;
 }
 // A PR that asks for the developer's review is listed only under "Yours to review".
 function renderBack(items) {
   const ul = document.getElementById("back-list");
-  ul.replaceChildren(...(items || []).filter(f => !requestedPrs.has(f.pr)).map(f => lineItem(f, f.commentedAt, "You last commented", REVIEW_NEXT.has(f.followUp) ? reviewOrcaButton(f.pr) : null)));
+  ul.replaceChildren(...(items || []).filter(f => !requestedPrs.has(f.pr)).map(f => lineItem(f, f.commentedAt, "You last commented", REVIEW_NEXT.has(f.followUp) ? [bloomButton(f.pr), reviewOrcaButton(f.pr)] : null)));
   document.getElementById("back").hidden = !showUnreadable(ul, unavailable.backForReview) && !ul.childNodes.length;
 }
 // The PRs nobody reviews yet (up-for-grabs.mjs); one that asks for the developer's review is

@@ -249,6 +249,39 @@ branch, fast-forwards the worktree to the PR's latest commit, and starts a new C
 worktree with changed tracked files, or with commits that the PR lacks, stays as it is, and the new
 Claude's first message tells the developer why. A PR from a fork is refused, as for a card's PR.
 
+A reviewer can also run a PR. The service lists, in the state's `testBuilds`, each BloomDesktop PR
+that a line under "Yours to review" offers, or a line under "Back with you for review" that has an
+Orca button, and the page draws a Bloom button on those lines. A PR under "Review up for grabs" gets
+the button once the developer claims it, because the claim moves its line to "Yours to review". The
+Bloom button posts `test-pr`, and the service decides what the click does (`testPr` in
+`server/service.mjs`). While the PR's test build runs, it shows the build's terminal tab with
+`orca terminal switch`. Otherwise it brings the PR's worktree up to the PR's latest commit on GitHub,
+making the worktree when Orca has none (`ensurePrWorktree` in `../../orca-worktrees.mjs`, which the
+Orca button uses too). Then it runs the PR's build when that is ready and is of the code that the
+worktree holds (`runsBuild` in `server/test-build.mjs`), and otherwise starts a build. So a PR with
+new commits is built again and not run, and so is a worktree that is on another commit or whose
+uncommitted changes differ from the ones that were built (`checkoutNow` in `server/git.mjs`). A
+worktree that cannot move up to the PR's latest commit keeps its build, and the page's note says why.
+
+A test build (`startTestBuild` in `server/service.mjs`) runs `server/test-build.mjs` in a new Git
+Bash terminal tab of the PR's worktree, named "Test build". The script runs the setup command that
+Orca holds for the repo (`bash ./init.sh` when it holds none), then
+`dotnet build src/BloomExe/BloomExe.csproj -c Release`. A new worktree is made with `--setup skip`,
+because the script runs the setup command itself: every later build of the worktree needs it again,
+to install what the PR's new commits depend on and to build the front end again. Making a worktree
+starts Claude in it, as the Orca button does; a worktree that exists gets no new Claude. The script
+refuses to build while the worktree's `output/Release/AnyCPU/Bloom.exe` is running, because a
+running Bloom locks the files that the build writes.
+
+The script records each step in a status file, `test-builds/<owner>-<repo>-<number>.json` in the data
+folder, with the Orca handle of its own tab, and the service watches that folder and sends the page
+each build's state (`buildView`). With no build, the Bloom button is a grey outline with a sparkle on
+its corner. While a build runs, its icon is dimmed under a spinning ring. When Bloom is ready to run,
+it is solid orange. After a failed build it is red with a dashed border and a "!" on its corner, with
+the failed step and the reason in its tooltip. A build whose tab was closed before it finished shows
+as failed. The status file of a worktree that has been removed is deleted. The service runs Bloom
+with `FEEDBACK=off`, so that a reviewer's test run stays out of Bloom's analytics.
+
 The board picker in the page's top bar lists each Kanban Board that holds one of the developer's
 unresolved cards, with the count, and "every board". A choice posts `set-board`, which the service
 writes to `board.json` and keeps until the next choice. With no `board.json` (a first run), the
