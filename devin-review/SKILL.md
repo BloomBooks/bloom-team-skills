@@ -143,8 +143,13 @@ blocks — so DOM/text greps read **"0 findings" even when findings exist**
 
 - **Jobs list** — which reviews exist and whether they're done:
   `GET /api/pr-review/jobs?pr_path=github.com%2F<owner>%2F<repo>%2Fpull%2F<n>`
-  → `jobs[]`, each with `job_id`, `status` (`running` → `completed`), `commit_sha`, and
-  `versions[]` (use the **last** entry's `id`). The job whose `commit_sha` equals the PR HEAD
+  → `jobs[]`, each with `job_id`, `status`, `commit_sha`, `versions[]` (use the **last**
+  entry's `id`), `error_message` and `skip_reason`. A job is done only when its `status` is
+  `completed` and `versions[]` has an entry: a new job can sit in `pending` (or another
+  status that is not `running`) with `versions[]` empty or missing, and its job result then
+  answers `{"detail":"Version null not found"}`. A job that Devin gave up on or skipped has
+  `error_message` or `skip_reason` set. Never fetch a job result without a version id.
+  The job whose `commit_sha` equals the PR HEAD
   is the one you care about; jobs for older commits are the superseded ("Outdated") reviews —
   never post from them.
 - **Job result** — the findings themselves:
@@ -190,7 +195,7 @@ regex can never match the job that carries your sha. `jq` takes a plain file pat
 escaping.
 
 ```bash
-jq -r '.jobs[] | select(.commit_sha=="'"$HEAD_SHA"'") | "\(.job_id) \(.status) \(.versions[-1].id)"' jobs.json
+jq -r '.jobs[] | select(.commit_sha=="'"$HEAD_SHA"'") | "\(.job_id) \(.status) \((.versions // []) | last | .id // "none")"' jobs.json
 ```
 
 **`jq` may not be installed** (it is not on every Windows machine). Do not fall back to grep:
@@ -205,8 +210,8 @@ Two rules for the poll loop itself:
 
 - **A parse failure is fatal — stop, don't sleep and retry.** A loop that cannot parse the
   response will never succeed, so retrying only hides it. Exit with the error.
-- **Every exit path prints a state line** ("TERMINAL: ..." / "TIMED OUT after N min"). A loop
-  whose timeout exits silently with empty output is indistinguishable from one that never found
+- **Every exit path prints a state line** ("COMPLETED: ..." / "FAILED OR SKIPPED: ..." /
+  "PARSE FAILED: ..." / "TIMED OUT after N min"). A loop whose timeout exits silently with empty output is indistinguishable from one that never found
   the job, and nobody notices Devin finished. A loop printing the *same* error every iteration is
   the same failure wearing a different coat, which is what the rule above catches.
 
@@ -286,29 +291,40 @@ HEAD_SHA=$(gh pr view <number> --repo <owner>/<repo> --json headRefOid --jq .hea
 ```
 
 **b. Completion = the jobs API says so — never the page text.** Poll the jobs endpoint until
-the job whose `commit_sha == $HEAD_SHA` reaches a terminal `status` (parse with `jq`, or a
-script file where `jq` is missing; see "Reading it with plain `curl`"):
+the job whose `commit_sha == $HEAD_SHA` is `completed` and has at least one entry in
+`versions`, or until Devin says that the job failed or was skipped (parse with `jq`, or a
+script file where `jq` is missing; see "Reading it with plain `curl`"). Any other state is
+still waiting, since a `pending` job with no version is not a finished review (see "Jobs list"
+above).
 
 ```bash
 PRPATH="github.com%2F<owner>%2F<repo>%2Fpull%2F<number>"
 JOBS="<scratch>/devin-jobs.json"
-# poll until the HEAD-sha job is terminal, max ~30 min
+# poll until the HEAD-sha job is completed with a version, or failed/skipped; max ~30 min
+DONE=
 for i in $(seq 1 60); do
   curl -s --compressed "https://app.devin.ai/api/pr-review/jobs?pr_path=$PRPATH" > "$JOBS"
-  RES=$(jq -r '[.jobs[] | select(.commit_sha=="'"$HEAD_SHA"'") | "\(.job_id)|\(.status)|\(.versions[-1].id)"][0] // "nojob"' "$JOBS") \
-    || { echo "PARSE FAILED: $(head -c 300 "$JOBS")"; break; }
-  STATUS=$(echo "$RES" | cut -d'|' -f2)
-  [ "$RES" != "nojob" ] && [ "$STATUS" != "running" ] && { echo "TERMINAL: $RES"; break; }
+  RES=$(jq -r '[.jobs[] | select(.commit_sha=="'"$HEAD_SHA"'")
+      | "\(.job_id)|\(.status)|\((.versions // []) | last | .id // "none")|\(.error_message // .skip_reason // "")"][0] // "nojob"' "$JOBS") \
+    || { echo "PARSE FAILED: $(head -c 300 "$JOBS")"; DONE=1; break; }
+  IFS='|' read -r JOB_ID STATUS VERSION_ID WHY <<< "$RES"
+  [ -n "$WHY" ] && { echo "FAILED OR SKIPPED: $RES"; DONE=1; break; }
+  [ "$STATUS" = "completed" ] && [ "$VERSION_ID" != "none" ] && { echo "COMPLETED: $RES"; DONE=1; break; }
   sleep 25
 done
-[ "$STATUS" = "running" ] || [ "$RES" = "nojob" ] && echo "TIMED OUT after 30 min: $RES"
+[ -n "$DONE" ] || echo "TIMED OUT after 30 min: $RES"   # ends with status 0 when the loop finished
 ```
 
 - `nojob` on the first minute or two → the load may not have registered the trigger yet;
   run the §1 load once more and keep polling. `nojob` persisting past ~3 min → re-trigger (§
   "Triggering a review").
-- `status: completed` → proceed to §3, using the captured `job_id` and (latest) `version_id`.
-- Still `running` at the **30 min** cap → record the timeout (the caller reports it verbatim).
+- `COMPLETED` → proceed to §3, using the captured `JOB_ID` and `VERSION_ID` (the latest
+  version).
+- `FAILED OR SKIPPED` → Devin set the job's `error_message` or `skip_reason`: there is no
+  review for this commit. Report that, with Devin's words, as the outcome; never as a clean
+  review.
+- Not `COMPLETED` at the **30 min** cap (still `running`, `pending`, or `completed` with no
+  version yet) → record the timeout with the last status (the caller reports it verbatim).
 
 **c. The large-PR failure: `completed` but never `complete`.** A distinct outcome, not a slow
 review — the job reaches `status: "completed"` while the job-result's `lifeguard_status` stays

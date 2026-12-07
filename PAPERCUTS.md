@@ -16,12 +16,6 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
 - seen again 2026-10-08: BL-17000-relogin worktree, PR BloomBooks/BloomLibrary2#625. The re-run comes from pnpm's verify-deps-before-run, and `husky install` also rewrites `.husky/.gitignore` each time. Another workaround: `export npm_config_verify_deps_before_run=false pnpm_config_verify_deps_before_run=false` (pnpm 11 needs both), and call `node_modules/.bin/*` directly.
 
 
-## 2026-12-02 — devin-review's poll loop takes a `pending` job as finished
-
-- **Cut:** The sample loop in `devin-review` §2b treats any status other than `running` as terminal. A job for a new head sha can sit in `pending` with no `versions` at all, so the loop broke out at once, fetched `job-result/<id>/null` (`{"detail":"Version null not found"}`) and reported a finished review with no findings.
-- **Idea:** Wait for `completed` (or an explicit failure status), not for "not running", and treat a job with no `versions` as still pending.
-- **Context:** bloom-table PR #11, Claude Opus 5.5 from John Thomson's machine during preflight.
-
 ## 2026-12-02 — Preflight's PR-link dedup check matches any PR link on the card
 
 - **Cut:** Phase 3 says to check `grep -i "github.com.*pull"` against the card's comments before posting `PR: <url>`. On BL-17169 an earlier comment mentioned a different PR (#8637) in passing, so the check said "already linked" and the new PR would never have been linked on the card. Posting it by hand then put the link on twice: a comment POST without `fields=` returns no `text`, so a `grep -c text` on the response looked like a failure and was retried.
