@@ -42,6 +42,13 @@ const login = u => (u?.login || "").toLowerCase();
  * owner's GitHub account, so the PR's author is a person; the bots/greenhouse-worker/SOUL.md of the
  * greenhouse repository has it start every PR title with "🐝 ". */
 export const byGreenhouseWorker = title => (title || "").startsWith("🐝");
+/** The emoji of the Greenhouse order that a worker's PR is for, which follows the "🐝 " that
+ * starts its title (such as "🐝 🚜 BL-17243 ..."), or "" when the PR is not a worker's or its
+ * order has no emoji. */
+export function workerEmoji(title) {
+  const m = (title || "").match(/^🐝\s+(\p{Extended_Pictographic}[️‍\p{Extended_Pictographic}\p{Emoji_Modifier}]*)/u);
+  return m ? m[1] : "";
+}
 
 // The GraphQL fields of a PR that prFacts reads. __typename tells a bot (Devin, Greptile, Copilot)
 // from a person; a person's name lets them be matched to a YouTrack user (isAssignee).
@@ -75,7 +82,7 @@ export function workerOwner(comments) {
  * and reviews (mine), what the developer did (myActs: their acts, plus "merged" when they merged
  * someone else's PR), the time of the author's latest comment, review or commit (authorAt), the
  * logins asked to review it, the lines it adds and removes (null when GitHub did not give them),
- * and the person whose Greenhouse worker opened it (owner, or "").
+ * the person whose Greenhouse worker opened it (owner, or ""), and its order's emoji (workerEmoji).
  */
 export function prFacts(pr, me) {
   const author = login(pr.author);
@@ -110,7 +117,7 @@ export function prFacts(pr, me) {
   return {
     url: pr.url, repo: pr.repository?.name || "", number: pr.number, title: pr.title,
     cards: [...new Set((pr.title.match(CARDS) || pr.headRefName.match(CARDS) || []).map(c => c.toUpperCase()))],
-    author, byWorker, draft: !!pr.isDraft, merged: !!pr.merged, closed: !!pr.closed,
+    author, byWorker, emoji: workerEmoji(pr.title), draft: !!pr.isDraft, merged: !!pr.merged, closed: !!pr.closed,
     owner: byWorker ? workerOwner(pr.comments.nodes) : "",
     mergedAt: pr.mergedAt || "", mergedBy: login(pr.mergedBy), mergedByName: pr.mergedBy?.name || login(pr.mergedBy), openedAt: pr.createdAt || "",
     requested: (pr.reviewRequests?.nodes || []).map(n => login(n.requestedReviewer)).filter(Boolean),
@@ -274,7 +281,7 @@ export async function reviewedCards(yt, githubLogin, youtrackLogin) {
   const last = l => l.myActs.at(-1).at;
   const recent = l => Date.parse(last(l)) >= since;
   const line = (l, more) => ({
-    pr: l.url, merged: l.merged, commentedAt: last(l), acts: l.myActs, said: l.mine.length > 0, author: l.author, owner: l.owner, byWorker: l.byWorker,
+    pr: l.url, merged: l.merged, commentedAt: last(l), acts: l.myActs, said: l.mine.length > 0, author: l.author, owner: l.owner, byWorker: l.byWorker, emoji: l.emoji,
     mergedByOther: l.merged && l.mergedBy !== me ? l.mergedByName : "", ...more,
   });
   for (const l of lines) {
@@ -338,7 +345,7 @@ export async function backForReview(reviewed, githubLogin) {
     const prs = found.filter(p => p.cards.includes(id));
     const commentedAt = prs.flatMap(p => p.mine).sort().at(-1) || card.commentedAt;
     return cardFollowUps(prs, me).map(f =>
-      ({ id, url: card.url, summary: card.summary, state: card.state, pr: f.pr.url, author: f.pr.author, byWorker: f.pr.byWorker, additions: f.pr.additions, deletions: f.pr.deletions, merged: f.pr.merged, commentedAt, followUp: f.followUp }));
+      ({ id, url: card.url, summary: card.summary, state: card.state, pr: f.pr.url, author: f.pr.author, byWorker: f.pr.byWorker, emoji: f.pr.emoji, additions: f.pr.additions, deletions: f.pr.deletions, merged: f.pr.merged, commentedAt, followUp: f.followUp }));
   }));
   const out = perCard.flat();
   const rank = { responded: 0, new: 1, forgot: 2, merged: 2 };

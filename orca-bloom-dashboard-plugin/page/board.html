@@ -530,7 +530,6 @@ const FOLLOW_UP = {
   new: { text: "New PR to review", title: "A PR on a card you reviewed before, with no comment from you yet" },
   forgot: { text: "Move to Has Comments?", title: "In Ready For Code Review, but the author hasn't responded since your last comment on this PR" },
   merged: { text: "Move to Ready For Testing?", title: "You merged the card's last PR and it has no open one, but the card is still in Ready For Code Review" },
-  grab: { text: "No reviewer yet", title: "Nobody has commented or reviewed on any of this card's PRs" },
 };
 // The follow-ups whose next step is reviewing the PR, rather than moving the card.
 const REVIEW_NEXT = new Set(["responded", "new", "requested", "grab"]);

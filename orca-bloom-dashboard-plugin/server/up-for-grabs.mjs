@@ -29,20 +29,30 @@ export function grabbable(prs, assignees, me, known) {
     && !cardReviewers([p], assignees, known).length);
 }
 
+// The Greenhouse orders whose workers' PRs come first among the workers' PRs, by their emoji
+// (workerEmoji), in this order; the other workers' PRs follow.
+const WORKER_ORDERS = ["🚜", "🌙"];
+
 /**
- * Sorts the lines of "Review up for grabs" in place and returns them: the PRs a person opened
- * before the ones a Greenhouse worker opened (byWorker), and within each, the card that has waited
- * longest in Ready For Code Review first.
+ * Sorts the lines of "Review up for grabs" in place and returns them: the PRs a person opened,
+ * then the Greenhouse workers' PRs (byWorker) by their order's emoji as WORKER_ORDERS lists them,
+ * then the other workers' PRs; within each, the card that has waited longest in Ready For Code
+ * Review first.
  */
 export function grabOrder(lines) {
-  return lines.sort((a, b) => (a.byWorker - b.byWorker) || a.readyAt.localeCompare(b.readyAt));
+  const rank = l => {
+    if (!l.byWorker) return 0;
+    const k = WORKER_ORDERS.indexOf(l.emoji);
+    return k < 0 ? WORKER_ORDERS.length + 1 : k + 1;
+  };
+  return lines.sort((a, b) => (rank(a) - rank(b)) || a.readyAt.localeCompare(b.readyAt));
 }
 
 /**
  * yt(path, params) calls the YouTrack REST API; board is a Kanban Board value ("Bloom 6.6"), or
  * null for every board; githubLogin and youtrackLogin are the developer's. Returns
- * [{ id, url, summary, state, pr, author, byWorker, additions, deletions, readyAt }], one line per
- * PR, in grabOrder.
+ * [{ id, url, summary, state, pr, author, byWorker, emoji, additions, deletions, readyAt }], one
+ * line per PR, in grabOrder.
  */
 export async function upForGrabs(yt, board, githubLogin, youtrackLogin) {
   const me = githubLogin.toLowerCase();
@@ -56,7 +66,9 @@ export async function upForGrabs(yt, board, githubLogin, youtrackLogin) {
     const f = facts.get(id);
     if (!f) throw new Error(`could not read ${id} from YouTrack`);
     for (const p of grabbable(byCard.get(id), f.assignees, me, known)) {
-      out.push({ id, url: "https://issues.bloomlibrary.org/youtrack/issue/" + id, summary: f.summary, state: f.state, pr: p.url, author: p.author, byWorker: p.byWorker, additions: p.additions, deletions: p.deletions, readyAt: f.readyAt || p.openedAt });
+      // The PR's own title, not the card's: a worker's title starts with its order's emoji, which
+      // says what the PR is for, and a card with several PRs gets a different line for each.
+      out.push({ id, url: "https://issues.bloomlibrary.org/youtrack/issue/" + id, summary: p.title, state: f.state, pr: p.url, author: p.author, byWorker: p.byWorker, emoji: p.emoji, additions: p.additions, deletions: p.deletions, readyAt: f.readyAt || p.openedAt });
     }
   }
   return grabOrder(out);

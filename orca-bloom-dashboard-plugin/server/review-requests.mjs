@@ -7,7 +7,7 @@
 
 import { ghJson } from "./gh.mjs";
 import { cardOf, orgsQuery } from "./row-facts.mjs";
-import { byGreenhouseWorker, graphqlBatches } from "./reviewed.mjs";
+import { byGreenhouseWorker, graphqlBatches, workerEmoji } from "./reviewed.mjs";
 import { isMain } from "../../is-main.mjs";
 
 /**
@@ -55,7 +55,7 @@ export function requestLines(items) {
     return {
       id: card || `${repo}#${i.number}`,
       url: card ? "https://issues.bloomlibrary.org/youtrack/issue/" + card : i.html_url,
-      summary: i.title, pr: i.html_url, author: i.user?.login || "", byWorker: byGreenhouseWorker(i.title), openedAt: i.created_at,
+      summary: i.title, pr: i.html_url, author: i.user?.login || "", byWorker: byGreenhouseWorker(i.title), emoji: workerEmoji(i.title), openedAt: i.created_at,
     };
   }).sort((a, b) => a.openedAt.localeCompare(b.openedAt));
 }
