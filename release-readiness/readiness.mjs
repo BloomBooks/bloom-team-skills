@@ -4,6 +4,7 @@
 //   node readiness.mjs              Bloom Desktop
 //   node readiness.mjs blorg        Bloom Library (bloomlibrary.org)
 //   node readiness.mjs b-p          bloom-player
+//   node readiness.mjs br           Bloom Reader
 //
 // For Bloom Desktop: for every Beta Publish and Release Publish build configuration that is not
 // paused in TeamCity's Bloom / Publish project, it reads the changes waiting for the next publish,
@@ -11,7 +12,7 @@
 // starts with that version's prefix ("[6.5]", "[6.5 Regression]") but whose code is not among the
 // waiting changes.
 //
-// For Bloom Library and bloom-player, a release is a merge of one branch into another (REPOS), so
+// For Bloom Library, bloom-player and Bloom Reader, a release is a merge of one branch into another (REPOS), so
 // the waiting changes are the commits on the first that the second lacks, from GitHub. Their cards
 // carry no version prefix, so there is no list of cards not in yet.
 //
@@ -29,6 +30,7 @@ import { callService, configure } from "../bloom-services/sources.mjs";
 const REPOS = {
     blorg: { name: "Bloom Library release", repo: "BloomBooks/BloomLibrary2", from: "master", to: "release", follow: "embed" },
     "b-p": { name: "bloom-player release", repo: "BloomBooks/bloom-player", from: "master", to: "release" },
+    br: { name: "Bloom Reader release", repo: "BloomBooks/BloomReader", from: "master", to: "release" },
 };
 // What uses bloom-player, and where each records the version it ships: a lockfile on the branch
 // or tag it publishes from. `ref` "latest release" is the repo's latest GitHub release; "beta" is
@@ -39,7 +41,7 @@ const PLAYER_CONSUMERS = [
     { name: "Bloom Reader", repo: "BloomBooks/BloomReader", ref: "release", lock: "app/yarn.lock" },
     { name: "BloomPUB Viewer", repo: "BloomBooks/bloompub-viewer", ref: "latest release", lock: "pnpm-lock.yaml" },
 ];
-const ALIASES ={ bloomlibrary: "blorg", "bloomlibrary.org": "blorg", bloomlibrary2: "blorg", bp: "b-p", "bloom-player": "b-p", bloomplayer: "b-p" };
+const ALIASES ={ bloomlibrary: "blorg", "bloomlibrary.org": "blorg", bloomlibrary2: "blorg", bp: "b-p", "bloom-player": "b-p", bloomplayer: "b-p", bloomreader: "br", "bloom-reader": "br", reader: "br" };
 
 const TEAMCITY = "https://build.palaso.org/guestAuth/app/rest";
 const PUBLISH_PROJECT = "Bloom_Publish";
@@ -218,7 +220,7 @@ async function main() {
 configure();
 const which = process.argv[2]?.toLowerCase();
 const target = which ? REPOS[ALIASES[which] ?? which] : null;
-if (which && !target) throw new Error(`unknown target "${process.argv[2]}": give blorg, b-p, or nothing for Bloom Desktop`);
+if (which && !target) throw new Error(`unknown target "${process.argv[2]}": give blorg, b-p, br, or nothing for Bloom Desktop`);
 const report = [];
 if (target) {
     const { pending, lastBuild } = branchRelease(target);

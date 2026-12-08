@@ -113,7 +113,7 @@
 <div class="wrap view" data-view="tools" id="tab-tools" hidden>
   <!-- Release readiness comes first; a tool with something to do (section.tool.todo) still goes above it. -->
   <section class="group tool" id="readiness">
-    <h2>Release readiness <span class="info" tabindex="0" role="button" aria-label="About this tool" aria-describedby="readiness-tip"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg><span class="tip" role="tooltip" id="readiness-tip">Check runs the release-readiness skill's script for that product: the changes waiting for its next publish, and which of the cards they name are not resolved yet, so they hold the publish up. Bloom Desktop's beta and release publish from TeamCity: each of its publish configs has a button that opens that config in TeamCity, where its Run button starts the publish. Bloom Library and bloom-player publish by merging master into release: when nothing holds that up, Merge does it on GitHub, taking master as it was when the check ran, and then checks again. For Bloom Library it then merges release into embed too.</span></span></h2>
+    <h2>Release readiness <span class="info" tabindex="0" role="button" aria-label="About this tool" aria-describedby="readiness-tip"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg><span class="tip" role="tooltip" id="readiness-tip">Check runs the release-readiness skill's script for that product: the changes waiting for its next publish, and which of the cards they name are not resolved yet, so they hold the publish up. Bloom Desktop's beta and release publish from TeamCity: each of its publish configs has a button that opens that config in TeamCity, where its Run button starts the publish. Bloom Library, bloom-player and Bloom Reader publish by merging master into release: when nothing holds that up, Merge does it on GitHub, taking master as it was when the check ran, and then checks again. For Bloom Library it then merges release into embed too. When GitHub refuses a merge because the branches conflict, Merge in Orca makes a worktree and starts Claude there to resolve the conflicts, check the result and push once you say yes.</span></span></h2>
     <div class="tool-rows" id="readiness-targets"></div>
   </section>
 
@@ -687,10 +687,30 @@ function renderReadiness(targets) {
     run.disabled = !!t.running;
     const head = el("div", { class: "rr-head" }, el("h3", {}, t.name),
       t.at && !t.running ? el("span", { class: "when", title: "Checked " + new Date(t.at).toLocaleString() }, "checked " + daysAgo(new Date(t.at).toISOString()).toLowerCase()) : null,
-      run, t.merge ? mergeButton(t) : null);
+      run, t.merge ? mergeButton(t) : null, t.conflict ? conflictButton(t) : null);
     const body = t.error ? [el("p", { class: "unreadable", role: "status" }, "The check failed: " + t.error)] : (t.report || []).map(e => e.channel === "follow" ? followReadiness(t, e) : readinessEntry(e));
+    if (t.run) body.unshift(underWay(t.run));
+    else if (t.conflictReport) body.unshift(...conflictReport(t));
     return el("div", { class: "rr" }, head, ...body);
   }));
+}
+// Merge in Orca, after GitHub refused a merge because the branches conflict; while that run is under
+// way, the Orca button that shows its Claude session.
+function conflictButton(t) {
+  const b = action("orca skill", t.conflict.reason, t.conflict.label, () => act({ action: "release-conflict-start", target: t.key, front: FRONT }, "Couldn't start the " + t.name + " merge"), "release-conflict:" + t.key);
+  b.disabled = !t.conflict.enabled;
+  if (t.run) asOrcaButton(b, t.conflict.reason);
+  return b;
+}
+// The report of a target's last Merge in Orca run.
+function conflictReport(t) {
+  const r = t.conflictReport;
+  const when = `${daysAgo(new Date(r.at).toISOString()).toLowerCase()} at ${new Date(r.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+  return [
+    el("p", { class: "rr-verdict" }, el("strong", {}, r.status === "done" ? "The last merge in Orca finished" : "The last merge in Orca stopped"), ` ${when}.`),
+    keptOpen("release-merge-report:" + t.key, "The report", el("pre", { class: "rr-report" }, r.report)),
+    r.removeError ? el("p", { class: "unreadable", role: "status" }, `Couldn't remove ${r.worktree}: ${r.removeError}. Remove it in Orca.`) : null,
+  ].filter(Boolean);
 }
 // Merge, after a Check that found nothing holding the release up.
 function mergeButton(t) {

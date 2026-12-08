@@ -77,7 +77,7 @@ import { developer } from "../../developer.mjs";
 import { openChange, openCommit } from "./open-change.mjs";
 import { workerState, workerGateNow, saveSettings, saveDeveloperSettings, recordHook, startRecording, workerLeftNow } from "./greenhouse-worker.mjs";
 import { readNeeds, passChange } from "./greenhouse-needs.mjs";
-import { READINESS_TARGETS, readinessTarget, mergeOffer, followOffer, followEntryOf } from "./readiness.mjs";
+import { READINESS_TARGETS, readinessTarget, mergeOffer, followOffer, followEntryOf, isMergeConflict, conflictOf, conflictStill, conflictRunName, conflictWorktree, conflictOffer, conflictBrief, CONFLICT_MODEL, CONFLICT_DONE_FILE } from "./readiness.mjs";
 import { HARVESTER_REPO, HARVESTER_TARGETS, harvesterTarget, lastSource, harvesterMergeOffer } from "./harvester.mjs";
 import { CROWDIN_NAME, DONE_FILE, CROWDIN_MODEL, CROWDIN_SYNC_PAGE, crowdinWorktree, languagesOf, strayFiles, strayCommits, crowdinStartOffer, crowdinBrief } from "./crowdin.mjs";
 import { parseDone } from "./agent-run.mjs";
@@ -123,8 +123,16 @@ const launches = new Map();                        // norm(worktree) -> { skill,
 const workingSeen = new Map();                     // norm(worktree) -> when its agent was first seen working
 const removedWorktrees = new Set();
 // The Tools tab's release readiness checks: target key -> { at, report, fromSha, error, merged,
-// running } (readiness.mjs), kept only while the service runs.
+// running, conflict } (readiness.mjs), kept only while the service runs. A merge that GitHub refused
+// because the branches conflict is done by Claude in a worktree of its own; the report of each
+// target's last such run (target key -> { at, worktree, status, report, removeError? }) is kept in
+// release-merge-reports.json, because a run's worktree is gone once it ends.
 const readiness = new Map();
+const releaseMergeReports = readJsonFile(dataFile("release-merge-reports.json"), null) || {};
+function setReleaseMergeReport(key, report) {
+  releaseMergeReports[key] = report;
+  writeJsonFile(dataFile("release-merge-reports.json"), releaseMergeReports);
+}
 // The Tools tab's harvester checks: harvester key -> { at, source, sourceSha, ahead, commits, error,
 // merged, running } (harvester.mjs), kept only while the service runs.
 const harvesters = new Map();
@@ -708,7 +716,7 @@ function buildState() {
     // Why a list could not be read in full (gather.mjs); the review requests and the Ready For
     // Work column come with every gather, the rest with the full one.
     unavailable: { ...extras.unavailable, reviewRequests: remote?.unavailable?.reviewRequests, readyColumn: remote?.unavailable?.readyColumn },
-    readiness: READINESS_TARGETS.map(t => ({ key: t.key, name: t.name, ...readiness.get(t.key), merge: mergeOffer(t, readiness.get(t.key)), follow: readiness.get(t.key) ? followOffer(t, readiness.get(t.key)) : null })),
+    readiness: READINESS_TARGETS.map(readinessState),
     harvesters: HARVESTER_TARGETS.map(t => ({ ...t, ...harvesters.get(t.key), merge: harvesterMergeOffer(t, harvesters.get(t.key)) })),
     crowdin: crowdinState(),
     chain: chainState(),
@@ -878,6 +886,7 @@ async function act(b) {
   if (action === "readiness") return checkReadiness(readinessTarget(String(b.target || "")));
   if (action === "release-merge") return releaseMerge(readinessTarget(String(b.target || "")));
   if (action === "release-follow-merge") return followMerge(readinessTarget(String(b.target || "")));
+  if (action === "release-conflict-start") return startReleaseConflict(readinessTarget(String(b.target || "")));
   if (action === "harvester-check") return checkHarvester(harvesterTarget(String(b.target || "")));
   if (action === "harvester-merge") return mergeHarvester(harvesterTarget(String(b.target || "")));
   if (action === "crowdin-check") return checkCrowdin();
@@ -1053,6 +1062,7 @@ async function checkReadiness(target) {
     result.error = String(e.stderr || e.message).trim().split("\n").filter(Boolean).pop() || "the check failed";
   }
   result.at = Date.now();
+  result.conflict = conflictStill(readiness.get(target.key)?.conflict, result);
   readiness.set(target.key, result);
   note(null, `release readiness of ${target.name}: ${result.error || "checked"}`);
   recompute();
@@ -1083,18 +1093,27 @@ async function releaseMerge(target) {
   const result = readiness.get(target.key);
   const offer = mergeOffer(target, result);
   if (!offer?.enabled) throw new Error(offer?.reason ?? `the dashboard offers no merge for ${target.name}; run the check`);
+  let merge;
   try {
-    await execFileP("gh", ["api", "-X", "POST", `repos/${target.repo}/merges`, "-f", `base=${target.to}`, "-f", `head=${result.fromSha}`, "-f", `commit_message=Merge ${target.from} into ${target.to}`], { windowsHide: true, timeout: 60_000 });
-  } catch (e) { throw new Error("GitHub did not merge it: " + String(e.stderr || e.message).trim().split("\n")[0]); }
+    merge = await execFileP("gh", ["api", "-X", "POST", `repos/${target.repo}/merges`, "-f", `base=${target.to}`, "-f", `head=${result.fromSha}`, "-f", `commit_message=Merge ${target.from} into ${target.to}`], { windowsHide: true, timeout: 60_000 });
+  } catch (e) {
+    if (isMergeConflict(e)) mergeConflicted(target, result, false, result.fromSha);
+    throw new Error("GitHub did not merge it: " + String(e.stderr || e.message).trim().split("\n")[0]);
+  }
   result.merged = { at: Date.now(), sha: result.fromSha };
   note(null, `merged ${target.from} (${result.fromSha.slice(0, 10)}) into ${target.to} of ${target.repo} from the dashboard`);
   recompute();
   checkReadiness(target).catch(() => {});
   if (!target.then) return { message: `Merged ${target.from} into ${target.to}.` };
-  // `to` as it is now, just after the merge above, goes on into `then`.
+  // `to` as it is now, just after the merge above, goes on into `then`. GitHub answers a merge with
+  // the merge commit, and with nothing when `to` already had the commit.
+  const toSha = (merge.stdout.trim() && JSON.parse(merge.stdout).sha) || result.fromSha;
   try {
     await execFileP("gh", ["api", "-X", "POST", `repos/${target.repo}/merges`, "-f", `base=${target.then}`, "-f", `head=${target.to}`, "-f", `commit_message=Merge ${target.to} into ${target.then}`], { windowsHide: true, timeout: 60_000 });
-  } catch (e) { throw new Error(`${target.from} is merged into ${target.to}, but GitHub did not merge ${target.to} into ${target.then}: ` + String(e.stderr || e.message).trim().split("\n")[0]); }
+  } catch (e) {
+    if (isMergeConflict(e)) mergeConflicted(target, readiness.get(target.key), true, toSha);
+    throw new Error(`${target.from} is merged into ${target.to}, but GitHub did not merge ${target.to} into ${target.then}: ` + String(e.stderr || e.message).trim().split("\n")[0]);
+  }
   note(null, `merged ${target.to} into ${target.then} of ${target.repo} from the dashboard`);
   return { message: `Merged ${target.from} into ${target.to}, then ${target.to} into ${target.then}.` };
 }
@@ -1108,12 +1127,76 @@ async function followMerge(target) {
   const sha = followEntryOf(result).headSha;
   try {
     await execFileP("gh", ["api", "-X", "POST", `repos/${target.repo}/merges`, "-f", `base=${target.then}`, "-f", `head=${sha}`, "-f", `commit_message=Merge ${target.to} into ${target.then}`], { windowsHide: true, timeout: 60_000 });
-  } catch (e) { throw new Error("GitHub did not merge it: " + String(e.stderr || e.message).trim().split("\n")[0]); }
+  } catch (e) {
+    if (isMergeConflict(e)) mergeConflicted(target, result, true, sha);
+    throw new Error("GitHub did not merge it: " + String(e.stderr || e.message).trim().split("\n")[0]);
+  }
   result.followMerged = { at: Date.now(), sha };
   note(null, `merged ${target.to} (${sha.slice(0, 10)}) into ${target.then} of ${target.repo} from the dashboard`);
   recompute();
   checkReadiness(target).catch(() => {});
   return { message: `Merged ${target.to} into ${target.then}.` };
+}
+// Records on `result` (the check whose merge GitHub refused because the branches conflict) what the
+// Merge in Orca button merges (readiness.mjs, conflictOf). A later check keeps it while that merge
+// still has commits waiting (conflictStill), so the button stays until the merge goes through.
+function mergeConflicted(target, result, follow, head) {
+  result.conflict = conflictOf(target, follow, head);
+  note(null, `GitHub could not merge ${result.conflict.lower} into ${result.conflict.upper} of ${target.repo}: they conflict`);
+  recompute();
+}
+// The Tools tab's state of a release readiness target: its last check, its Merge buttons, and its
+// Merge in Orca button with the run under way or the last run's report.
+function readinessState(t) {
+  const r = readiness.get(t.key);
+  const w = conflictWorktree(ps, t);
+  const run = w ? { path: w.path, ...activityOf(norm(w.path)) } : null;
+  return { key: t.key, name: t.name, ...r, merge: mergeOffer(t, r), follow: r ? followOffer(t, r) : null,
+    conflict: conflictOffer(t, r, run), run, conflictReport: run ? null : releaseMergeReports[t.key] ?? null };
+}
+/** The clone of a GitHub repo ("BloomBooks/BloomLibrary2") as Orca knows it. */
+async function orcaClone(repo) {
+  const repoId = await orcaRepoId(repo.toLowerCase());
+  const p = (await orca("repo", "list")).repos.find(r => r.id === repoId)?.path;
+  if (!p) throw new Error(`Orca has no clone of ${repo}`);
+  return { repoId, path: p };
+}
+// The Merge in Orca button of a target whose merge GitHub refused: in the run's worktree when one is
+// there (starting Claude in it when no agent is), otherwise in a new <key>-release-merge-<date>
+// worktree made from the branch that would not take the merge, Claude starts on Opus with
+// conflictBrief. While a run is under way, the button shows its Claude session instead.
+async function startReleaseConflict(target) {
+  await readPs();
+  const state = readinessState(target);
+  if (!state.conflict?.enabled) throw new Error(`GitHub has refused no merge of ${target.name}; press Merge first`);
+  if (sources.orca.error) throw new Error("Orca is not answering, so nothing can be started there.");
+  const existing = conflictWorktree((await orca("worktree", "list")).worktrees, target);
+  const c = readiness.get(target.key)?.conflict;
+  let message;
+  if (existing && (await agentTerminal(existing.path))) message = await openWorktree(existing.path);
+  else if (!c) throw new Error(`the ${target.name} merge's worktree has no Claude, and the dashboard no longer knows what to merge; run the check and press Merge again`);
+  else if (existing) {
+    await launchClaude(existing.path, conflictBrief(target, c), CONFLICT_MODEL);
+    message = "Started Claude on the merge in " + existing.path;
+  } else {
+    const { repoId, path: clone } = await orcaClone(target.repo);
+    await execFileP("git", ["-C", clone, "fetch", "-q", "origin", c.upper, c.lower], { windowsHide: true, timeout: 5 * 60_000 });
+    const name = `${conflictRunName(target)}-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}`;
+    const r = await orca("worktree", "create", "--repo", "id:" + repoId, "--name", name, "--base-branch", "origin/" + c.upper, "--no-parent", "--activate",
+      "--agent", "claude", "--model", CONFLICT_MODEL, "--prompt", conflictBrief(target, c));
+    message = "Made " + (r.worktree?.path || name) + ` and started Claude (Opus) on merging ${c.lower} into ${c.upper}`;
+  }
+  note(null, `${target.name} merge: ${message}`);
+  await bringOrcaToFront().catch(e => log("front: " + e.message));
+  readPsSoon();
+  return { message };
+}
+// A conflicted-merge run that ends changes what waits, so the target is checked again.
+function finishReleaseMergeRuns() {
+  for (const t of READINESS_TARGETS.filter(x => x.repo)) {
+    finishRun(conflictWorktree(ps, t), CONFLICT_DONE_FILE, releaseMergeReports[t.key], r => setReleaseMergeReport(t.key, r), `${t.name} merge`)
+      .then(ended => { if (ended) checkReadiness(t).catch(() => {}); });
+  }
 }
 /** GETs a GitHub REST path through `gh` and returns its JSON. */
 const githubGet = async p => JSON.parse((await execFileP("gh", ["api", p], { windowsHide: true, timeout: 60_000, maxBuffer: 32 << 20 })).stdout);
@@ -1527,6 +1610,7 @@ function tick() {
   wasVisible = looking;
   finishCrowdinRun();
   finishMergeUpRuns();
+  finishReleaseMergeRuns();
   // Launches and open runs need Orca's word even when nobody looks, but only as a slow check.
   const psEvery = workerConnected() ? PS_CHECK_MS : looking ? PS_POLL_MS : PS_CHECK_MS;
   if ((looking || runs.runs.some(isOpen)) && now - due.ps >= psEvery) { due.ps = now; readPs(); }

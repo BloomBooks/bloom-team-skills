@@ -1,6 +1,6 @@
 ---
 name: release-readiness
-description: Say what holds up publishing Bloom's next beta and release. Reads the changes waiting in TeamCity for every live Beta Publish and Release Publish config, checks each YouTrack card they name, and lists the version's open cards whose code isn't in yet. With an optional `blorg` or `b-p` argument, does the same for the next Bloom Library or bloom-player release, from the commits waiting to be merged into its release branch. Use when asked "what's outstanding for the next beta/release?", "can we publish 6.5?", "which [6.5] cards are still open?", "are we ready to ship?", "can we release blorg?" or "what's waiting in bloom-player master?".
+description: Say what holds up publishing Bloom's next beta and release. Reads the changes waiting in TeamCity for every live Beta Publish and Release Publish config, checks each YouTrack card they name, and lists the version's open cards whose code isn't in yet. With an optional `blorg`, `b-p` or `br` argument, does the same for the next Bloom Library, bloom-player or Bloom Reader release, from the commits waiting to be merged into its release branch. Use when asked "what's outstanding for the next beta/release?", "can we publish 6.5?", "which [6.5] cards are still open?", "are we ready to ship?", "can we release blorg?", "what's waiting in bloom-player master?" or "can we release Bloom Reader?".
 ---
 
 # Release readiness
@@ -19,6 +19,7 @@ already cherry-picked, by their first line):
 | --- | --- | --- | --- |
 | `blorg` | BloomBooks/BloomLibrary2 | `master` (alpha.bloomlibrary.org) | a push to `release` (bloomlibrary.org) |
 | `b-p` | BloomBooks/bloom-player | `master` (npm `alpha`) | a push to `release` (npm `latest`), and then each product that ships it |
+| `br` | BloomBooks/BloomReader | `master` (the "BR Alpha" app's internal track on Play) | a push to `release` (the "Bloom Reader" app's internal track on Play, promoted by hand from there) |
 
 ## Gather
 
@@ -26,10 +27,10 @@ Run the script with the `node.exe` itself (on Windows, the Volta `node` shim goe
 which cuts URLs at `&`; the script keeps every URL inside Node, so any `node.exe` works):
 
 ```bash
-node ~/.claude/skills/release-readiness/readiness.mjs [blorg|b-p] > "$TEMP/readiness.json"
+node ~/.claude/skills/release-readiness/readiness.mjs [blorg|b-p|br] > "$TEMP/readiness.json"
 ```
 
-With `blorg` or `b-p`, the first entry is the branch merge, whose `lastBuild` is the head of the
+With `blorg`, `b-p` or `br`, the first entry is the branch merge, whose `lastBuild` is the head of the
 release branch (when it last published). Every entry from these repos has `versionCardsNotWaiting`
 null: their cards carry no version prefix, so leave out "Not in yet" (step 4 below).
 
