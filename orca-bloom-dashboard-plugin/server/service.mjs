@@ -63,7 +63,7 @@ import { computeRow, allowAction, orderOf, wantsRow, prSets, prRowTitle, sequenc
 import { readGit, gitWatcher, checkoutNow } from "./git.mjs";
 import { commentRunSteps, unchanged, WORKING } from "./comment-runs.mjs";
 import { callService } from "../../bloom-services/sources.mjs";
-import { writeProse, writeStanding, digestOf, proseUsage, config, llmDir, SETTLE_MS } from "./prose.mjs";
+import { writeProse, writeStanding, writeReleaseNotes, digestOf, proseUsage, config, llmDir, SETTLE_MS } from "./prose.mjs";
 import { addDecider, getDecider, deciderPage, answerDecider, waitForAnswers, waitingDeciders, dropDecider, endDecider, isAbandoned } from "./deciders.mjs";
 import { cardOf, questionOf, agentState, readProgress, progressDir } from "./row-facts.mjs";
 import { ownReview, pool } from "./own-review.mjs";
@@ -83,6 +83,8 @@ import { CROWDIN_NAME, DONE_FILE, CROWDIN_MODEL, CROWDIN_SYNC_PAGE, crowdinWorkt
 import { parseDone } from "./agent-run.mjs";
 import { canTest, statusFile, bloomLabel, buildView, runsBuild, BLOOM_EXE, DEFAULT_SETUP, TAB_TITLE, TEST_REPO } from "./test-build.mjs";
 import { CHAIN_REPO, CHAIN_MODEL, MERGE_UP_DONE_FILE, liveVersions, chainSteps, mergeUpName, mergeUpWorktree, mergeUpOffer, mergeUpBrief } from "./version-chain.mjs";
+import { VIEWER_REPO, FIX_MODEL, FIX_DONE_FILE, FIX_RUN_NAME, nextPatch, versionsOf, withBump, checkScripts, fixWorktree, releaseView, fixBrief } from "./bloompub-release.mjs";
+import os from "node:os";
 
 const execFileP = promisify(execFile);
 const args = process.argv.slice(2);
@@ -129,6 +131,11 @@ const removedWorktrees = new Set();
 // release-merge-reports.json, because a run's worktree is gone once it ends.
 const readiness = new Map();
 const releaseMergeReports = readJsonFile(dataFile("release-merge-reports.json"), null) || {};
+// The BloomPUB Viewer release under way or the last one (bloompub-release.mjs): { phase, version,
+// player, fromVersion, fromPlayer, step, error, logFile, tag, runUrl, releaseId, releaseUrl, notes,
+// fixReport, at }, or null. It is kept in bloompub-release.json, so a release that waits on GitHub
+// outlasts a restart.
+let bloompub = readJsonFile(dataFile("bloompub-release.json"), null);
 function setReleaseMergeReport(key, report) {
   releaseMergeReports[key] = report;
   writeJsonFile(dataFile("release-merge-reports.json"), releaseMergeReports);
@@ -717,6 +724,7 @@ function buildState() {
     // Work column come with every gather, the rest with the full one.
     unavailable: { ...extras.unavailable, reviewRequests: remote?.unavailable?.reviewRequests, readyColumn: remote?.unavailable?.readyColumn },
     readiness: READINESS_TARGETS.map(readinessState),
+    bloompub: bloompubState(),
     harvesters: HARVESTER_TARGETS.map(t => ({ ...t, ...harvesters.get(t.key), merge: harvesterMergeOffer(t, harvesters.get(t.key)) })),
     crowdin: crowdinState(),
     chain: chainState(),
@@ -887,6 +895,10 @@ async function act(b) {
   if (action === "release-merge") return releaseMerge(readinessTarget(String(b.target || "")));
   if (action === "release-follow-merge") return followMerge(readinessTarget(String(b.target || "")));
   if (action === "release-conflict-start") return startReleaseConflict(readinessTarget(String(b.target || "")));
+  if (action === "bloompub-release-start") return startBloompubRelease();
+  if (action === "bloompub-release-fix") return startBloompubFix();
+  if (action === "bloompub-release-publish") return publishBloompub();
+  if (action === "bloompub-release-dismiss") return dismissBloompub();
   if (action === "harvester-check") return checkHarvester(harvesterTarget(String(b.target || "")));
   if (action === "harvester-merge") return mergeHarvester(harvesterTarget(String(b.target || "")));
   if (action === "crowdin-check") return checkCrowdin();
@@ -1190,6 +1202,204 @@ async function startReleaseConflict(target) {
   await bringOrcaToFront().catch(e => log("front: " + e.message));
   readPsSoon();
   return { message };
+}
+// ---- Tools: BloomPUB Viewer release --------------------------------------------------------------
+function setBloompub(next) {
+  bloompub = next ? { ...next, at: Date.now() } : null;
+  writeJsonFile(dataFile("bloompub-release.json"), bloompub);
+  recompute();
+}
+// How many bloom-player commits the Viewer's shipped version lacks, from the last bloom-player check.
+const viewerBehind = () => readiness.get("b-p")?.report?.find(e => e.channel === "consumer" && e.repo === VIEWER_REPO)?.pendingChangeCount ?? null;
+function bloompubState() {
+  const w = fixWorktree(ps);
+  const run = w ? { path: w.path, ...activityOf(norm(w.path)) } : null;
+  return { ...releaseView(bloompub, run, viewerBehind()), run, fixReport: run ? null : bloompub?.fixReport ?? null };
+}
+const lastLineOf = e => String(e.stderr || e.stdout || e.message).trim().split("\n").filter(Boolean).pop() || "it failed";
+// The Release button: reads master's version and bloom-player, and npm's latest bloom-player, then
+// prepares the release in the background (prepareBloompub). Refuses when a release is under way.
+async function startBloompubRelease() {
+  if (bloompub && !["failed", "published"].includes(bloompub.phase)) throw new Error(`a BloomPUB Viewer release is already ${bloompub.phase}`);
+  await readPs();
+  if (fixWorktree(ps)) throw new Error("a fix of the release is under way in Orca");
+  const { path: clone } = await orcaClone(VIEWER_REPO);
+  await execFileP("git", ["-C", clone, "fetch", "-q", "--tags", "origin", "master"], { windowsHide: true, timeout: 5 * 60_000 });
+  const { version: fromVersion, player: fromPlayer } = versionsOf((await execFileP("git", ["-C", clone, "show", "origin/master:package.json"], { windowsHide: true })).stdout);
+  const res = await fetch("https://registry.npmjs.org/bloom-player", { signal: AbortSignal.timeout(30_000) });
+  if (!res.ok) throw new Error(`npm answered ${res.status} for bloom-player`);
+  const player = (await res.json())["dist-tags"].latest;
+  if (player === fromPlayer) throw new Error(`master already has bloom-player ${player}, npm's latest`);
+  const version = nextPatch(fromVersion);
+  if ((await execFileP("git", ["-C", clone, "ls-remote", "--tags", "origin", `v${version}`], { windowsHide: true, timeout: 60_000 })).stdout.trim()) throw new Error(`the tag v${version} is already on GitHub`);
+  setBloompub({ phase: "preparing", version, player, fromVersion, fromPlayer, step: "", error: "", logFile: dataFile("bloompub-release.log") });
+  note(null, `BloomPUB Viewer release: preparing v${version} with bloom-player ${player}`);
+  prepareBloompub(clone);
+  return { message: `Preparing BloomPUB Viewer v${version} with bloom-player ${player}.` };
+}
+// The preparing step, in a temporary worktree of the clone made from origin/master: the bump, install,
+// typecheck and build, then one commit pushed to master and the tag pushed. Every command's output
+// goes to the release's log. Any failure leaves the release "failed", which offers Fix in Orca; the
+// worktree is removed either way.
+async function prepareBloompub(clone) {
+  const { version, player, logFile } = bloompub;
+  const dir = path.join(os.tmpdir(), `bpv-release-${version}`);
+  fs.writeFileSync(logFile, `BloomPUB Viewer v${version} with bloom-player ${player}, ${new Date().toISOString()}\n`);
+  // With NoDefaultCurrentDirectoryInExePath set (Claude Code sets it, and a service started from a
+  // Claude session inherits it), vp cannot start the pnpm that it installs.
+  const env = { ...process.env };
+  delete env.NoDefaultCurrentDirectoryInExePath;
+  const step = async (name, cmd, args, cwd) => {
+    setBloompub({ ...bloompub, step: name });
+    fs.appendFileSync(logFile, `\n$ ${cmd} ${args.join(" ")}\n`);
+    try {
+      const r = await execFileP(cmd, args, { cwd, env, windowsHide: true, timeout: 20 * 60_000, maxBuffer: 64 << 20 });
+      fs.appendFileSync(logFile, r.stdout + r.stderr);
+    } catch (e) {
+      fs.appendFileSync(logFile, `${e.stdout || ""}${e.stderr || ""}\n${e.message}\n`);
+      throw new Error(`${name}: ${lastLineOf(e)}`);
+    }
+  };
+  try {
+    fs.rmSync(dir, { recursive: true, force: true });
+    await step("making a worktree", "git", ["-C", clone, "worktree", "prune"]);
+    await step("making a worktree", "git", ["-C", clone, "worktree", "add", "--detach", dir, "origin/master"]);
+    const pj = path.join(dir, "package.json");
+    fs.writeFileSync(pj, withBump(fs.readFileSync(pj, "utf8"), version, player));
+    await step("installing", "vp", ["install"], dir);
+    for (const script of checkScripts(fs.readFileSync(pj, "utf8"))) await step(script === "build" ? "building" : "typechecking", "vp", ["run", script], dir);
+    await step("committing", "git", ["-C", dir, "add", "package.json", "pnpm-lock.yaml"]);
+    await step("committing", "git", ["-C", dir, "commit", "-q", "-m", `Release v${version}: bloom-player ${player}`]);
+    await step("pushing master", "git", ["-C", dir, "push", "origin", "HEAD:master"]);
+    await step("pushing the tag", "git", ["-C", dir, "tag", `v${version}`]);
+    await step("pushing the tag", "git", ["-C", dir, "push", "origin", `v${version}`]);
+    setBloompub({ ...bloompub, phase: "building", step: "", tag: `v${version}` });
+    note(null, `BloomPUB Viewer release: pushed v${version}; GitHub is building it`);
+    watchBloompubBuild();
+  } catch (e) {
+    setBloompub({ ...bloompub, phase: "failed", error: String(e.message).split("\n")[0] });
+    note(null, `BloomPUB Viewer release: preparing v${version} failed: ${bloompub.error}`);
+  } finally {
+    // git's remove leaves pnpm's node_modules behind ("Directory not empty"), so the folder goes by
+    // rmSync and git forgets the worktree by prune.
+    try { await execFileP("git", ["-C", clone, "worktree", "remove", "--force", dir], { windowsHide: true, timeout: 120_000 }); } catch {}
+    try {
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+      await execFileP("git", ["-C", clone, "worktree", "prune"], { windowsHide: true, timeout: 60_000 });
+    } catch (e) { log("BloomPUB Viewer release worktree: " + lastLineOf(e)); }
+  }
+}
+// Waits for the tag's GitHub Action, every 30 seconds, and then for its draft release, whose notes it
+// writes. A failed read tries again a minute later; a build that fails or takes over 90 minutes
+// leaves the release "build-failed".
+let watchingBloompub = false;
+async function watchBloompubBuild() {
+  if (watchingBloompub) return;
+  watchingBloompub = true;
+  try {
+    const until = Date.now() + 90 * 60_000;
+    while (bloompub?.phase === "building") {
+      if (Date.now() > until) { setBloompub({ ...bloompub, phase: "build-failed", error: "no finished build after 90 minutes" }); break; }
+      const run = (await githubGet(`repos/${VIEWER_REPO}/actions/runs?event=push&branch=${encodeURIComponent(bloompub.tag)}&per_page=5`)).workflow_runs?.[0];
+      if (run && bloompub.runUrl !== run.html_url) setBloompub({ ...bloompub, runUrl: run.html_url });
+      if (run?.status === "completed") {
+        if (run.conclusion !== "success") { setBloompub({ ...bloompub, phase: "build-failed", error: `the build ended "${run.conclusion}"` }); break; }
+        const release = (await githubGet(`repos/${VIEWER_REPO}/releases?per_page=30`)).find(r => r.tag_name === bloompub.tag);
+        if (!release) { setBloompub({ ...bloompub, phase: "build-failed", error: `the build passed but made no release for ${bloompub.tag}` }); break; }
+        setBloompub({ ...bloompub, phase: "drafting", releaseId: release.id, releaseUrl: release.html_url });
+        await draftBloompubNotes();
+        break;
+      }
+      await new Promise(r => setTimeout(r, 30_000));
+    }
+  } catch (e) {
+    log("BloomPUB Viewer release build watch: " + lastLineOf(e));
+    setTimeout(() => watchBloompubBuild(), 60_000);
+  } finally {
+    watchingBloompub = false;
+  }
+}
+// Writes the draft's notes: a model's summary (prose.mjs, writeReleaseNotes) of the bloom-player commits
+// the release takes and the app's own commits since its last release, or, when that fails, a line
+// naming the bloom-player version, with the failure shown beside Publish.
+async function draftBloompubNotes() {
+  const { version, player, fromPlayer, fromVersion, tag } = bloompub;
+  const titles = c => c.commits.map(x => x.commit.message.split("\n")[0]).filter(t => !/^Merge (pull request|branch|remote)/.test(t));
+  let notes = `- Updated to bloom-player ${player}`, error = "";
+  try {
+    const playerCommits = titles(await githubGet(`repos/BloomBooks/bloom-player/compare/v${fromPlayer}...v${player}?per_page=250`));
+    const appCommits = titles(await githubGet(`repos/${VIEWER_REPO}/compare/v${fromVersion}...${tag}?per_page=250`)).filter(t => !t.startsWith(`Release ${tag}`));
+    const lastNotes = (await githubGet(`repos/${VIEWER_REPO}/releases/latest`)).body ?? "";
+    notes = await writeReleaseNotes({ version, playerFrom: fromPlayer, playerTo: player, playerCommits, appCommits, lastNotes });
+  } catch (e) {
+    error = "The notes are only the bloom-player line, because writing them failed: " + lastLineOf(e);
+  }
+  await execFileP("gh", ["api", "-X", "PATCH", `repos/${VIEWER_REPO}/releases/${bloompub.releaseId}`, "-f", `body=${notes}`], { windowsHide: true, timeout: 60_000 });
+  setBloompub({ ...bloompub, phase: "draft", notes, error });
+  note(null, `BloomPUB Viewer release: the ${tag} draft is ready`);
+}
+// Publish: makes the draft GitHub's latest release, with the notes it has on GitHub now, then checks
+// bloom-player again, which reads the Viewer's latest release.
+async function publishBloompub() {
+  if (bloompub?.phase !== "draft") throw new Error("no BloomPUB Viewer draft is waiting to be published");
+  try {
+    await execFileP("gh", ["api", "-X", "PATCH", `repos/${VIEWER_REPO}/releases/${bloompub.releaseId}`, "-F", "draft=false", "-f", "make_latest=true"], { windowsHide: true, timeout: 60_000 });
+  } catch (e) { throw new Error("GitHub did not publish it: " + lastLineOf(e)); }
+  setBloompub({ ...bloompub, phase: "published", error: "" });
+  note(null, `BloomPUB Viewer release: published ${bloompub.tag}`);
+  checkReadiness(readinessTarget("b-p")).catch(() => {});
+  return { message: `Published BloomPUB Viewer ${bloompub.tag}.` };
+}
+function dismissBloompub() {
+  if (!["failed", "build-failed"].includes(bloompub?.phase)) throw new Error("only a failed release can be dismissed");
+  setBloompub(null);
+  return { message: "Dismissed the BloomPUB Viewer release." };
+}
+// Fix in Orca: in the run's worktree when one is there (starting Claude in it when no agent is),
+// otherwise in a new bloompub-viewer-release-<date> worktree made from origin/master, Claude starts on
+// Opus with fixBrief. While a run is under way, the button shows its Claude session instead.
+async function startBloompubFix() {
+  await readPs();
+  if (sources.orca.error) throw new Error("Orca is not answering, so nothing can be started there.");
+  const existing = fixWorktree((await orca("worktree", "list")).worktrees);
+  let message;
+  if (existing && (await agentTerminal(existing.path))) message = await openWorktree(existing.path);
+  else if (bloompub?.phase !== "failed") throw new Error("Fix in Orca is for a release whose preparing failed");
+  else if (existing) {
+    await launchClaude(existing.path, fixBrief(bloompub), FIX_MODEL);
+    message = "Started Claude on the release in " + existing.path;
+  } else {
+    const { repoId, path: clone } = await orcaClone(VIEWER_REPO);
+    await execFileP("git", ["-C", clone, "fetch", "-q", "origin", "master"], { windowsHide: true, timeout: 5 * 60_000 });
+    const name = `${FIX_RUN_NAME}-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}`;
+    const r = await orca("worktree", "create", "--repo", "id:" + repoId, "--name", name, "--base-branch", "origin/master", "--no-parent", "--activate",
+      "--agent", "claude", "--model", FIX_MODEL, "--prompt", fixBrief(bloompub));
+    message = "Made " + (r.worktree?.path || name) + ` and started Claude (Opus) on releasing v${bloompub.version}`;
+  }
+  note(null, "BloomPUB Viewer release: " + message);
+  await bringOrcaToFront().catch(e => log("front: " + e.message));
+  readPsSoon();
+  return { message };
+}
+// A Fix in Orca run that ends goes on to the build when its tag is on GitHub; otherwise the release
+// stays failed, with the run's report.
+function finishBloompubFixRun() {
+  finishRun(fixWorktree(ps), FIX_DONE_FILE, bloompub?.fixReport, r => { if (bloompub) setBloompub({ ...bloompub, fixReport: r }); }, "BloomPUB Viewer release fix")
+    .then(async ended => {
+      if (!ended || !bloompub) return;
+      const tag = `v${bloompub.version}`;
+      const pushed = (await execFileP("git", ["ls-remote", "--tags", `https://github.com/${VIEWER_REPO}.git`, tag], { windowsHide: true, timeout: 60_000 })).stdout.trim();
+      if (pushed) { setBloompub({ ...bloompub, phase: "building", tag, error: "" }); watchBloompubBuild(); }
+      else setBloompub({ ...bloompub, phase: "failed", error: `the fix in Orca ended without pushing ${tag}; see its report` });
+    })
+    .catch(e => log("BloomPUB Viewer release fix: " + lastLineOf(e)));
+}
+// At startup: a release that waits on GitHub goes on waiting; one that was preparing died with the
+// old service, at a step its state names, so it is failed and Fix in Orca can finish it.
+function resumeBloompub() {
+  if (bloompub?.phase === "preparing") setBloompub({ ...bloompub, phase: "failed", error: `the dashboard restarted while ${bloompub.step || "preparing"}; check master and the tag on GitHub` });
+  if (bloompub?.phase === "drafting") setBloompub({ ...bloompub, phase: "building" });
+  if (bloompub?.phase === "building") watchBloompubBuild();
 }
 // A conflicted-merge run that ends changes what waits, so the target is checked again.
 function finishReleaseMergeRuns() {
@@ -1611,6 +1821,7 @@ function tick() {
   finishCrowdinRun();
   finishMergeUpRuns();
   finishReleaseMergeRuns();
+  finishBloompubFixRun();
   // Launches and open runs need Orca's word even when nobody looks, but only as a slow check.
   const psEvery = workerConnected() ? PS_CHECK_MS : looking ? PS_POLL_MS : PS_CHECK_MS;
   if ((looking || runs.runs.some(isOpen)) && now - due.ps >= psEvery) { due.ps = now; readPs(); }
@@ -1854,6 +2065,7 @@ server.on("listening", () => {
   readPs();
   startRecording();
   for (const key of new Set(runs.runs.filter(r => r.skill === "preflight").map(r => r.worktree))) if (key) refreshGit(key);
+  resumeBloompub();
   setInterval(tick, 5000);
   setInterval(saveCache, 30_000);
   if (!args.includes("--no-window") && args.includes("--show")) showWindow().catch(e => log("window: " + e.message));

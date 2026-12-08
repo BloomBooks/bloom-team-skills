@@ -85,6 +85,27 @@ export async function writeStanding(card) {
   return askModel(STANDING_SYSTEM, "standing-system.txt", facts, parseStanding);
 }
 
+const NOTES_SYSTEM = `You write the release notes of BloomPUB Viewer, a desktop app that reads Bloom books (BloomPUB files) and shows them with bloom-player, the book player it bundles. You are given the new version, the bloom-player versions it moves from and to, the titles of the bloom-player commits in between, the titles of the app's own commits since its last release, and the notes of its last release as an example of the style. Answer with one JSON object and nothing else: {"notes": string}.
+
+"notes": Markdown, a bulleted list of 2 to 8 lines for the people who use the app, like the example: what they will notice ("Fixed glitchy and freezing videos"), not how it was done. The app runs on Windows and Linux desktops, so leave out bloom-player changes that only matter elsewhere: iOS, Android or phones, and options that only another app hosting bloom-player sets (URL parameters and the like). Leave out what users never see: tests, builds, CI, refactoring, tooling, styling internals, dependency and documentation changes. Merge commits that are about the same thing. Start with a line "- Updated to bloom-player <to version>". Invent nothing that the titles don't say.`;
+
+// The notes in a model's answer.
+export function parseNotes(text) {
+  const m = String(text).match(/\{[\s\S]*\}/);
+  if (!m) throw new Error("the answer holds no JSON object");
+  const n = JSON.parse(m[0]).notes;
+  if (typeof n !== "string" || !n.trim()) throw new Error("the answer has no notes");
+  return n.trim().slice(0, 4000);
+}
+
+/**
+ * Asks the model for BloomPUB Viewer release notes from `facts` ({ version, playerFrom, playerTo,
+ * playerCommits, appCommits, lastNotes }). Returns the Markdown; throws when the call fails.
+ */
+export async function writeReleaseNotes(facts) {
+  return askModel(NOTES_SYSTEM, "notes-system.txt", facts, parseNotes);
+}
+
 /** One headless `claude -p` call with `system` as its system prompt and `facts` as its input;
  * returns `parse` of the model's text. A failed call or an answer `parse` throws on counts as a failure. */
 function askModel(system, systemName, facts, parse) {

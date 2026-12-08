@@ -317,7 +317,7 @@ function show(state) {
   if (state.standupAt) standupAt = state.standupAt;
   renderStandup(lastStandup, lastTasks);
   renderStale(state.staleWorktrees);
-  renderReadiness(state.readiness);
+  renderReadiness(state.readiness, state.bloompub);
   renderHarvesters(state.harvesters);
   renderCrowdin(state.crowdin);
   renderChain(state.chain);
@@ -680,7 +680,7 @@ function renderWorkGrabs(items) {
 const cardUrl = id => "https://issues.bloomlibrary.org/youtrack/issue/" + id;
 // TeamCity's "20261203T101500-0500" as ISO; GitHub's dates already are.
 const isoDate = s => String(s || "").replace(/^(\d{4})(\d\d)(\d\d)(?:T(\d\d)(\d\d)(\d\d)([+-]\d\d)(\d\d))?$/, (m, y, mo, d, h, mi, se, zh, zm) => h ? `${y}-${mo}-${d}T${h}:${mi}:${se}${zh}:${zm}` : `${y}-${mo}-${d}`);
-function renderReadiness(targets) {
+function renderReadiness(targets, bloompub) {
   document.getElementById("readiness-targets").replaceChildren(...(targets || []).map(t => {
     const run = action("orca skill", `Run release-readiness for ${t.name}`, t.running ? "Checking…" : t.at ? "Check again" : "Check",
       () => act({ action: "readiness", target: t.key }, "Couldn't check " + t.name), "readiness:" + t.key);
@@ -691,8 +691,30 @@ function renderReadiness(targets) {
     const body = t.error ? [el("p", { class: "unreadable", role: "status" }, "The check failed: " + t.error)] : (t.report || []).map(e => e.channel === "follow" ? followReadiness(t, e) : readinessEntry(e));
     if (t.run) body.unshift(underWay(t.run));
     else if (t.conflictReport) body.unshift(...conflictReport(t));
+    // The BloomPUB Viewer release goes in the Viewer's section of the bloom-player check, or at the
+    // end of bloom-player's results when there is no check to show (after a restart, say).
+    if (t.key === "b-p" && bloompub && (bloompub.line || bloompub.actions.length || bloompub.fixReport)) {
+      const i = t.error ? -1 : (t.report || []).findIndex(e => e.channel === "consumer" && e.repo === "BloomBooks/bloompub-viewer");
+      if (i >= 0) body[i].append(bloompubRelease(bloompub));
+      else body.push(bloompubRelease(bloompub));
+    }
     return el("div", { class: "rr" }, head, ...body);
   }));
+}
+// The BloomPUB Viewer release (service.mjs, bloompubState): where it stands, its buttons and links,
+// the Fix in Orca run under way, and that run's report.
+function bloompubRelease(v) {
+  const buttons = v.actions.map(a => {
+    if (a.href) return el("a", { class: "btn", href: a.href, target: "_blank", rel: "noopener", title: a.reason }, a.label);
+    const b = action("orca skill", a.reason, a.label, () => act({ action: a.action, front: FRONT }, `Couldn't ${a.label.charAt(0).toLowerCase() + a.label.slice(1)}`), a.action);
+    b.disabled = !a.enabled;
+    if (a.action === "bloompub-release-fix" && v.run) asOrcaButton(b, a.reason);
+    return b;
+  });
+  return el("div", { class: "rr-entry" },
+    el("p", { class: "rr-verdict rr-line" }, el("span", {}, el("strong", {}, "Release"), v.line ? ": " + v.line : ""), ...buttons),
+    v.run ? underWay(v.run) : null,
+    v.fixReport ? keptOpen("bloompub-fix-report", "The fix's report", el("pre", { class: "rr-report" }, v.fixReport.report)) : null);
 }
 // Merge in Orca, after GitHub refused a merge because the branches conflict; while that run is under
 // way, the Orca button that shows its Claude session.
