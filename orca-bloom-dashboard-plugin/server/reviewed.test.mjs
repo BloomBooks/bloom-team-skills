@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { cardFollowUps, cardPrs, cardReviewers, cardsUnderReview, foundByBranch, graphqlBatches, isAssignee, mergedByMe, prFacts, workerEmoji, workerOwner } from "./reviewed.mjs";
-import { grabbable, grabOrder } from "./up-for-grabs.mjs";
+import { emojisByPriority, grabbable, grabOrder } from "./up-for-grabs.mjs";
 
 const ME = "johnthomson";
 // A prFacts record with the given differences: an open PR by hatton that nobody has commented on.
@@ -192,7 +192,7 @@ test("workerEmoji: the order's emoji after a worker's 🐝, or nothing", () => {
   assert.equal(workerEmoji("🚜 BL-1 not a worker's"), "");
 });
 
-test("grabOrder: a person's PRs first, then the tractor order's, then the moon order's, then other workers'", () => {
+test("grabOrder: a person's PRs first, then the workers' by their order's priority, then workers' PRs of an order not listed", () => {
   const lines = [
     { pr: "other", byWorker: true, emoji: "", readyAt: "2026-11-01T00:00:00.000Z" },
     { pr: "moon", byWorker: true, emoji: "🌙", readyAt: "2026-11-02T00:00:00.000Z" },
@@ -201,7 +201,17 @@ test("grabOrder: a person's PRs first, then the tractor order's, then the moon o
     { pr: "tractor-old", byWorker: true, emoji: "🚜", readyAt: "2026-11-03T00:00:00.000Z" },
     { pr: "folders", byWorker: true, emoji: "🗂️", readyAt: "2026-10-01T00:00:00.000Z" },
   ];
-  assert.deepEqual(grabOrder(lines).map(l => l.pr), ["human", "tractor-old", "tractor-new", "moon", "folders", "other"]);
+  const emojis = emojisByPriority([{ emoji: "🌙" }, { emoji: null }, { emoji: "🚜" }]);
+  assert.deepEqual(grabOrder(lines, emojis).map(l => l.pr), ["human", "moon", "tractor-old", "tractor-new", "folders", "other"]);
+});
+
+test("grabOrder: when the Greenhouse could not be read, the workers' PRs follow a person's, longest-waiting first", () => {
+  const lines = [
+    { pr: "moon", byWorker: true, emoji: "🌙", readyAt: "2026-11-02T00:00:00.000Z" },
+    { pr: "tractor", byWorker: true, emoji: "🚜", readyAt: "2026-11-01T00:00:00.000Z" },
+    { pr: "human", byWorker: false, emoji: "", readyAt: "2026-11-20T00:00:00.000Z" },
+  ];
+  assert.deepEqual(grabOrder(lines, emojisByPriority(undefined)).map(l => l.pr), ["human", "tractor", "moon"]);
 });
 
 test("grabOrder: a person's PRs come before a worker's, and within each the longest-waiting card first", () => {

@@ -15,6 +15,7 @@
 
 import { execFileSync } from "node:child_process";
 import { cardFacts, cardPrs, cardReviewers, isAssignee } from "./reviewed.mjs";
+import { greenhouseUrl } from "./greenhouse-worker.mjs";
 import { isMain } from "../../is-main.mjs";
 
 /**
@@ -29,21 +30,39 @@ export function grabbable(prs, assignees, me, known) {
     && !cardReviewers([p], assignees, known).length);
 }
 
-// The Greenhouse orders whose workers' PRs come first among the workers' PRs, by their emoji
-// (workerEmoji), in this order; the other workers' PRs follow.
-const WORKER_ORDERS = ["🚜", "🌙"];
+/** The emojis of the Greenhouse's orders in the order of the orders that it lists, from
+ * `orders` as GET /api/dashboard answers them: the open orders by priority, highest first, then the
+ * done ones. An order with no emoji is left out. */
+export const emojisByPriority = orders => (Array.isArray(orders) ? orders : []).map(o => o?.emoji).filter(Boolean);
+
+/** emojisByPriority of the Greenhouse's orders, or [] when the Greenhouse cannot be read, so that
+ * the list still shows, with the workers' PRs only by how long their cards have waited. The
+ * Greenhouse keeps its dashboard's answer for each change of its data, so this read costs it two
+ * rows when nothing changed. */
+export async function readOrderEmojis() {
+  const url = await greenhouseUrl();
+  if (!url) return [];
+  try {
+    const response = await fetch(url + "/api/dashboard", { signal: AbortSignal.timeout(20_000) });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return emojisByPriority((await response.json())?.orders);
+  } catch (error) {
+    console.warn(`could not read the Greenhouse's orders, so the workers' PRs are not sorted by priority: ${error.message}`);
+    return [];
+  }
+}
 
 /**
  * Sorts the lines of "Review up for grabs" in place and returns them: the PRs a person opened,
- * then the Greenhouse workers' PRs (byWorker) by their order's emoji as WORKER_ORDERS lists them,
- * then the other workers' PRs; within each, the card that has waited longest in Ready For Code
- * Review first.
+ * then the Greenhouse workers' PRs (byWorker) by their order's emoji in the order of `emojis`
+ * (emojisByPriority), then the workers' PRs whose emoji `emojis` lacks; within each, the card that
+ * has waited longest in Ready For Code Review first.
  */
-export function grabOrder(lines) {
+export function grabOrder(lines, emojis = []) {
   const rank = l => {
     if (!l.byWorker) return 0;
-    const k = WORKER_ORDERS.indexOf(l.emoji);
-    return k < 0 ? WORKER_ORDERS.length + 1 : k + 1;
+    const k = l.emoji ? emojis.indexOf(l.emoji) : -1;
+    return k < 0 ? emojis.length + 1 : k + 1;
   };
   return lines.sort((a, b) => (rank(a) - rank(b)) || a.readyAt.localeCompare(b.readyAt));
 }
@@ -52,7 +71,7 @@ export function grabOrder(lines) {
  * yt(path, params) calls the YouTrack REST API; board is a Kanban Board value ("Bloom 6.6"), or
  * null for every board; githubLogin and youtrackLogin are the developer's. Returns
  * [{ id, url, summary, state, pr, author, byWorker, emoji, additions, deletions, readyAt }], one
- * line per PR, in grabOrder.
+ * line per PR, in grabOrder by the priority of the Greenhouse's orders.
  */
 export async function upForGrabs(yt, board, githubLogin, youtrackLogin) {
   const me = githubLogin.toLowerCase();
@@ -71,7 +90,7 @@ export async function upForGrabs(yt, board, githubLogin, youtrackLogin) {
       out.push({ id, url: "https://issues.bloomlibrary.org/youtrack/issue/" + id, summary: p.title, state: f.state, pr: p.url, author: p.author, byWorker: p.byWorker, emoji: p.emoji, additions: p.additions, deletions: p.deletions, readyAt: f.readyAt || p.openedAt });
     }
   }
-  return grabOrder(out);
+  return grabOrder(out, await readOrderEmojis());
 }
 
 if (isMain(import.meta.url)) {
