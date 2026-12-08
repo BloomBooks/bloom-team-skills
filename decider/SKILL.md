@@ -73,6 +73,10 @@ A decider shown in a chat must have all four, and the check refuses one without 
     the action. "In D:\repo (branch X), move the uncommitted 4-line SAMPLE_TARGET fix in
     packages/sync-tool/src/import-sample.mjs to its own branch off develop and open a PR", where
     "Move it to its own branch" would leave that agent guessing.
+    An instruction never includes merging a PR that changes production code, nor releasing or
+    publishing it, because picking the option would read as permission for that merge. Write
+    "open a PR for your review" instead (see "A PR that changes production code merges only after
+    the developer's review" in `TEAM-AGENTS.md`).
 - **`leaveAsIs`**: for a question where doing nothing is a real choice, one line that says what
   then stays as it is. The form offers "Leave as is" only for a question that has it. When
   leaving it is what you recommend, say why in `leaveAsIsRecommended` and recommend no option.

@@ -152,6 +152,27 @@ the card **in the same step**. Otherwise a reviewer who follows an old card link
 PR nobody is updating. The procedure is in `youtrack-api`, "Guide a reviewer through a stack of
 PRs".
 
+## A PR that changes production code merges only after the developer's review
+
+Merging a PR puts its code in front of users, and in a library repo it also publishes a release
+(comical-js publishes to npm when a PR merges to `master`). So an agent never merges a PR that
+changes production code, in any repo, until the developer has had the chance to review it. Open
+the PR, give the developer its URL, and stop there. Many of the team's repos have no branch
+protection, so nothing else will stop the merge.
+
+An agent may merge a PR only in these cases:
+
+- **The developer asked for that merge in their own words**, naming the PR, or ran a merge skill
+  themselves, such as `merge-without-peer-review`.
+- **The PR changes only tests**, under the rule "The branch changes only tests" in "Never change
+  a test to make your product change pass" below. A Greenhouse worker merging a series of new
+  e2e tests is one example.
+
+Wording that the agent wrote itself is never permission to merge, even when the developer picked
+or approved it: a decider option, a plan or a summary that says "release it" or "merge it" is not
+enough. When work needs a new release of a library, the library's PR waits for the developer's
+review, and the PR that uses the library waits with it.
+
 ## A PR comes with a test of every behavior that a test can check
 
 Every behavior that a PR adds or changes gets an automated test in that same PR, wherever a test

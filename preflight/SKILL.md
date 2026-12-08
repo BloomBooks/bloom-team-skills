@@ -274,9 +274,11 @@ the threads for findings Devin now considers fixed, and add the "Consulted Devin
 
 Do not pause to ask "should I publish this?" for any of the above — publishing bot feedback and
 the Devin record to the PR is the point of the run. The authorization is **scoped to that list**.
-It does **not** extend to: marking the PR ready-for-review, requesting a teammate's review, or
-**replying to / dismissing a *human* comment you disagree with** — those still cross the autonomy
-line and go to the decision report.
+It does **not** extend to: marking the PR ready-for-review, requesting a teammate's review,
+**merging any PR**, or **replying to / dismissing a *human* comment you disagree with** — those
+still cross the autonomy line and go to the decision report. "Any PR" includes a PR that the run
+opens in another repo, such as a library change that this PR needs. That PR stays open for the
+developer's review, and the report names it.
 
 This is *intent* authorization for the agent; it is **not** harness permission. In **auto mode**
 the classifier can still **deny** these `gh` writes ("denied by the Claude Code auto mode
