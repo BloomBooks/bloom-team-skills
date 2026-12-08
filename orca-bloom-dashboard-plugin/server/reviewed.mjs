@@ -211,8 +211,8 @@ export function graphqlBatches(parts, ask = query => gh(["api", "graphql", "-f",
  *
  * GitHub's search has no "merged by", and the developer's own event feed leaves out merges, so
  * this reads every merged PR (well over a hundred a day) with only its merger's login. It asks for
- * each organization's merges one day at a time, all in one request, then asks again only for the
- * days that have more than a hundred.
+ * each organization's merges one day at a time, in as few requests as graphqlBatches allows, then
+ * asks again only for the days that have more than a hundred.
  */
 export function mergedByMe(githubLogin, from = historyStart(), ask = query => gh(["api", "graphql", "-f", "query=" + query])) {
   const me = githubLogin.toLowerCase();
@@ -221,8 +221,8 @@ export function mergedByMe(githubLogin, from = historyStart(), ask = query => gh
   let pending = ORGS.flatMap(org => days.map(day => ({ q: `is:pr is:merged org:${org} -author:${githubLogin} merged:${day}`, after: null })));
   const out = [];
   while (pending.length) {
-    const data = ask("{" + pending.map((p, n) => `s${n}: search(query: ${JSON.stringify(p.q)}, type: ISSUE, first: 100, after: ${JSON.stringify(p.after)}) {
-      pageInfo { hasNextPage endCursor } nodes { ... on PullRequest { url number repository { name owner { login } } mergedBy { login } } } }`).join("\n") + "}").data;
+    const data = graphqlBatches(pending.map((p, n) => `s${n}: search(query: ${JSON.stringify(p.q)}, type: ISSUE, first: 100, after: ${JSON.stringify(p.after)}) {
+      pageInfo { hasNextPage endCursor } nodes { ... on PullRequest { url number repository { name owner { login } } mergedBy { login } } } }`), ask);
     pending = pending.flatMap((p, n) => {
       const s = data[`s${n}`];
       for (const pr of s.nodes) {

@@ -235,6 +235,23 @@ test("mergedByMe: the developer's merges, from each organization's merged PRs on
   assert.deepEqual(asked.slice(1), [[`is:pr is:merged org:BloomBooks -author:hatton merged:${today} after "c1"`]]);
 });
 
+test("mergedByMe: when GitHub times out on a request, it asks again in halves instead of giving up", () => {
+  const today = new Date().toISOString().slice(0, 10);
+  const sizes = [], answered = [];
+  // GitHub times out on more than 2 searches in one request; every search finds one PR that hatton merged.
+  const ask = query => {
+    const aliases = query.match(/s\d+(?=: search)/g);
+    sizes.push(aliases.length);
+    if (aliases.length > 2) throw new Error("gh api graphql failed: gh: HTTP 502");
+    answered.push(aliases.length);
+    return { data: Object.fromEntries(aliases.map(a => [a, { nodes: [{ url: "u" + a, number: 1, repository: { name: "r", owner: { login: "o" } }, mergedBy: { login: "hatton" } }], pageInfo: { hasNextPage: false, endCursor: null } }])) };
+  };
+  const found = mergedByMe("hatton", today, ask);
+  assert.equal(sizes[0], 6, "the first request asks all six searches at once");
+  assert.deepEqual(answered, [2, 1, 2, 1], "it splits each half until GitHub answers");
+  assert.equal(found.length, 6, "every search's merge is found");
+});
+
 test("cardsUnderReview: a card in Ready For Code Review counts once the developer commented or reviewed, not for a merge alone", () => {
   const line = (id, said, state = "Ready For Code Review") => ({ id, state, said, pr: id + "-pr" });
   const cards = cardsUnderReview([
