@@ -1,8 +1,8 @@
 // Tests for the rules of "Back with you for review" in reviewed.mjs. Run: node --test "orca-bloom-dashboard-plugin/**/*.test.mjs"
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cardFollowUps, cardReviewers, cardsUnderReview, foundByBranch, graphqlBatches, isAssignee, mergedByMe, prFacts, workerOwner } from "./reviewed.mjs";
-import { grabbable } from "./up-for-grabs.mjs";
+import { cardFollowUps, cardPrs, cardReviewers, cardsUnderReview, foundByBranch, graphqlBatches, isAssignee, mergedByMe, prFacts, workerOwner } from "./reviewed.mjs";
+import { emojisByPriority, grabbable, grabOrder } from "./up-for-grabs.mjs";
 
 const ME = "johnthomson";
 // A prFacts record with the given differences: an open PR by hatton that nobody has commented on.
@@ -184,7 +184,39 @@ test("grabbable: not the developer's own card, nor a draft, nor a PR that asks a
   assert.deepEqual(grabs([pr(1, { people: {}, requested: [ME] })]), [], "it is on the developer's Yours to review");
 });
 
-test("graphqlBatches asks again in halves when GitHub times out, and gives up on any other error", () => {
+test("grabOrder: a person's PRs first, then the workers' by their order's priority, then workers' PRs of an order not listed", () => {
+  const lines = [
+    { pr: "other", byWorker: true, workstream: "", readyAt: "2026-11-01T00:00:00.000Z" },
+    { pr: "moon", byWorker: true, workstream: "🌙", readyAt: "2026-11-02T00:00:00.000Z" },
+    { pr: "tractor-new", byWorker: true, workstream: "🚜", readyAt: "2026-11-10T00:00:00.000Z" },
+    { pr: "human", byWorker: false, workstream: "", readyAt: "2026-11-20T00:00:00.000Z" },
+    { pr: "tractor-old", byWorker: true, workstream: "🚜", readyAt: "2026-11-03T00:00:00.000Z" },
+    { pr: "folders", byWorker: true, workstream: "🗂️", readyAt: "2026-10-01T00:00:00.000Z" },
+  ];
+  const emojis = emojisByPriority([{ emoji: "🌙" }, { emoji: null }, { emoji: "🚜" }]);
+  assert.deepEqual(grabOrder(lines, emojis).map(l => l.pr), ["human", "moon", "tractor-old", "tractor-new", "folders", "other"]);
+});
+
+test("grabOrder: when the Greenhouse could not be read, the workers' PRs follow a person's, longest-waiting first", () => {
+  const lines = [
+    { pr: "moon", byWorker: true, workstream: "🌙", readyAt: "2026-11-02T00:00:00.000Z" },
+    { pr: "tractor", byWorker: true, workstream: "🚜", readyAt: "2026-11-01T00:00:00.000Z" },
+    { pr: "human", byWorker: false, workstream: "", readyAt: "2026-11-20T00:00:00.000Z" },
+  ];
+  assert.deepEqual(grabOrder(lines, emojisByPriority(undefined)).map(l => l.pr), ["human", "tractor", "moon"]);
+});
+
+test("grabOrder: a person's PRs come before a worker's, and within each the longest-waiting card first", () => {
+  const lines = [
+    { pr: "worker-old", byWorker: true, readyAt: "2026-11-01T00:00:00.000Z" },
+    { pr: "human-new", byWorker: false, readyAt: "2026-11-20T00:00:00.000Z" },
+    { pr: "worker-new", byWorker: true, readyAt: "2026-11-15T00:00:00.000Z" },
+    { pr: "human-old", byWorker: false, readyAt: "2026-11-05T00:00:00.000Z" },
+  ];
+  assert.deepEqual(grabOrder(lines).map(l => l.pr), ["human-old", "human-new", "worker-old", "worker-new"]);
+});
+
+test("graphqlBatches asks again in halves when GitHub times out, and gives up on any other error", async () => {
   const parts = Array.from({ length: 30 }, (_, k) => `a${k}: x`);
   const sizes = [];
   // GitHub times out on more than 10 parts in one request.
@@ -194,13 +226,40 @@ test("graphqlBatches asks again in halves when GitHub times out, and gives up on
     if (aliases.length > 10) throw new Error("gh api graphql failed: gh: HTTP 502");
     return { data: Object.fromEntries(aliases.map(a => [a, a])) };
   };
-  const data = graphqlBatches(parts, ask);
+  const data = await graphqlBatches(parts, ask);
   assert.equal(Object.keys(data).length, 30);
   assert.deepEqual(sizes, [25, 13, 7, 6, 12, 6, 6, 5]);
-  assert.throws(() => graphqlBatches(parts, () => { throw new Error("gh api graphql failed: gh: HTTP 401"); }), /401/);
+  await assert.rejects(graphqlBatches(parts, () => { throw new Error("gh api graphql failed: gh: HTTP 401"); }), /401/);
 });
 
-test("mergedByMe: the developer's merges, from each organization's merged PRs one day at a time, asking again only for a day with more", () => {
+test("graphqlBatches sends its requests at once instead of one after another", async () => {
+  const parts = Array.from({ length: 30 }, (_, k) => `a${k}: x`);
+  let inFlight = 0, most = 0;
+  const ask = async query => {
+    inFlight++; most = Math.max(most, inFlight);
+    await new Promise(resolve => setTimeout(resolve, 5));
+    inFlight--;
+    return { data: Object.fromEntries(query.match(/a\d+/g).map(a => [a, a])) };
+  };
+  const data = await graphqlBatches(parts, ask, 10);
+  assert.equal(Object.keys(data).length, 30);
+  assert.equal(most, 3, "all three requests of ten were in flight together");
+});
+
+test("cardPrs asks GitHub about eight cards to a request", async () => {
+  const ids = Array.from({ length: 20 }, (_, k) => `BL-${k + 1}`);
+  const sizes = [];
+  const ask = query => {
+    const aliases = query.match(/c\d+(?=: search)/g);
+    sizes.push(aliases.length);
+    return { data: Object.fromEntries(aliases.map(a => [a, { nodes: [] }])) };
+  };
+  const byCard = await cardPrs(ids, ME, ask);
+  assert.deepEqual(sizes, [8, 8, 4]);
+  assert.deepEqual([...byCard.keys()], ids);
+});
+
+test("mergedByMe: the developer's merges, from each organization's merged PRs one day at a time, asking again only for a day with more", async () => {
   const today = new Date().toISOString().slice(0, 10);
   const pr = (org, n, by) => ({ url: `https://github.com/${org}/r/pull/${n}`, number: n, repository: { name: "r", owner: { login: org } }, mergedBy: by && { login: by } });
   const page = (nodes, next) => ({ nodes, pageInfo: { hasNextPage: !!next, endCursor: next || null } });
@@ -218,12 +277,29 @@ test("mergedByMe: the developer's merges, from each organization's merged PRs on
       return [alias, page([])];
     })) };
   };
-  assert.deepEqual(mergedByMe("hatton", today, ask).map(p => `${p.owner}/${p.repo}#${p.number}`), ["BloomBooks/r#1", "sillsdev/r#5", "BloomBooks/r#3"]);
-  // The day before `from`, `from` itself and the day after, for each organization, in one request.
-  assert.equal(asked[0].length, 6);
-  assert.ok(asked[0].every(q => q.includes("is:merged") && q.includes("-author:hatton") && q.endsWith("after null")));
+  assert.deepEqual((await mergedByMe("hatton", today, ask)).map(p => `${p.owner}/${p.repo}#${p.number}`), ["BloomBooks/r#1", "sillsdev/r#5", "BloomBooks/r#3"]);
+  // The day before `from`, `from` itself and the day after, for each organization, two to a request.
+  assert.deepEqual(asked.slice(0, 3).map(r => r.length), [2, 2, 2]);
+  assert.ok(asked.slice(0, 3).flat().every(q => q.includes("is:merged") && q.includes("-author:hatton") && q.endsWith("after null")));
   // Then only the day that had more.
-  assert.deepEqual(asked.slice(1), [[`is:pr is:merged org:BloomBooks -author:hatton merged:${today} after "c1"`]]);
+  assert.deepEqual(asked.slice(3), [[`is:pr is:merged org:BloomBooks -author:hatton merged:${today} after "c1"`]]);
+});
+
+test("mergedByMe: when GitHub times out on a request, it asks again in halves instead of giving up", async () => {
+  const today = new Date().toISOString().slice(0, 10);
+  const sizes = [], answered = [];
+  // GitHub times out on more than 1 search in one request; every search finds one PR that hatton merged.
+  const ask = query => {
+    const aliases = query.match(/s\d+(?=: search)/g);
+    sizes.push(aliases.length);
+    if (aliases.length > 1) throw new Error("gh api graphql failed: gh: HTTP 502");
+    answered.push(aliases.length);
+    return { data: Object.fromEntries(aliases.map(a => [a, { nodes: [{ url: "u" + a, number: 1, repository: { name: "r", owner: { login: "o" } }, mergedBy: { login: "hatton" } }], pageInfo: { hasNextPage: false, endCursor: null } }])) };
+  };
+  const found = await mergedByMe("hatton", today, ask);
+  assert.equal(sizes[0], 2, "the first request asks two searches");
+  assert.deepEqual(answered, [1, 1, 1, 1, 1, 1], "it splits each refused request until GitHub answers");
+  assert.equal(found.length, 6, "every search's merge is found");
 });
 
 test("cardsUnderReview: a card in Ready For Code Review counts once the developer commented or reviewed, not for a merge alone", () => {

@@ -339,9 +339,10 @@ function gather(full, after = false) {
     const tmp = dataFile(`gather-${process.pid}.json`);
     try {
       // In a process of its own: gather.mjs runs gh and git synchronously, which would hold up
-      // the hooks.
+      // the hooks. A full gather takes about a minute, mostly GitHub's searches; the limit leaves
+      // room for the days when GitHub answers slowly.
       const a = [path.join(serviceDir, "gather.mjs"), tmp, ...(board === null ? [] : [board || "all"]), ...(full ? [] : ["--core"])];
-      await execFileP(process.execPath, a, { windowsHide: true, maxBuffer: 16 << 20, timeout: 5 * 60_000 });
+      await execFileP(process.execPath, a, { windowsHide: true, maxBuffer: 16 << 20, timeout: 10 * 60_000 });
       const next = readJsonFile(tmp);
       if (!next) throw new Error("gather wrote nothing");
       const now = Date.now();

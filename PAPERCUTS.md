@@ -2,6 +2,12 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
 
 ---
 
+## 2026-12-07 — The preflight report lists decisions with no way to answer them
+
+- **Cut:** John opened the preflight report for PR 9082 and found its open decisions without controls, as `references/report-artifact.md` says it should be ("The page has nothing to fill in"). The decider form that preflight then ran was outside an Orca chat, so it opened as a separate browser page and printed nothing to the session; John answered in the chat instead.
+- **Idea:** Give the report the decider's controls (or embed the decider page in it), or put a prominent link from the report's decisions to the live form, so the page a developer opens is where they answer.
+- **Context:** BloomDesktop BL-17269, PR 9082; Claude Opus 5.5 following a prompt from John Thomson.
+
 ## 2026-12-07 — The Supabase CLI's default local ports fall inside a range that Windows reserves
 
 - **Cut:** On John's machine, `supabase start` could not bind its default ports 54321 (API) and 54322 (Postgres), because the TCP excluded port ranges that Hyper-V and WinNAT reserve (`netsh int ipv4 show excludedportrange protocol=tcp`) included 54255-54354. The Docker error names the port and does not say that Windows reserved it.

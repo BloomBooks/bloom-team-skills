@@ -15,6 +15,8 @@
 
 import { execFileSync } from "node:child_process";
 import { cardFacts, cardPrs, cardReviewers, isAssignee } from "./reviewed.mjs";
+import { greenhouseUrl } from "./greenhouse-worker.mjs";
+import { bareTitle } from "./row-facts.mjs";
 import { isMain } from "../../is-main.mjs";
 
 /**
@@ -29,11 +31,48 @@ export function grabbable(prs, assignees, me, known) {
     && !cardReviewers([p], assignees, known).length);
 }
 
+/** The emojis of the Greenhouse's orders in the order of the orders that it lists, from
+ * `orders` as GET /api/dashboard answers them: the open orders by priority, highest first, then the
+ * done ones. An order with no emoji is left out. */
+export const emojisByPriority = orders => (Array.isArray(orders) ? orders : []).map(o => o?.emoji).filter(Boolean);
+
+/** emojisByPriority of the Greenhouse's orders, or [] when the Greenhouse cannot be read, so that
+ * the list still shows, with the workers' PRs only by how long their cards have waited. The
+ * Greenhouse keeps its dashboard's answer for each change of its data, so this read costs it two
+ * rows when nothing changed. */
+export async function readOrderEmojis() {
+  const url = await greenhouseUrl();
+  if (!url) return [];
+  try {
+    const response = await fetch(url + "/api/dashboard", { signal: AbortSignal.timeout(20_000) });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return emojisByPriority((await response.json())?.orders);
+  } catch (error) {
+    console.warn(`could not read the Greenhouse's orders, so the workers' PRs are not sorted by priority: ${error.message}`);
+    return [];
+  }
+}
+
+/**
+ * Sorts the lines of "Review up for grabs" in place and returns them: the PRs a person opened,
+ * then the Greenhouse workers' PRs (byWorker) by their workstream's emoji in the order of `emojis`
+ * (emojisByPriority), then the workers' PRs whose emoji `emojis` lacks; within each, the card that
+ * has waited longest in Ready For Code Review first.
+ */
+export function grabOrder(lines, emojis = []) {
+  const rank = l => {
+    if (!l.byWorker) return 0;
+    const k = l.workstream ? emojis.indexOf(l.workstream) : -1;
+    return k < 0 ? emojis.length + 1 : k + 1;
+  };
+  return lines.sort((a, b) => (rank(a) - rank(b)) || a.readyAt.localeCompare(b.readyAt));
+}
+
 /**
  * yt(path, params) calls the YouTrack REST API; board is a Kanban Board value ("Bloom 6.6"), or
  * null for every board; githubLogin and youtrackLogin are the developer's. Returns
- * [{ id, url, summary, state, pr, author, additions, deletions, readyAt }], one line per PR, the
- * card that has waited longest in Ready For Code Review first.
+ * [{ id, url, summary, state, pr, author, byWorker, workstream, additions, deletions, readyAt }], one
+ * line per PR, in grabOrder by the priority of the Greenhouse's orders.
  */
 export async function upForGrabs(yt, board, githubLogin, youtrackLogin) {
   const me = githubLogin.toLowerCase();
@@ -41,16 +80,18 @@ export async function upForGrabs(yt, board, githubLogin, youtrackLogin) {
   const query = "project: BL State: {Ready For Code Review}" + (board ? ` {Kanban Board}: {${board}}` : "");
   const ids = (await yt("/issues", { query, fields: "idReadable", $top: "500" })).map(i => i.idReadable);
   const facts = new Map(await Promise.all(ids.map(async id => [id, await cardFacts(yt, id)])));
-  const byCard = cardPrs(ids, me);
+  const byCard = await cardPrs(ids, me);
   const out = [];
   for (const id of ids) {
     const f = facts.get(id);
     if (!f) throw new Error(`could not read ${id} from YouTrack`);
     for (const p of grabbable(byCard.get(id), f.assignees, me, known)) {
-      out.push({ id, url: "https://issues.bloomlibrary.org/youtrack/issue/" + id, summary: f.summary, state: f.state, pr: p.url, author: p.author, byWorker: p.byWorker, workstream: p.workstream, additions: p.additions, deletions: p.deletions, readyAt: f.readyAt || p.openedAt });
+      // The PR's own title, not the card's, so that a card with several PRs gets a different line
+      // for each; a worker's title loses its bee, and its workstream's emoji shows before it.
+      out.push({ id, url: "https://issues.bloomlibrary.org/youtrack/issue/" + id, summary: bareTitle(p.title), state: f.state, pr: p.url, author: p.author, byWorker: p.byWorker, workstream: p.workstream, additions: p.additions, deletions: p.deletions, readyAt: f.readyAt || p.openedAt });
     }
   }
-  return out.sort((a, b) => a.readyAt.localeCompare(b.readyAt));
+  return grabOrder(out, await readOrderEmojis());
 }
 
 if (isMain(import.meta.url)) {

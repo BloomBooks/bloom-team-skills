@@ -23,6 +23,7 @@
 // Run on its own to see both lists: node reviewed.mjs
 
 import { execFileSync } from "node:child_process";
+import { ghJson as gh } from "./gh.mjs";
 import { ORGS, bareTitle, orgsQuery, workstreamOf } from "./row-facts.mjs";
 import { historyStart } from "./history-days.mjs";
 import { isMain } from "../../is-main.mjs";
@@ -41,20 +42,6 @@ const login = u => (u?.login || "").toLowerCase();
  * owner's GitHub account, so the PR's author is a person; the bots/greenhouse-worker/SOUL.md of the
  * greenhouse repository has it start every PR title with "🐝 ". */
 export const byGreenhouseWorker = title => (title || "").startsWith("🐝");
-
-const GH_OPTIONS = { encoding: "utf8", maxBuffer: 64 << 20, stdio: ["ignore", "pipe", "pipe"], windowsHide: true };
-function gh(args) {
-  try {
-    return JSON.parse(execFileSync("gh", args, { encoding: "utf8", maxBuffer: 64 << 20, stdio: ["ignore", "pipe", "pipe"] }));
-  } catch (e) {
-    // GraphQL with a PR it cannot see exits non-zero but still prints the data it found.
-    const text = String(e.stdout || "");
-    // Anything else it prints, such as GitHub's refusal of a search, is the error, not the result.
-    const partial = text.includes("{") ? JSON.parse(text) : null;
-    if (partial?.data) return partial;
-    throw new Error(`gh ${args.slice(0, 2).join(" ")} failed: ` + String(e.stderr || e.message).split("\n")[0]);
-  }
-}
 
 // The GraphQL fields of a PR that prFacts reads. __typename tells a bot (Devin, Greptile, Copilot)
 // from a person; a person's name lets them be matched to a YouTrack user (isAssignee).
@@ -179,28 +166,32 @@ export async function cardFacts(yt, id) {
  * Every PR in the team's organizations whose title names one of `ids`, as prFacts records for
  * the developer me: Map id -> [records]. GitHub's search matches the id as a word of the title;
  * prFacts checks the branch too, so a record is kept only when its own cards include the id.
+ * ask(query) runs a GraphQL query, as for graphqlBatches.
  */
-export function cardPrs(ids, me) {
-  const data = graphqlBatches(ids.map((id, n) => `c${n}: search(query: ${JSON.stringify(`is:pr ${orgsQuery} ${id} in:title`)}, type: ISSUE, first: 50) { nodes { ... on PullRequest { ${PR_FIELDS} } } }`));
+export async function cardPrs(ids, me, ask = undefined) {
+  // A card's search with its PRs' comments and reviews takes GitHub about a second, and GitHub gives
+  // up on a request after ten, so a dozen to a request often fail and cost those ten seconds.
+  const data = await graphqlBatches(ids.map((id, n) => `c${n}: search(query: ${JSON.stringify(`is:pr ${orgsQuery} ${id} in:title`)}, type: ISSUE, first: 50) { nodes { ... on PullRequest { ${PR_FIELDS} } } }`), ask, 8);
   return new Map(ids.map((id, n) => [id, (data[`c${n}`]?.nodes || []).filter(p => p.url).map(p => prFacts(p, me)).filter(p => p.cards.includes(id))]));
 }
 
-// Runs GraphQL queries that are each "alias: field { ... }", 25 to a request, and returns
-// { alias: result }. GitHub answers 502 or 504 when a request takes it too long, which 25 card
-// searches with their PRs' comments and reviews can, so such a request is asked again in halves.
-export function graphqlBatches(parts, ask = query => gh(["api", "graphql", "-f", "query=" + query])) {
+// Runs GraphQL queries that are each "alias: field { ... }", `size` to a request, all requests at
+// once (gh.mjs limits how many run together), and resolves to { alias: result }. GitHub answers 502
+// or 504 when a request takes it too long, so such a request is asked again in halves.
+export async function graphqlBatches(parts, ask = query => gh(["api", "graphql", "-f", "query=" + query]), size = 25) {
   const data = {};
-  const run = batch => {
+  const run = async batch => {
     try {
-      Object.assign(data, ask("{" + batch.join("\n") + "}").data || {});
+      Object.assign(data, (await ask("{" + batch.join("\n") + "}")).data || {});
     } catch (e) {
       if (batch.length === 1 || !/HTTP 50[24]/.test(e.message)) throw e;
       const half = Math.ceil(batch.length / 2);
-      run(batch.slice(0, half));
-      run(batch.slice(half));
+      await Promise.all([run(batch.slice(0, half)), run(batch.slice(half))]);
     }
   };
-  for (let k = 0; k < parts.length; k += 25) run(parts.slice(k, k + 25));
+  const batches = [];
+  for (let k = 0; k < parts.length; k += size) batches.push(parts.slice(k, k + size));
+  await Promise.all(batches.map(run));
   return data;
 }
 
@@ -212,18 +203,20 @@ export function graphqlBatches(parts, ask = query => gh(["api", "graphql", "-f",
  *
  * GitHub's search has no "merged by", and the developer's own event feed leaves out merges, so
  * this reads every merged PR (well over a hundred a day) with only its merger's login. It asks for
- * each organization's merges one day at a time, all in one request, then asks again only for the
- * days that have more than a hundred.
+ * each organization's merges one day at a time, two days to a request, then asks again only for the
+ * days that have more than a hundred. A day's search of a hundred merged PRs takes GitHub two to
+ * three seconds, and GitHub gives up on a request after ten, so four or more to a request often
+ * fail and cost those ten seconds before graphqlBatches splits them.
  */
-export function mergedByMe(githubLogin, from = historyStart(), ask = query => gh(["api", "graphql", "-f", "query=" + query])) {
+export async function mergedByMe(githubLogin, from = historyStart(), ask = query => gh(["api", "graphql", "-f", "query=" + query])) {
   const me = githubLogin.toLowerCase();
   const days = [];
   for (let t = Date.parse(from) - 864e5; t <= Date.now() + 864e5; t += 864e5) days.push(new Date(t).toISOString().slice(0, 10));
   let pending = ORGS.flatMap(org => days.map(day => ({ q: `is:pr is:merged org:${org} -author:${githubLogin} merged:${day}`, after: null })));
   const out = [];
   while (pending.length) {
-    const data = ask("{" + pending.map((p, n) => `s${n}: search(query: ${JSON.stringify(p.q)}, type: ISSUE, first: 100, after: ${JSON.stringify(p.after)}) {
-      pageInfo { hasNextPage endCursor } nodes { ... on PullRequest { url number repository { name owner { login } } mergedBy { login } } } }`).join("\n") + "}").data;
+    const data = await graphqlBatches(pending.map((p, n) => `s${n}: search(query: ${JSON.stringify(p.q)}, type: ISSUE, first: 100, after: ${JSON.stringify(p.after)}) {
+      pageInfo { hasNextPage endCursor } nodes { ... on PullRequest { url number repository { name owner { login } } mergedBy { login } } } }`), ask, 2);
     pending = pending.flatMap((p, n) => {
       const s = data[`s${n}`];
       for (const pr of s.nodes) {
@@ -252,21 +245,24 @@ export async function reviewedCards(yt, githubLogin, youtrackLogin) {
 
   // PRs the developer reviewed or commented on that changed in the last FOLLOW_UP_DAYS, and the
   // ones they merged lately (mergedByMe).
-  const found = new Map(); // url -> { owner, repo, number }
-  for (const who of ["reviewed-by", "commenter"]) {
+  const search = async who => {
+    const items = [];
     for (let page = 1; ; page++) {
-      const r = gh(["api", "-X", "GET", "search/issues", "-f", `q=is:pr ${orgsQuery} ${who}:${githubLogin} -author:${githubLogin} updated:>=${day}`, "-f", "per_page=100", "-f", "page=" + page]);
-      for (const i of r.items) {
-        const [owner, repo] = i.repository_url.split("/").slice(-2);
-        found.set(i.html_url, { owner, repo, number: i.number });
-      }
-      if (r.items.length < 100) break;
+      const r = await gh(["api", "-X", "GET", "search/issues", "-f", `q=is:pr ${orgsQuery} ${who}:${githubLogin} -author:${githubLogin} updated:>=${day}`, "-f", "per_page=100", "-f", "page=" + page]);
+      items.push(...r.items);
+      if (r.items.length < 100) return items;
     }
+  };
+  const [reviewedBy, commenter, merged] = await Promise.all([search("reviewed-by"), search("commenter"), mergedByMe(githubLogin)]);
+  const found = new Map(); // url -> { owner, repo, number }
+  for (const i of [...reviewedBy, ...commenter]) {
+    const [owner, repo] = i.repository_url.split("/").slice(-2);
+    found.set(i.html_url, { owner, repo, number: i.number });
   }
-  for (const { url, ...pr } of mergedByMe(githubLogin)) found.set(url, pr);
+  for (const { url, ...pr } of merged) found.set(url, pr);
 
   const prs = [...found.values()];
-  const data = graphqlBatches(prs.map((p, n) => `p${n}: repository(owner: ${JSON.stringify(p.owner)}, name: ${JSON.stringify(p.repo)}) { pullRequest(number: ${p.number}) { ${prFields("comments { totalCount }")} } }`));
+  const data = await graphqlBatches(prs.map((p, n) => `p${n}: repository(owner: ${JSON.stringify(p.owner)}, name: ${JSON.stringify(p.repo)}) { pullRequest(number: ${p.number}) { ${prFields("comments { totalCount }")} } }`));
   const lines = prs.map((p, n) => data[`p${n}`]?.pullRequest).filter(Boolean).map(pr => prFacts(pr, me))
     .filter(l => l.author !== me && l.myActs.length);
 
@@ -324,18 +320,17 @@ export function foundByBranch(reviewed, id, known) {
  * deletions the lines it adds and removes, and commentedAt is the developer's latest comment on
  * any of the card's PRs.
  */
-export function backForReview(reviewed, githubLogin) {
+export async function backForReview(reviewed, githubLogin) {
   const me = githubLogin.toLowerCase();
   const cards = cardsUnderReview(reviewed);
   const ids = [...cards.keys()];
-  const byCard = cardPrs(ids, me);
-  const out = [];
-  ids.forEach(id => {
+  const byCard = await cardPrs(ids, me);
+  const perCard = await Promise.all(ids.map(async id => {
     const card = cards.get(id);
     const found = byCard.get(id);
     const missing = foundByBranch(reviewed, id, new Set(found.map(p => p.url)));
     if (missing.length) {
-      const more = graphqlBatches(missing.map((r, k) => {
+      const more = await graphqlBatches(missing.map((r, k) => {
         const [, owner, repo, number] = r.pr.match(/github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)/) || [];
         return `m${k}: repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(repo)}) { pullRequest(number: ${number}) { ${PR_FIELDS} } }`;
       }));
@@ -343,10 +338,10 @@ export function backForReview(reviewed, githubLogin) {
     }
     const prs = found.filter(p => p.cards.includes(id));
     const commentedAt = prs.flatMap(p => p.mine).sort().at(-1) || card.commentedAt;
-    for (const f of cardFollowUps(prs, me)) {
-      out.push({ id, url: card.url, summary: card.summary, state: card.state, pr: f.pr.url, author: f.pr.author, byWorker: f.pr.byWorker, workstream: f.pr.workstream, additions: f.pr.additions, deletions: f.pr.deletions, merged: f.pr.merged, commentedAt, followUp: f.followUp });
-    }
-  });
+    return cardFollowUps(prs, me).map(f =>
+      ({ id, url: card.url, summary: card.summary, state: card.state, pr: f.pr.url, author: f.pr.author, byWorker: f.pr.byWorker, workstream: f.pr.workstream, additions: f.pr.additions, deletions: f.pr.deletions, merged: f.pr.merged, commentedAt, followUp: f.followUp }));
+  }));
+  const out = perCard.flat();
   const rank = { responded: 0, new: 1, forgot: 2, merged: 2 };
   return out.sort((a, b) => (rank[a.followUp] ?? 3) - (rank[b.followUp] ?? 3) || b.commentedAt.localeCompare(a.commentedAt));
 }
@@ -394,5 +389,5 @@ if (isMain(import.meta.url)) {
   console.log("Reviewed:");
   for (const c of reviewed) console.log("  " + show(c));
   console.log("Back with you for review:");
-  for (const c of backForReview(reviewed, dev.github)) console.log("  " + show(c));
+  for (const c of await backForReview(reviewed, dev.github)) console.log("  " + show(c));
 }
