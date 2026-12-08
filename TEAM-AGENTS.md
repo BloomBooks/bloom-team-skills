@@ -226,14 +226,16 @@ suite, the first run included and not only a rerun:
 - **Give the run its own output folder**, outside the repo, named for the run (for Playwright,
   `--output "$TEMP/e2e-runs/<spec>-<n>"`). Most runners empty their default folder as they start,
   so a second run there deletes the first run's traces and screenshots.
-- **Keep the whole console output in a file** of the run's own (`> "<folder>/run.log" 2>&1`), not
-  only a `tail` of it: the line that says what went wrong is rarely the last one.
+- **Keep the whole console output in a file** beside the run's output folder, not in it
+  (`> "<folder>.log" 2>&1`), and not only a `tail` of it: the line that says what went wrong is
+  rarely the last one. A runner may empty its output folder as it starts (Playwright empties even
+  one named with `--output`), which deletes a log written there.
 - **Runs at the same time never share a log file.** Two test runs, or a test run and a developer's
   app, writing one log (Bloom's `%TEMP%\SIL\Bloom\Log.txt` is one) interleave or overwrite each
   other, and the log a failure carries is then some other process's. When a run's evidence names
   another worktree, another process or another time, it is not evidence of this failure: say so,
   and make the run keep its own.
-- **Keep the folders until the cause is known**, then delete them.
+- **Keep the folders and their logs until the cause is known**, then delete them.
 
 A failure without its evidence costs a rerun to understand, and a rerun that passes costs the bug.
 

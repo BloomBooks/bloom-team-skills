@@ -14,12 +14,6 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
 - **Idea:** A line in `windows-agent-gotchas`: when a local server cannot bind a port, check the excluded ranges first. For Supabase, move the ports in `supabase/config.toml` (bloom-accounts uses 553xx), and write the chosen ports where every agent and script reads them.
 - **Context:** bloom-accounts, first local Supabase stack; a subagent of Claude Fable 5.2 following a prompt from Hatton. The Vitest entry of 2026-10-17 below is the same cause on another port.
 
-## 2026-12-07 — The team rule puts a test run's log inside the folder Playwright empties
-
-- **Cut:** TEAM-AGENTS.md "Every test run keeps the evidence of its failures" says to keep the console output in `<folder>/run.log`, where `<folder>` is the run's own `--output` folder. Playwright empties `--output` as it starts, so it deleted that `run.log` part way through the run, and the failing test's `trace.zip` that was left would not unzip. The run's error message was lost.
-- **Idea:** Have the rule say to put the log beside the folder (`<folder>.log`), not inside it.
-- **Context:** BloomDesktop BL-17269, running `tables-core.spec.ts`; Claude Opus 5.5 following a prompt from John Thomson.
-
 ## 2026-12-07 — Two preflight reports whose names differ only in case show as an uncommitted change forever on Windows
 
 - **Cut:** `dev-process-artifacts` tracks both `deciders/BloomDesktop-BL-16822-inline-4-interactions.html` and `deciders/bloomdesktop-bl-16822-inline-4-interactions.html`. A Windows checkout can hold only one of them, so `git status` always shows the other as modified, with a diff of over 200 lines. It reads as someone's unpublished rewrite of a report, and a session spent a decider question on whether to publish or discard it.
