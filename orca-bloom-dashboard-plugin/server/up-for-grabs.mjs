@@ -50,7 +50,7 @@ export async function upForGrabs(yt, board, githubLogin, youtrackLogin) {
   const query = "project: BL State: {Ready For Code Review}" + (board ? ` {Kanban Board}: {${board}}` : "");
   const ids = (await yt("/issues", { query, fields: "idReadable", $top: "500" })).map(i => i.idReadable);
   const facts = new Map(await Promise.all(ids.map(async id => [id, await cardFacts(yt, id)])));
-  const byCard = cardPrs(ids, me);
+  const byCard = await cardPrs(ids, me);
   const out = [];
   for (const id of ids) {
     const f = facts.get(id);

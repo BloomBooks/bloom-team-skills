@@ -39,6 +39,7 @@
 // Run on its own to see the days: node standup.mjs
 
 import { execFileSync } from "node:child_process";
+import { ghJson as gh } from "./gh.mjs";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -73,18 +74,6 @@ const DASHBOARD_PROMPT = /^\s*(open the dashboard\b|\/dashboard\b)/i;
 const UNCOMMITTED = "Changes not committed yet";
 const PROMPTED = "Sessions with Claude Code";
 
-function gh(args) {
-  try {
-    return JSON.parse(execFileSync("gh", args, { encoding: "utf8", maxBuffer: 64 << 20, stdio: ["ignore", "pipe", "pipe"] }));
-  } catch (e) {
-    // GraphQL with a PR it cannot see exits non-zero but still prints the data it found.
-    const text = String(e.stdout || "");
-    // Anything else it prints, such as GitHub's refusal of a search, is the error, not the result.
-    const partial = text.includes("{") ? JSON.parse(text) : null;
-    if (partial?.data) return partial;
-    throw new Error(`gh ${args.slice(0, 2).join(" ")} failed: ` + String(e.stderr || e.message).split("\n")[0]);
-  }
-}
 function git(dir, ...args) {
   try { return execFileSync("git", ["-C", dir, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 << 20 }).trim(); }
   catch { return ""; }
@@ -159,7 +148,7 @@ export async function standupDays({ yt, githubLogin, youtrackLogin, gitName, wor
   // ---- the developer's PRs: ready for review, merged, and their commits
   const found = new Map();
   for (let page = 1; ; page++) {
-    const r = gh(["api", "-X", "GET", "search/issues", "-f", `q=is:pr ${orgsQuery} author:${githubLogin} updated:>=${sinceDay}`, "-f", "per_page=100", "-f", "page=" + page]);
+    const r = await gh(["api", "-X", "GET", "search/issues", "-f", `q=is:pr ${orgsQuery} author:${githubLogin} updated:>=${sinceDay}`, "-f", "per_page=100", "-f", "page=" + page]);
     for (const i of r.items) {
       const [owner, repo] = i.repository_url.split("/").slice(-2);
       found.set(i.html_url, { owner, repo, number: i.number });
@@ -167,13 +156,18 @@ export async function standupDays({ yt, githubLogin, youtrackLogin, gitName, wor
     if (r.items.length < 100) break;
   }
   const prs = [...found.entries()];
-  for (let k = 0; k < prs.length; k += 25) {
-    const batch = prs.slice(k, k + 25);
+  const batches = [];
+  for (let k = 0; k < prs.length; k += 25) batches.push(prs.slice(k, k + 25));
+  // All the batches at once (gh.mjs limits how many run together), then each in order.
+  const answers = await Promise.all(batches.map(async batch => {
     const query = "{" + batch.map(([, p], n) => `p${n}: repository(owner: ${JSON.stringify(p.owner)}, name: ${JSON.stringify(p.repo)}) {
       pullRequest(number: ${p.number}) { title headRefName createdAt isDraft mergedAt
         timelineItems(itemTypes: [READY_FOR_REVIEW_EVENT, CONVERT_TO_DRAFT_EVENT], last: 50) { nodes { __typename ... on ReadyForReviewEvent { createdAt } ... on ConvertToDraftEvent { createdAt } } }
         commits(last: 100) { nodes { commit { oid authoredDate author { user { login } } } } } } }`).join("\n") + "}";
-    const data = gh(["api", "graphql", "-f", "query=" + query]).data || {};
+    return (await gh(["api", "graphql", "-f", "query=" + query])).data || {};
+  }));
+  batches.forEach((batch, b) => {
+    const data = answers[b];
     batch.forEach(([url, p], n) => {
       const pr = data[`p${n}`]?.pullRequest;
       if (!pr) return;
@@ -191,7 +185,7 @@ export async function standupDays({ yt, githubLogin, youtrackLogin, gitName, wor
         }
       }
     });
-  }
+  });
 
   // ---- checkouts: a card's worktree, or a repo's own checkout
   const places = [

@@ -8,11 +8,11 @@
 // board: a YouTrack "Kanban Board" value such as "Bloom 6.6" (or just "6.6"); only cards on that
 // board are kept, and worktrees and PRs whose card is not on it are dropped. "all" keeps every
 // board. With no board, the current version's board is used (see currentVersionBoard).
-import { execFile, execFileSync } from "node:child_process";
-import { promisify } from "node:util";
+import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { developer } from "../../developer.mjs";
 import { callService } from "../../bloom-services/sources.mjs";
+import { ghText } from "./gh.mjs";
 import { reviewedCards, backForReview as cardsBackForReview } from "./reviewed.mjs";
 import { reviewRequests as requestsFor } from "./review-requests.mjs";
 import { upForGrabs as grabsOnBoard } from "./up-for-grabs.mjs";
@@ -129,23 +129,23 @@ const PR_FIELDS = "number,url,title,headRefName,baseRefName,isDraft,mergeable,re
 async function openPrs(repo, branches = []) {
   // A failed list is an error, never an empty one: the server would report every PR in the repo
   // as merged or closed. Failing keeps the last facts, and the server reports the error once.
-  const list = args => {
-    const text = run("gh", ["pr", "list", "-R", repo, "--state", "open", ...args]);
+  const list = async args => {
+    const text = await ghText(["pr", "list", "-R", repo, "--state", "open", ...args]).catch(() => null);
     if (text == null) throw new Error(`gh pr list failed for ${repo}; is gh signed in and GitHub reachable?`);
     return JSON.parse(text);
   };
-  const raw = list(["--author", "@me", "--limit", "100", "--json", PR_FIELDS]);
   const wanted = new Set(branches.filter(Boolean));
-  if (wanted.size) {
-    // Every open PR, but only the fields that pick the taken-over ones; those few are read in full.
-    const mine = new Set(raw.map(p => p.number));
-    for (const p of list(["--limit", "500", "--json", "number,headRefName"])) {
-      if (mine.has(p.number) || !wanted.has(p.headRefName)) continue;
-      const text = run("gh", ["pr", "view", String(p.number), "-R", repo, "--json", PR_FIELDS]);
-      if (text == null) throw new Error(`gh pr view ${p.number} failed for ${repo}; is gh signed in and GitHub reachable?`);
-      raw.push(JSON.parse(text));
-    }
-  }
+  // Every open PR, but only the fields that pick the taken-over ones; those few are read in full.
+  const [raw, everyone] = await Promise.all([
+    list(["--author", "@me", "--limit", "100", "--json", PR_FIELDS]),
+    wanted.size ? list(["--limit", "500", "--json", "number,headRefName"]) : [],
+  ]);
+  const mine = new Set(raw.map(p => p.number));
+  raw.push(...await Promise.all(everyone.filter(p => !mine.has(p.number) && wanted.has(p.headRefName)).map(async p => {
+    const text = await ghText(["pr", "view", String(p.number), "-R", repo, "--json", PR_FIELDS]).catch(() => null);
+    if (text == null) throw new Error(`gh pr view ${p.number} failed for ${repo}; is gh signed in and GitHub reachable?`);
+    return JSON.parse(text);
+  })));
   const prs = raw.map(({ statusCheckRollup, body, ...p }) => ({
     ...p, repo,
     reviewRequests: p.reviewRequests.map(r => r.login), checks: checksState(statusCheckRollup),
@@ -166,8 +166,8 @@ async function openPrs(repo, branches = []) {
  * each card the PR is for. The rows use them to count the sequence's merged PRs, and to show the
  * sequence while no PR of it is open. Throws when GitHub cannot be read.
  */
-function mergedSequencePrs(repo) {
-  const text = run("gh", ["pr", "list", "-R", repo, "--state", "merged", "--author", "@me", "--limit", "50", "--json", "number,url,title,headRefName,baseRefName,mergedAt,additions,deletions"]);
+async function mergedSequencePrs(repo) {
+  const text = await ghText(["pr", "list", "-R", repo, "--state", "merged", "--author", "@me", "--limit", "50", "--json", "number,url,title,headRefName,baseRefName,mergedAt,additions,deletions"]).catch(() => null);
   if (text == null) throw new Error(`gh pr list --state merged failed for ${repo}; is gh signed in and GitHub reachable?`);
   return JSON.parse(text).filter(p => sequencePosition(p.title))
     .flatMap(p => cardsOf(p.headRefName, p.title).map(card => ({ ...p, repo, card })));
@@ -188,8 +188,9 @@ export async function gatherCard(id, repos) {
     .filter(w => !w.isArchived)
     .map(w => (w.branch || "").replace("refs/heads/", ""))
     .filter(b => cardOf(b, "") === id);
-  const prs = (await Promise.all(repos.map(r => openPrs(r, branches)))).flat().filter(p => p.card === id);
-  const merged = repos.flatMap(mergedSequencePrs).filter(p => p.card === id);
+  const [open, mergedLists] = await Promise.all([Promise.all(repos.map(r => openPrs(r, branches))), Promise.all(repos.map(mergedSequencePrs))]);
+  const prs = open.flat().filter(p => p.card === id);
+  const merged = mergedLists.flat().filter(p => p.card === id);
   return { card, prs, merged, repos };
 }
 
@@ -278,25 +279,34 @@ export async function gather({ board: boardArg = null, core = false } = {}) {
   const repos = new Set(worktrees.map(w => w.repo).filter(r => r?.startsWith("github:")).map(r => r.slice(7)));
   repos.add("bloombooks/bloomdesktop");
   const branchesIn = repo => worktrees.filter(w => w.repo === "github:" + repo).flatMap(w => [w.branch, w.upstreamBranch]);
-  const prs = (await Promise.all([...repos].map(r => openPrs(r, branchesIn(r))))).flat();
-  const mergedPrs = [...repos].flatMap(mergedSequencePrs);
+  // The reads below don't depend on each other (but for standup, on reviewed), so they run at once;
+  // gh.mjs limits how many gh processes run together.
+  const prsRead = Promise.all([
+    Promise.all([...repos].map(r => openPrs(r, branchesIn(r)))),
+    Promise.all([...repos].map(mergedSequencePrs)),
+  ]);
 
-  // The open PRs that ask the developer for a review, from every board and repo
-  // (review-requests.mjs). null when GitHub would not give them, so the page keeps no stale list.
   // unavailable says, for each list that could not be read in full, why, so that the page says so
   // instead of looking empty: { reviewRequests, readyColumn, backForReview, upForGrabs, standup, staleWorktrees }.
   const unavailable = {};
   const cannot = (key, what, e) => { unavailable[key] = unreadableReason(e); console.warn(`could not ${what}: ${unavailable[key]}`); };
+
+  // The open PRs that ask the developer for a review, from every board and repo
+  // (review-requests.mjs). null when GitHub would not give them, so the page keeps no stale list.
   let reviewRequests = null;
-  try { reviewRequests = requestsFor(dev.github); }
-  catch (e) { cannot("reviewRequests", "list the review requests", e); }
+  const readRequests = async () => {
+    try { reviewRequests = await requestsFor(dev.github); }
+    catch (e) { cannot("reviewRequests", "list the review requests", e); }
+  };
 
   // The Ready For Work column of the board, or of every board that holds one of the developer's
   // cards, in the board's order (readyColumns); "Yours to start" and "Work up for grabs" come from
   // it. null when YouTrack would not give it.
   let readyColumn = null;
-  try { readyColumn = await readyColumns(board ? [board] : boards.map(b => b.name)); }
-  catch (e) { cannot("readyColumn", "read the Ready For Work column", e); }
+  const readReadyColumn = async () => {
+    try { readyColumn = await readyColumns(board ? [board] : boards.map(b => b.name)); }
+    catch (e) { cannot("readyColumn", "read the Ready For Work column", e); }
+  };
 
   // board is null when every board was kept; boardActivity is set only when the board was chosen
   // by currentVersionBoard.
@@ -304,37 +314,50 @@ export async function gather({ board: boardArg = null, core = false } = {}) {
   // those, the cards in Ready For Code Review that need the developer, judged from all of each card's
   // PRs: backForReview. null when GitHub or YouTrack would not give them, so the page keeps no stale
   // list and the rest of the gather still counts.
-  let reviewed = null;
-  // History's Reviewed lines come from the same list, so without it History is not whole either.
-  if (!core) try { reviewed = await reviewedCards(yt, dev.github, dev.youtrack.login); }
-  catch (e) { cannot("backForReview", "list reviewed cards", e); unavailable.standup = unavailable.backForReview; }
-  let backForReview = null;
-  if (reviewed) {
-    try { backForReview = cardsBackForReview(reviewed, dev.github); }
-    catch (e) { cannot("backForReview", "judge the reviewed cards' PRs", e); }
-  }
+  // What the developer did on their most recent working days, from every board (standup.mjs);
+  // null in the same way. History's Reviewed lines come from reviewed, so without it History is not
+  // whole either.
+  let reviewed = null, backForReview = null, standup = null;
+  const readReviewed = async () => {
+    try { reviewed = await reviewedCards(yt, dev.github, dev.youtrack.login); }
+    catch (e) { cannot("backForReview", "list reviewed cards", e); unavailable.standup = unavailable.backForReview; }
+    await Promise.all([
+      (async () => {
+        if (!reviewed) return;
+        try { backForReview = await cardsBackForReview(reviewed, dev.github); }
+        catch (e) { cannot("backForReview", "judge the reviewed cards' PRs", e); }
+      })(),
+      (async () => {
+        try {
+          standup = await standupDays({ yt, githubLogin: dev.github, youtrackLogin: dev.youtrack.login, gitName: dev.git, worktrees, repos: teamRepos((await orca("repo", "list")).repos), reviewed: reviewed || [] });
+        } catch (e) { cannot("standup", "list the standup days", e); }
+      })(),
+    ]);
+  };
   // The PRs of cards in Ready For Code Review on the board that nobody reviews yet (up-for-grabs.mjs);
   // null in the same way.
   let upForGrabs = null;
-  if (!core) try { upForGrabs = await grabsOnBoard(yt, board, dev.github, dev.youtrack.login); }
-  catch (e) { cannot("upForGrabs", "list the cards up for grabs", e); }
-  // What the developer did on their most recent working days, from every board (standup.mjs);
-  // null in the same way.
-  let standup = null;
-  if (!core) try {
-    standup = await standupDays({ yt, githubLogin: dev.github, youtrackLogin: dev.youtrack.login, gitName: dev.git, worktrees, repos: teamRepos((await orca("repo", "list")).repos), reviewed: reviewed || [] });
-  } catch (e) { cannot("standup", "list the standup days", e); }
+  const readUpForGrabs = async () => {
+    try { upForGrabs = await grabsOnBoard(yt, board, dev.github, dev.youtrack.login); }
+    catch (e) { cannot("upForGrabs", "list the cards up for grabs", e); }
+  };
 
   // The worktrees whose card is resolved, from every board, with the signs of work left in each
   // (stale-worktrees.mjs); the page's last section offers to remove them. null when GitHub would not
   // say, so the page offers none on facts it could not check.
   let staleWorktrees = null;
-  if (!core) try { staleWorktrees = await listStaleWorktrees(); }
-  catch (e) { cannot("staleWorktrees", "list the worktrees of resolved cards", e); }
+  const readStaleWorktrees = async () => {
+    try { staleWorktrees = await listStaleWorktrees(); }
+    catch (e) { cannot("staleWorktrees", "list the worktrees of resolved cards", e); }
+  };
+
+  // One Promise.all with prsRead in it, so that a failed PR read is handled at once and fails the gather.
+  const [[openLists, mergedLists]] = await Promise.all([prsRead, readRequests(), readReadyColumn(), ...(core ? [] : [readReviewed(), readUpForGrabs(), readStaleWorktrees()])]);
+  const prs = openLists.flat();
+  const mergedPrs = mergedLists.flat();
 
   async function listStaleWorktrees() {
-    const execFileP = promisify(execFile);
-    const ghJson = async args => JSON.parse((await execFileP("gh", args, { maxBuffer: 64 << 20, windowsHide: true })).stdout);
+    const ghJson = async args => JSON.parse(await ghText(args));
     const resolved = new Map(cards.filter(c => c.resolved).map(c => [c.id, c]));
     const stale = worktrees.filter(w => resolved.has(w.card) && !w.main);
     const repoOf = w => w.repo?.startsWith("github:") ? w.repo.slice(7) : null;

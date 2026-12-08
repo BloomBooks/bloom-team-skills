@@ -5,7 +5,7 @@
 //
 // Run on its own to see the list: node review-requests.mjs
 
-import { execFileSync } from "node:child_process";
+import { ghJson } from "./gh.mjs";
 import { cardOf, orgsQuery } from "./row-facts.mjs";
 import { byGreenhouseWorker, graphqlBatches } from "./reviewed.mjs";
 import { isMain } from "../../is-main.mjs";
@@ -16,13 +16,11 @@ import { isMain } from "../../is-main.mjs";
  * (additions and deletions, null when GitHub did not give them) and whether the developer added
  * the request themselves (claimed). Throws when gh cannot search.
  */
-export function reviewRequests(githubLogin) {
+export async function reviewRequests(githubLogin) {
   const q = `is:pr is:open ${orgsQuery} user-review-requested:${githubLogin}`;
-  const out = execFileSync("gh", ["api", "-X", "GET", "search/issues", "-f", "q=" + q, "-f", "per_page=100"],
-    { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 16 << 20, windowsHide: true });
-  const lines = requestLines(JSON.parse(out).items);
+  const lines = requestLines((await ghJson(["api", "-X", "GET", "search/issues", "-f", "q=" + q, "-f", "per_page=100"])).items);
   // GitHub's search gives neither the line counts nor who asked, so they come from GraphQL.
-  const more = graphqlBatches(lines.map((l, k) => {
+  const more = await graphqlBatches(lines.map((l, k) => {
     const [, owner, repo, number] = l.pr.match(/github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)/) || [];
     return `p${k}: repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(repo)}) { pullRequest(number: ${number}) { additions deletions
       timelineItems(itemTypes: [REVIEW_REQUESTED_EVENT], last: 50) { nodes { ... on ReviewRequestedEvent { actor { login } requestedReviewer { ... on User { login } } } } } } }`;
@@ -65,5 +63,5 @@ export function requestLines(items) {
 if (isMain(import.meta.url)) {
   const { developer } = await import("../../developer.mjs");
   const dev = await developer();
-  for (const l of reviewRequests(dev.github)) console.log(`${l.id.padEnd(22)} ${l.author.padEnd(16)} ${l.pr}  ${l.summary}`);
+  for (const l of await reviewRequests(dev.github)) console.log(`${l.id.padEnd(22)} ${l.author.padEnd(16)} ${l.pr}  ${l.summary}`);
 }
