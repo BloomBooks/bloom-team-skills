@@ -42,7 +42,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { ORGS, orgsQuery } from "./row-facts.mjs";
+import { ORGS, bareTitle, orgsQuery, workstreamOf } from "./row-facts.mjs";
 import { dayOf, historyStart } from "./history-days.mjs";
 import { mayHoldPrompt, promptText, typedPrompt } from "./transcripts.mjs";
 import { isMain } from "../../is-main.mjs";
@@ -147,7 +147,7 @@ export async function standupDays({ yt, githubLogin, youtrackLogin, gitName, wor
   const sinceIso = new Date(since).toISOString();
   const sinceDay = sinceIso.slice(0, 10);
   const me = githubLogin.toLowerCase();
-  // { kind, id, pr, at, title, needsOwnCard, fromCommit }
+  // { kind, id, pr, at, title, workstream, needsOwnCard, fromCommit }
   const events = [];
   // What a repo line links to.
   const repoUrl = new Map(repos.map(r => [r.name, `https://github.com/${r.slug}/commits?author=${githubLogin}`]));
@@ -182,12 +182,13 @@ export async function standupDays({ yt, githubLogin, youtrackLogin, gitName, wor
       const keys = ids.length ? ids : [`${p.repo}#${p.number}`];
       const byBot = pr.headRefName.startsWith("bot/");
       const readyAt = readyTimes(pr);
+      const workstream = workstreamOf(pr.title);
       for (const c of pr.commits.nodes) counted.add(c.commit.oid);
       for (const id of keys) {
-        for (const at of readyAt) events.push({ kind: "finished", id, pr: url, at, title: pr.title, needsOwnCard: ids.length > 0 });
-        if (pr.mergedAt) events.push({ kind: "finished", id, pr: url, at: pr.mergedAt, title: pr.title, needsOwnCard: ids.length > 0, act: { act: "merged" } });
+        for (const at of readyAt) events.push({ kind: "finished", id, pr: url, at, title: pr.title, workstream, needsOwnCard: ids.length > 0 });
+        if (pr.mergedAt) events.push({ kind: "finished", id, pr: url, at: pr.mergedAt, title: pr.title, workstream, needsOwnCard: ids.length > 0, act: { act: "merged" } });
         for (const c of pr.commits.nodes) {
-          if ((c.commit.author?.user?.login || "").toLowerCase() === me) events.push({ kind: "worked", id, pr: url, at: c.commit.authoredDate, title: pr.title, needsOwnCard: byBot && ids.length > 0, fromCommit: true });
+          if ((c.commit.author?.user?.login || "").toLowerCase() === me) events.push({ kind: "worked", id, pr: url, at: c.commit.authoredDate, title: pr.title, workstream, needsOwnCard: byBot && ids.length > 0, fromCommit: true });
         }
       }
     });
@@ -281,7 +282,7 @@ export async function standupDays({ yt, githubLogin, youtrackLogin, gitName, wor
   // ---- comments and reviews on other people's PRs
   for (const r of reviewed) {
     const who = { author: r.author, owner: r.owner, byWorker: r.byWorker, mergedByOther: r.mergedByOther };
-    for (const a of r.acts) events.push({ kind: "reviewed", id: r.id, pr: r.pr, at: a.at, title: r.summary, act: a, who });
+    for (const a of r.acts) events.push({ kind: "reviewed", id: r.id, pr: r.pr, at: a.at, title: r.summary, workstream: r.workstream, act: a, who });
   }
 
   // ---- the cards' titles and States, and whether each is or was the developer's
@@ -314,6 +315,7 @@ export async function standupDays({ yt, githubLogin, youtrackLogin, gitName, wor
     if (e.act) was.acts.push(e.act);
     if (e.at > was.at) was.at = e.at;
     if (!was.pr && e.pr) was.pr = e.pr;
+    if (!was.workstream && e.workstream) was.workstream = e.workstream;
     // A repo line says what a commit says, if any commit that day has a message.
     if (e.fromCommit && !was.fromCommit) { was.title = e.title; was.fromCommit = true; }
     else if (e.fromCommit && e.at >= was.at && e.title) was.title = e.title;
@@ -323,7 +325,7 @@ export async function standupDays({ yt, githubLogin, youtrackLogin, gitName, wor
     const i = card ? issues.get(e.id) : null;
     return {
       id: e.id, url: card ? CARD_URL(e.id) : (e.pr || repoUrl.get(e.id) || ""),
-      summary: i?.summary || e.title || e.id,
+      summary: i?.summary || bareTitle(e.title) || e.id, workstream: e.workstream || "",
       state: card ? i?.customFields?.find(c => c.name === "State")?.value?.name ?? "" : "",
       pr: e.pr, prState: e.pr ? prState.get(e.pr) || "open" : "", at: new Date(e.at).toISOString(),
       beforeStandup: e.early, did: didOf(e.acts), ...(e.who || {}),

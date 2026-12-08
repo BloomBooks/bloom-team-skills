@@ -23,7 +23,7 @@
 // Run on its own to see both lists: node reviewed.mjs
 
 import { execFileSync } from "node:child_process";
-import { ORGS, orgsQuery } from "./row-facts.mjs";
+import { ORGS, bareTitle, orgsQuery, workstreamOf } from "./row-facts.mjs";
 import { historyStart } from "./history-days.mjs";
 import { isMain } from "../../is-main.mjs";
 
@@ -88,7 +88,8 @@ export function workerOwner(comments) {
  * and reviews (mine), what the developer did (myActs: their acts, plus "merged" when they merged
  * someone else's PR), the time of the author's latest comment, review or commit (authorAt), the
  * logins asked to review it, the lines it adds and removes (null when GitHub did not give them),
- * and the person whose Greenhouse worker opened it (owner, or "").
+ * the person whose Greenhouse worker opened it (owner, or ""), and its workstream's emoji
+ * (workstreamOf).
  */
 export function prFacts(pr, me) {
   const author = login(pr.author);
@@ -121,7 +122,7 @@ export function prFacts(pr, me) {
     ...pr.commits.nodes.map(c => c.commit.committedDate),
   ].map(t => new Date(t).toISOString()).sort();
   return {
-    url: pr.url, repo: pr.repository?.name || "", number: pr.number, title: pr.title,
+    url: pr.url, repo: pr.repository?.name || "", number: pr.number, title: pr.title, workstream: workstreamOf(pr.title),
     cards: [...new Set((pr.title.match(CARDS) || pr.headRefName.match(CARDS) || []).map(c => c.toUpperCase()))],
     author, byWorker, draft: !!pr.isDraft, merged: !!pr.merged, closed: !!pr.closed,
     owner: byWorker ? workerOwner(pr.comments.nodes) : "",
@@ -278,17 +279,17 @@ export async function reviewedCards(yt, githubLogin, youtrackLogin) {
   const last = l => l.myActs.at(-1).at;
   const recent = l => Date.parse(last(l)) >= since;
   const line = (l, more) => ({
-    pr: l.url, merged: l.merged, commentedAt: last(l), acts: l.myActs, said: l.mine.length > 0, author: l.author, owner: l.owner, byWorker: l.byWorker,
+    pr: l.url, merged: l.merged, commentedAt: last(l), acts: l.myActs, said: l.mine.length > 0, author: l.author, owner: l.owner, byWorker: l.byWorker, workstream: l.workstream,
     mergedByOther: l.merged && l.mergedBy !== me ? l.mergedByName : "", ...more,
   });
   for (const l of lines) {
-    if (!l.cards.length) { if (recent(l)) out.push(line(l, { id: `${l.repo}#${l.number}`, url: l.url, summary: l.title, state: "" })); continue; }
+    if (!l.cards.length) { if (recent(l)) out.push(line(l, { id: `${l.repo}#${l.number}`, url: l.url, summary: bareTitle(l.title), state: "" })); continue; }
     for (const id of l.cards) {
       const f = facts.get(id);
       if (isAssignee(me, l.people[me]?.name || (l.mergedBy === me ? l.mergedByName : ""), f?.assignees || [], known)) continue;
       const state = f?.state ?? "";
       if (!recent(l) && state !== READY_FOR_REVIEW) continue;
-      out.push(line(l, { id, url: "https://issues.bloomlibrary.org/youtrack/issue/" + id, summary: f?.summary || l.title, state }));
+      out.push(line(l, { id, url: "https://issues.bloomlibrary.org/youtrack/issue/" + id, summary: f?.summary || bareTitle(l.title), state }));
     }
   }
   return out.sort((a, b) => b.commentedAt.localeCompare(a.commentedAt));
@@ -343,7 +344,7 @@ export function backForReview(reviewed, githubLogin) {
     const prs = found.filter(p => p.cards.includes(id));
     const commentedAt = prs.flatMap(p => p.mine).sort().at(-1) || card.commentedAt;
     for (const f of cardFollowUps(prs, me)) {
-      out.push({ id, url: card.url, summary: card.summary, state: card.state, pr: f.pr.url, author: f.pr.author, byWorker: f.pr.byWorker, additions: f.pr.additions, deletions: f.pr.deletions, merged: f.pr.merged, commentedAt, followUp: f.followUp });
+      out.push({ id, url: card.url, summary: card.summary, state: card.state, pr: f.pr.url, author: f.pr.author, byWorker: f.pr.byWorker, workstream: f.pr.workstream, additions: f.pr.additions, deletions: f.pr.deletions, merged: f.pr.merged, commentedAt, followUp: f.followUp });
     }
   });
   const rank = { responded: 0, new: 1, forgot: 2, merged: 2 };

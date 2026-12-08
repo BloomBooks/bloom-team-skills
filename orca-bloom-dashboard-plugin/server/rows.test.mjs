@@ -234,6 +234,7 @@ test("a PR's row title leaves out the card id and the stack position", () => {
   assert.equal(prRowTitle("BL-17105 (2/3 in stack) Let each table text cell choose which languages it shows"), "Let each table text cell choose which languages it shows");
   assert.equal(prRowTitle("Table overflow marks follow resizing (BL-17110)"), "Table overflow marks follow resizing");
   assert.equal(prRowTitle("BL-1: Fix it (1 of 2)"), "Fix it");
+  assert.equal(prRowTitle("🐝 🌙 BL-17385 Close the dialog"), "🌙 Close the dialog");
 });
 
 const prRow = (id, card, number, head, base, repo = "o/r") => ({ id, card, pr: { number, repo, headRefName: head, baseRefName: base } });

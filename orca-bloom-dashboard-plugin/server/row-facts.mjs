@@ -76,6 +76,16 @@ export function countDecisions(html) {
 export const ORGS = ["BloomBooks", "sillsdev"];
 export const orgsQuery = ORGS.map(o => "org:" + o).join(" ");
 
+// A Greenhouse worker starts each PR title with "🐝 " and then its workstream's emoji, as in
+// "🐝 🌙 BL-17385 Close the dialog". The lists show the workstream's emoji and leave out the 🐝,
+// because the worker's avatar already marks the PR as the worker's.
+const BEE = /^🐝\s*/u;
+const LEADING_EMOJI = /^(?:\p{Extended_Pictographic}️?(?:‍\p{Extended_Pictographic}️?)*\s*)+/u;
+/** The emoji at the start of a PR's title after any 🐝, such as "🌙" in "🐝 🌙 BL-17385 Close the dialog", or "". */
+export const workstreamOf = title => (String(title || "").replace(BEE, "").match(LEADING_EMOJI)?.[0] || "").trim();
+/** A PR's title without the 🐝 and the workstream's emoji at its start. */
+export const bareTitle = title => String(title || "").replace(BEE, "").replace(LEADING_EMOJI, "");
+
 // Where preflight publishes its reports (dev-process-artifacts.md). A PR's description is written
 // by whoever opened the PR, so the dashboard fetches a report only from here, and follows no
 // redirect: anything else in a "Preflight report:" line would have the developer's machine

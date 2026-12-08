@@ -72,10 +72,11 @@ test("prFacts: the developer's own comments without an agent's, the author's lat
 
 test("prFacts: a PR whose title starts with a bee was opened by a Greenhouse worker", () => {
   const none = { nodes: [] };
-  const f = prFacts({ url: "u", number: 8, title: "🐝 BL-17001 Fix it", headRefName: "BL-17001-fix", author: { login: "hatton" },
+  const f = prFacts({ url: "u", number: 8, title: "🐝 🚜 BL-17001 Fix it", headRefName: "BL-17001-fix", author: { login: "hatton" },
     comments: none, reviews: none, commits: none }, ME);
   assert.equal(f.byWorker, true);
   assert.equal(f.author, "hatton");
+  assert.equal(f.workstream, "🚜");
 });
 
 test("prFacts: the developer's merge of someone else's PR is one of their acts, but not a review that the other lists count", () => {

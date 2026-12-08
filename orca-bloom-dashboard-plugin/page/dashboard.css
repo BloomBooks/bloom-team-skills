@@ -225,6 +225,12 @@ button.orca-icon:active:not(.busy) { filter: brightness(0.82); }
 button.orca-icon:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 button.orca-icon svg { display: block; overflow: visible; }
 button.orca-icon .sparkle { position: absolute; top: -9px; right: -9px; fill: var(--you); }
+/* Opening a worktree in Orca takes seconds, so while the request runs the logo gives way to a
+   spinning ring that shows the click was taken. */
+button.orca-icon.busy { opacity: 0.85; }
+button.orca-icon.busy > svg { visibility: hidden; grid-area: 1 / 1; }
+button.orca-icon.busy::after { content: ""; grid-area: 1 / 1; box-sizing: border-box; width: 16px; height: 16px; border-radius: 50%; border: 2px solid #fff; border-top-color: transparent; animation: spin 0.9s linear infinite; }
+@media (prefers-reduced-motion: reduce) { button.orca-icon.busy::after { animation: none; } }
 .next { display: block; color: var(--fg); margin-top: 3px; font-size: 13px; }
 .next b { font-weight: 600; }
 a { color: var(--accent); text-decoration: none; }
@@ -309,6 +315,13 @@ ul.lines button.bloom-icon .ring { position: absolute; inset: 0; margin: auto; b
 ul.lines button.bloom-icon:hover { filter: brightness(1.12); }
 ul.lines button.bloom-icon:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { ul.lines button.bloom-icon .ring { animation: none; } }
+/* The service takes seconds to answer a click (it checks GitHub and the worktree for newer code
+   first), so while the request runs the button shows only a spinning ring. */
+ul.lines button.bloom-icon.busy { opacity: 1; }
+ul.lines button.bloom-icon.busy > * { visibility: hidden; }
+ul.lines button.bloom-icon.busy::after { content: ""; position: absolute; inset: 0; margin: auto; box-sizing: border-box; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--bloom); border-top-color: transparent; animation: spin 0.9s linear infinite; }
+ul.lines button.bloom-icon.ready.busy::after { border-color: #fff; border-top-color: transparent; }
+@media (prefers-reduced-motion: reduce) { ul.lines button.bloom-icon.busy::after { animation: none; } }
 ul.lines .pr-by { display: inline-flex; align-items: center; gap: 5px; }
 ul.lines .avatar { flex: none; width: 20px; height: 20px; border-radius: 50%; background: var(--line); }
 ul.lines .avatar.worker { border-radius: 0; background: none; }

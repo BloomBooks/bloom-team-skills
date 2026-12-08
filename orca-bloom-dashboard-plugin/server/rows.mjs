@@ -152,10 +152,11 @@ export function prSets(rows) {
 
 /**
  * A row's title when the card has several PRs: the PR's title without the card id and without a
- * stack position such as "(2/3 in stack)", which the row shows on its own.
+ * stack position such as "(2/3 in stack)", which the row shows on its own, and without a
+ * Greenhouse worker's leading "🐝". The workstream's emoji after the 🐝 stays.
  */
 export function prRowTitle(title) {
-  return title.replace(/\bBL-\d+\b:?/g, "").replace(/\(\s*\d+\s*(\/|of)\s*\d+[^)]*\)/, "").replace(/\(\s*\)/g, "").replace(/\s{2,}/g, " ").trim();
+  return title.replace(/^🐝\s*/u, "").replace(/\bBL-\d+\b:?/g, "").replace(/\(\s*\d+\s*(\/|of)\s*\d+[^)]*\)/, "").replace(/\(\s*\)/g, "").replace(/\s{2,}/g, " ").trim();
 }
 
 /**

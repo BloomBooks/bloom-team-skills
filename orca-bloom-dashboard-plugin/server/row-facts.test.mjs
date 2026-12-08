@@ -2,7 +2,7 @@
 // Worktree panel's worker share. Run: node --test "orca-bloom-dashboard-plugin/**/*.test.mjs"
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cardOf, cardsOf, checksState, countDecisions, norm, questionOf, REPORT_HOME as REPORT, reportDecisions, reportOf, reportReadable } from "./row-facts.mjs";
+import { cardOf, cardsOf, checksState, countDecisions, norm, questionOf, REPORT_HOME as REPORT, reportDecisions, reportOf, reportReadable, bareTitle, workstreamOf } from "./row-facts.mjs";
 
 test("norm makes one key of the ways a worktree path is spelled", () => {
   assert.equal(norm("D:\\BL-1-x\\"), "d:/bl-1-x");
@@ -69,4 +69,16 @@ test("only a report that preflight published is fetched, and a redirect is not f
     assert.equal(await reportDecisions(REPORT + "deciders/x.html"), 1);
     assert.deepEqual(asked, [[REPORT + "deciders/x.html", "error"]]);
   } finally { globalThis.fetch = realFetch; }
+});
+
+test("workstreamOf finds the emoji after a worker's bee, and bareTitle drops both", () => {
+  assert.equal(workstreamOf("🐝 🌙 BL-17385 Close the dialog"), "🌙");
+  // An emoji with a variation selector, as the Automation debt workstream's has.
+  assert.equal(workstreamOf("🐝 🕹️ Automation debt: one test's tab"), "🕹️");
+  assert.equal(bareTitle("🐝 🕹️ Automation debt: one test's tab"), "Automation debt: one test's tab");
+  assert.equal(workstreamOf("🐝 BL-17189 Keep highlighting"), "");
+  assert.equal(bareTitle("🐝 BL-17189 Keep highlighting"), "BL-17189 Keep highlighting");
+  assert.equal(workstreamOf("Fix the thing (BL-17000)"), "");
+  assert.equal(bareTitle("Fix the thing (BL-17000)"), "Fix the thing (BL-17000)");
+  assert.equal(workstreamOf(undefined), "");
 });

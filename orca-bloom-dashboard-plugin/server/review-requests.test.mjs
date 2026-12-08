@@ -26,9 +26,9 @@ test("requestLines names the card a title names, or else the PR, oldest request 
   ];
   assert.equal(items[0].created_at > items[1].created_at, true, "the test's newest item should come first in its input");
   assert.deepEqual(requestLines(items), [
-    { id: "libpalaso#1566", url: "https://github.com/sillsdev/libpalaso/pull/1566", summary: "Add a flag",
+    { id: "libpalaso#1566", url: "https://github.com/sillsdev/libpalaso/pull/1566", summary: "Add a flag", workstream: "",
       pr: "https://github.com/sillsdev/libpalaso/pull/1566", author: "JohnThomson", byWorker: false, openedAt: "2026-11-18T10:00:00Z" },
-    { id: "BL-17000", url: "https://issues.bloomlibrary.org/youtrack/issue/BL-17000", summary: "Fix the thing (BL-17000)",
+    { id: "BL-17000", url: "https://issues.bloomlibrary.org/youtrack/issue/BL-17000", summary: "Fix the thing (BL-17000)", workstream: "",
       pr: "https://github.com/BloomBooks/BloomDesktop/pull/8600", author: "JohnThomson", byWorker: false, openedAt: "2026-11-19T10:00:00Z" },
   ]);
   assert.deepEqual(requestLines([]), []);
@@ -46,4 +46,10 @@ test("requestLines marks a PR that a Greenhouse worker opened, by the bee that s
   const [line] = requestLines([item("BloomBooks/BloomDesktop", 8700, "🐝 BL-17001 Fix the other thing", "2026-11-20T10:00:00Z")]);
   assert.equal(line.byWorker, true);
   assert.equal(line.author, "JohnThomson");
+});
+
+test("requestLines shows a worker's PR under its workstream's emoji and without its bee", () => {
+  const [line] = requestLines([item("BloomBooks/BloomDesktop", 9091, "🐝 🌙 BL-17385 Close the dialog", "2026-12-01T10:00:00Z")]);
+  assert.equal(line.summary, "BL-17385 Close the dialog");
+  assert.equal(line.workstream, "🌙");
 });

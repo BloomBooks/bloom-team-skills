@@ -6,7 +6,7 @@
 // Run on its own to see the list: node review-requests.mjs
 
 import { execFileSync } from "node:child_process";
-import { cardOf, orgsQuery } from "./row-facts.mjs";
+import { bareTitle, cardOf, orgsQuery, workstreamOf } from "./row-facts.mjs";
 import { byGreenhouseWorker, graphqlBatches } from "./reviewed.mjs";
 import { isMain } from "../../is-main.mjs";
 
@@ -46,7 +46,8 @@ export function selfRequested(events, login) {
 
 /**
  * The list's lines from GitHub's search results, oldest request first so the PR that has waited
- * longest is on top: [{ id, url, summary, pr, author, openedAt }]. id is the card the title names,
+ * longest is on top: [{ id, url, summary, workstream, pr, author, openedAt }], where summary is
+ * the PR's title without its leading emoji (bareTitle) and workstream is its workstream's emoji. id is the card the title names,
  * with url its YouTrack page, or "<repo>#<number>" with url the PR's. A draft PR is left out: its
  * author has taken it back to work on, so the request waits until the PR is ready again.
  */
@@ -57,7 +58,7 @@ export function requestLines(items) {
     return {
       id: card || `${repo}#${i.number}`,
       url: card ? "https://issues.bloomlibrary.org/youtrack/issue/" + card : i.html_url,
-      summary: i.title, pr: i.html_url, author: i.user?.login || "", byWorker: byGreenhouseWorker(i.title), openedAt: i.created_at,
+      summary: bareTitle(i.title), workstream: workstreamOf(i.title), pr: i.html_url, author: i.user?.login || "", byWorker: byGreenhouseWorker(i.title), openedAt: i.created_at,
     };
   }).sort((a, b) => a.openedAt.localeCompare(b.openedAt));
 }
