@@ -184,10 +184,10 @@ export function cardPrs(ids, me) {
   return new Map(ids.map((id, n) => [id, (data[`c${n}`]?.nodes || []).filter(p => p.url).map(p => prFacts(p, me)).filter(p => p.cards.includes(id))]));
 }
 
-// Runs GraphQL queries that are each "alias: field { ... }", 25 to a request, and returns
+// Runs GraphQL queries that are each "alias: field { ... }", `size` to a request, and returns
 // { alias: result }. GitHub answers 502 or 504 when a request takes it too long, which 25 card
 // searches with their PRs' comments and reviews can, so such a request is asked again in halves.
-export function graphqlBatches(parts, ask = query => gh(["api", "graphql", "-f", "query=" + query])) {
+export function graphqlBatches(parts, ask = query => gh(["api", "graphql", "-f", "query=" + query]), size = 25) {
   const data = {};
   const run = batch => {
     try {
@@ -199,7 +199,7 @@ export function graphqlBatches(parts, ask = query => gh(["api", "graphql", "-f",
       run(batch.slice(half));
     }
   };
-  for (let k = 0; k < parts.length; k += 25) run(parts.slice(k, k + 25));
+  for (let k = 0; k < parts.length; k += size) run(parts.slice(k, k + size));
   return data;
 }
 
@@ -211,8 +211,10 @@ export function graphqlBatches(parts, ask = query => gh(["api", "graphql", "-f",
  *
  * GitHub's search has no "merged by", and the developer's own event feed leaves out merges, so
  * this reads every merged PR (well over a hundred a day) with only its merger's login. It asks for
- * each organization's merges one day at a time, in as few requests as graphqlBatches allows, then
- * asks again only for the days that have more than a hundred.
+ * each organization's merges one day at a time, two days to a request, then asks again only for the
+ * days that have more than a hundred. A day's search of a hundred merged PRs takes GitHub two to
+ * three seconds, and GitHub gives up on a request after ten, so four or more to a request often
+ * fail and cost those ten seconds before graphqlBatches splits them.
  */
 export function mergedByMe(githubLogin, from = historyStart(), ask = query => gh(["api", "graphql", "-f", "query=" + query])) {
   const me = githubLogin.toLowerCase();
@@ -222,7 +224,7 @@ export function mergedByMe(githubLogin, from = historyStart(), ask = query => gh
   const out = [];
   while (pending.length) {
     const data = graphqlBatches(pending.map((p, n) => `s${n}: search(query: ${JSON.stringify(p.q)}, type: ISSUE, first: 100, after: ${JSON.stringify(p.after)}) {
-      pageInfo { hasNextPage endCursor } nodes { ... on PullRequest { url number repository { name owner { login } } mergedBy { login } } } }`), ask);
+      pageInfo { hasNextPage endCursor } nodes { ... on PullRequest { url number repository { name owner { login } } mergedBy { login } } } }`), ask, 2);
     pending = pending.flatMap((p, n) => {
       const s = data[`s${n}`];
       for (const pr of s.nodes) {
