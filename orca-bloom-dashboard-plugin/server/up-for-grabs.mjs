@@ -30,10 +30,19 @@ export function grabbable(prs, assignees, me, known) {
 }
 
 /**
+ * Sorts the lines of "Review up for grabs" in place and returns them: the PRs a person opened
+ * before the ones a Greenhouse worker opened (byWorker), and within each, the card that has waited
+ * longest in Ready For Code Review first.
+ */
+export function grabOrder(lines) {
+  return lines.sort((a, b) => (a.byWorker - b.byWorker) || a.readyAt.localeCompare(b.readyAt));
+}
+
+/**
  * yt(path, params) calls the YouTrack REST API; board is a Kanban Board value ("Bloom 6.6"), or
  * null for every board; githubLogin and youtrackLogin are the developer's. Returns
- * [{ id, url, summary, state, pr, author, additions, deletions, readyAt }], one line per PR, the
- * card that has waited longest in Ready For Code Review first.
+ * [{ id, url, summary, state, pr, author, byWorker, additions, deletions, readyAt }], one line per
+ * PR, in grabOrder.
  */
 export async function upForGrabs(yt, board, githubLogin, youtrackLogin) {
   const me = githubLogin.toLowerCase();
@@ -50,7 +59,7 @@ export async function upForGrabs(yt, board, githubLogin, youtrackLogin) {
       out.push({ id, url: "https://issues.bloomlibrary.org/youtrack/issue/" + id, summary: f.summary, state: f.state, pr: p.url, author: p.author, byWorker: p.byWorker, additions: p.additions, deletions: p.deletions, readyAt: f.readyAt || p.openedAt });
     }
   }
-  return out.sort((a, b) => a.readyAt.localeCompare(b.readyAt));
+  return grabOrder(out);
 }
 
 if (isMain(import.meta.url)) {

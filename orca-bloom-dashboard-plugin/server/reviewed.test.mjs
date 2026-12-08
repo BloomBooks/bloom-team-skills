@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { cardFollowUps, cardReviewers, cardsUnderReview, foundByBranch, graphqlBatches, isAssignee, mergedByMe, prFacts, workerOwner } from "./reviewed.mjs";
-import { grabbable } from "./up-for-grabs.mjs";
+import { grabbable, grabOrder } from "./up-for-grabs.mjs";
 
 const ME = "johnthomson";
 // A prFacts record with the given differences: an open PR by hatton that nobody has commented on.
@@ -181,6 +181,16 @@ test("grabbable: not the developer's own card, nor a draft, nor a PR that asks a
   assert.deepEqual(grabs([pr(1, { people: {}, requested: ["stephenmcconnel"] })]), []);
   // BL-17241: the developer claimed PR 8905 and merged it; the request stays on the PR.
   assert.deepEqual(grabs([pr(1, { people: {}, requested: [ME] })]), [], "it is on the developer's Yours to review");
+});
+
+test("grabOrder: a person's PRs come before a worker's, and within each the longest-waiting card first", () => {
+  const lines = [
+    { pr: "worker-old", byWorker: true, readyAt: "2026-11-01T00:00:00.000Z" },
+    { pr: "human-new", byWorker: false, readyAt: "2026-11-20T00:00:00.000Z" },
+    { pr: "worker-new", byWorker: true, readyAt: "2026-11-15T00:00:00.000Z" },
+    { pr: "human-old", byWorker: false, readyAt: "2026-11-05T00:00:00.000Z" },
+  ];
+  assert.deepEqual(grabOrder(lines).map(l => l.pr), ["human-old", "human-new", "worker-old", "worker-new"]);
 });
 
 test("graphqlBatches asks again in halves when GitHub times out, and gives up on any other error", () => {
