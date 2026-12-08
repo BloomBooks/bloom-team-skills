@@ -1334,16 +1334,17 @@ async function draftBloompubNotes() {
   } catch (e) {
     error = "The notes are only the bloom-player line, because writing them failed: " + lastLineOf(e);
   }
-  await execFileP("gh", ["api", "-X", "PATCH", `repos/${VIEWER_REPO}/releases/${bloompub.releaseId}`, "-f", `body=${notes}`], { windowsHide: true, timeout: 60_000 });
+  await execFileP("gh", ["api", "-X", "PATCH", `repos/${VIEWER_REPO}/releases/${bloompub.releaseId}`, "-f", `tag_name=${tag}`, "-f", `body=${notes}`], { windowsHide: true, timeout: 60_000 });
   setBloompub({ ...bloompub, phase: "draft", notes, error });
   note(null, `BloomPUB Viewer release: the ${tag} draft is ready`);
 }
 // Publish: makes the draft GitHub's latest release, with the notes it has on GitHub now, then checks
-// bloom-player again, which reads the Viewer's latest release.
+// bloom-player again, which reads the Viewer's latest release. The PATCH names the tag, because a
+// draft's tag_name can read "untagged-…", and publishing that would make a new tag of that name.
 async function publishBloompub() {
   if (bloompub?.phase !== "draft") throw new Error("no BloomPUB Viewer draft is waiting to be published");
   try {
-    await execFileP("gh", ["api", "-X", "PATCH", `repos/${VIEWER_REPO}/releases/${bloompub.releaseId}`, "-F", "draft=false", "-f", "make_latest=true"], { windowsHide: true, timeout: 60_000 });
+    await execFileP("gh", ["api", "-X", "PATCH", `repos/${VIEWER_REPO}/releases/${bloompub.releaseId}`, "-f", `tag_name=${bloompub.tag}`, "-F", "draft=false", "-f", "make_latest=true"], { windowsHide: true, timeout: 60_000 });
   } catch (e) { throw new Error("GitHub did not publish it: " + lastLineOf(e)); }
   setBloompub({ ...bloompub, phase: "published", error: "" });
   note(null, `BloomPUB Viewer release: published ${bloompub.tag}`);
