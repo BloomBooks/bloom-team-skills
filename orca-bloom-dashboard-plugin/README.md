@@ -383,14 +383,15 @@ one. `orca-plugins.mjs` loads the plugin, and first takes out of Orca the two pl
 ## The rail
 
 A rail down the left of the dashboard page chooses what it shows. Its top items are the board, split
-in three, and the Tools:
+in three, the Tools and the Charts:
 
 | Item | Shows | Pill |
 | --- | --- | --- |
 | **My Work** | the rows of cards with their stacks and groups, "Waiting for your answers", "Yours to start", "Work up for grabs", "In peer review", "Worktrees you can probably remove" | the developer's cards in progress or with comments |
-| **My TODOs/History** | the to-do items and History | the to-do items not done |
+| **To Do / Done** | the to-do items and History | the to-do items not done |
 | **PRs** | "Back with you for review", "Yours to review", "Review up for grabs" | the PRs that wait on the developer's review (every one under "Yours to review", and the ones under "Back with you for review" whose author responded or that are new to them); then the item is bold and its pill is in the "needs you" orange. With none, the PRs in the three lists |
 | **Tools** | Update harvester and Release readiness | |
+| **Charts** | Open PRs over time, PRs merged, Reports by users per version, read only once the item is chosen | |
 
 At the foot of the rail, under "Greenhouse" and in its green, each item shows a page of the
 Greenhouse's own app in a frame, chosen by `bloom-window` in its address: **Status**

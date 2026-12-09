@@ -30,7 +30,7 @@
 <nav class="rail" aria-label="What the page shows">
   <div class="rail-group">
     <a class="rail-item" href="#work" data-view="work">My Work <span class="rail-count" id="work-count" hidden></span></a>
-    <a class="rail-item" href="#todos" data-view="todos">My TODOs/History <span class="rail-count" id="todos-count" hidden></span></a>
+    <a class="rail-item" href="#todos" data-view="todos">To Do / Done <span class="rail-count" id="todos-count" hidden></span></a>
     <a class="rail-item" href="#prs" data-view="prs">PRs <span class="rail-count" id="prs-count" hidden></span></a>
     <a class="rail-item" href="#tools" data-view="tools">Tools <span class="rail-count" id="tools-count" hidden></span></a>
     <a class="rail-item" href="#charts" data-view="charts">Charts</a>
@@ -367,8 +367,8 @@ document.addEventListener("visibilitychange", () => presence(false));
 addEventListener("focus", () => presence(true));
 
 // ---- the rail -----------------------------------------------------------------------------------
-// The rail down the left chooses what the page shows: three parts of the board (My Work, My
-// TODOs/History, PRs), the Tools, the Charts, or a page of the Greenhouse in a frame. Each Greenhouse item has a
+// The rail down the left chooses what the page shows: three parts of the board (My Work, To Do /
+// Done, PRs), the Tools, the Charts, or a page of the Greenhouse in a frame. Each Greenhouse item has a
 // frame of its own, made the first time the item is chosen and kept, hidden, while another item
 // shows, so that coming back to it loads nothing again. My Worker frames this service's own Bloom
 // Greenhouse page with only its worker's settings. The item shown is in the address (#work, #todos,
