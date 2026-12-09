@@ -70,13 +70,15 @@ test("prWorktree finds the repo's worktree on the PR's branch, with or without O
 // A repo on GitHub (a bare repo here) with the PR's branch, and a clone of it on that branch.
 function prRepos() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pr-worktree-test-"));
-  const git = (cwd, ...a) => execFileSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { stdio: "pipe" }).toString().trim();
+  const git = (cwd, ...a) => execFileSync("git", ["-C", cwd, "-c", "user.name=t", "-c", `user.email=${cwd.endsWith("author") ? "a@a" : "t@t"}`, ...a], { stdio: "pipe" }).toString().trim();
   const origin = path.join(dir, "origin.git"), author = path.join(dir, "author"), wt = path.join(dir, "wt");
   execFileSync("git", ["init", "--bare", "-b", "fix", origin], { stdio: "pipe" });
   execFileSync("git", ["clone", origin, author], { stdio: "pipe" });
   fs.writeFileSync(path.join(author, "f.txt"), "1");
   git(author, "add", "."); git(author, "commit", "-m", "one"); git(author, "push", "origin", "HEAD:fix");
   execFileSync("git", ["clone", "-b", "fix", origin, wt], { stdio: "pipe" });
+  // The developer's own address, which their commits carry; the PR's author commits as a@a.
+  git(wt, "config", "user.email", "t@t");
   const push = text => { fs.writeFileSync(path.join(author, "f.txt"), text); git(author, "commit", "-am", text); git(author, "push", "origin", "HEAD:fix"); };
   return { dir, git, author, wt, push, head: () => git(wt, "rev-parse", "HEAD"), theirs: () => git(author, "rev-parse", "HEAD") };
 }
@@ -141,6 +143,27 @@ test("updateToPr: after a force-push, a local commit that was never on the PR's 
   assert.equal(updated, false);
   assert.match(fact, /has commits that the PR's branch on GitHub does not/);
   assert.equal(r.head(), before);
+}));
+
+test("updateToPr: after a force-push, a worktree on a branch with Orca's prefix moves that branch", inPrRepos(async r => {
+  forcePush(r);
+  r.git(r.wt, "branch", "-m", "fix", "me/fix");
+  assert.deepEqual(await updateToPr(r.wt, "fix"), { updated: true, fact: null });
+  assert.equal(r.git(r.wt, "rev-parse", "--abbrev-ref", "HEAD"), "me/fix");
+  assert.equal(r.head(), r.theirs());
+  assert.equal(r.git(r.wt, "branch", "--list", "fix"), "");
+}));
+
+test("updateToPr: a commit that the developer pushed, which the author's force-push dropped, keeps the worktree where it is", inPrRepos(async r => {
+  fs.writeFileSync(path.join(r.wt, "g.txt"), "reviewer's fix");
+  r.git(r.wt, "add", "."); r.git(r.wt, "commit", "-m", "reviewer's fix"); r.git(r.wt, "push", "origin", "HEAD:fix");
+  const mine = r.head();
+  fs.writeFileSync(path.join(r.author, "f.txt"), "rebased without the reviewer's fix");
+  r.git(r.author, "commit", "-am", "author"); r.git(r.author, "push", "--force", "origin", "HEAD:fix");
+  const { updated, fact } = await updateToPr(r.wt, "fix");
+  assert.equal(updated, false);
+  assert.match(fact, /has commits that the PR's branch on GitHub does not/);
+  assert.equal(r.head(), mine);
 }));
 
 test("updateToPr: after a force-push, changed tracked files keep the worktree where it is", inPrRepos(async r => {

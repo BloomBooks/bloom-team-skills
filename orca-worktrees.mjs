@@ -344,22 +344,28 @@ export function prWorktree(worktrees, repo, head) {
     .sort((a, b) => (b.lastActivityAt || 0) - (a.lastActivityAt || 0))[0] ?? null;
 }
 
-// Whether the checkout `wt`'s HEAD was once on origin's copy of the branch `head`: HEAD is an
-// ancestor of a commit that the reflog of refs/remotes/origin/<head> records. So when the PR's author
-// force-pushes (a rebase, an amended commit), the commits that only the checkout has are the PR's
-// older ones, not anyone's local work.
-async function wasOnOrigin(wt, head) {
+// Whether the commits that only the checkout `wt` has, and origin's copy of the branch `head` lacks,
+// are older versions of the PR that its author replaced by force-pushing (a rebase, an amended
+// commit): HEAD is an ancestor of a commit that the reflog of refs/remotes/origin/<head> records,
+// and none of those commits is the developer's own (by the checkout's user.email). The second test
+// matters because a push of the developer's own also goes into that reflog.
+async function replacedByForcePush(wt, head) {
   let logged;
   try { logged = (await execFileP("git", ["-C", wt, "reflog", "show", "--format=%H", "refs/remotes/origin/" + head], { windowsHide: true })).stdout.split("\n").filter(Boolean); }
   catch { return false; }
-  for (const commit of new Set(logged)) if (await isAncestor(wt, "HEAD", commit).catch(() => false)) return true;
-  return false;
+  let wasOnOrigin = false;
+  for (const commit of new Set(logged)) if (await isAncestor(wt, "HEAD", commit).catch(() => false)) { wasOnOrigin = true; break; }
+  if (!wasOnOrigin) return false;
+  const me = (await execFileP("git", ["-C", wt, "config", "user.email"], { windowsHide: true }).catch(() => ({ stdout: "" }))).stdout.trim().toLowerCase();
+  if (!me) return false;
+  const authors = (await execFileP("git", ["-C", wt, "log", "--format=%ae", `origin/${head}..HEAD`], { windowsHide: true })).stdout.split("\n").map(a => a.trim().toLowerCase()).filter(Boolean);
+  return !authors.includes(me);
 }
 
 // Brings the checkout `wt`, which is on the PR's branch `head`, up to origin's copy of that branch,
-// when no tracked file is changed and the move loses no commit that the PR never had: a
-// fast-forward, or, after the PR's author force-pushed, a reset of a branch whose commits were all
-// on the PR's branch once (wasOnOrigin). Returns { updated, fact }: `fact` is null when the
+// when no tracked file is changed and the move loses no commit that matters: a fast-forward, or,
+// after the PR's author force-pushed, a reset of the checked-out branch whose own commits are the
+// PR's older ones (replacedByForcePush). Returns { updated, fact }: `fact` is null when the
 // checkout now has the PR's latest commit, otherwise the reason it was left as it was, for Claude
 // to tell the developer.
 export async function updateToPr(wt, head) {
@@ -367,13 +373,14 @@ export async function updateToPr(wt, head) {
   const theirs = "origin/" + head;
   if (await isAncestor(wt, theirs, "HEAD")) return { updated: false, fact: null };
   const forward = await isAncestor(wt, "HEAD", theirs);
-  if (!forward && !(await wasOnOrigin(wt, head))) {
+  if (!forward && !(await replacedByForcePush(wt, head))) {
     return { updated: false, fact: `This worktree's branch ${head} has commits that the PR's branch on GitHub does not, and lacks some that it has, so it was not updated to the PR's latest commit; change neither branch until the developer says how to reconcile them.` };
   }
   const changed = (await execFileP("git", ["-C", wt, "status", "--porcelain", "--untracked-files=no"], { windowsHide: true })).stdout.trim();
   if (changed) return { updated: false, fact: `This worktree has uncommitted changes, so it was not updated to the PR's latest commit on ${head}.` };
-  // "checkout -B" refuses, as a fast-forward does, to overwrite an untracked file that the PR's commits add.
-  await execFileP("git", ["-C", wt, ...(forward ? ["merge", "--ff-only", theirs] : ["checkout", "-B", head, theirs])], { windowsHide: true });
+  // Both move the branch that is checked out, which may carry Orca's prefix before `head`, and
+  // both refuse to overwrite an untracked file that the PR's commits add.
+  await execFileP("git", ["-C", wt, ...(forward ? ["merge", "--ff-only", theirs] : ["reset", "--keep", theirs])], { windowsHide: true });
   return { updated: true, fact: null };
 }
 
