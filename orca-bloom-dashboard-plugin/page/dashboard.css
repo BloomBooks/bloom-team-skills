@@ -539,3 +539,17 @@ body.with-rail { display: flex; flex-direction: column; height: 100dvh; overflow
 .rail-week .unused { background: color-mix(in srgb, #6b665a 30%, var(--gh-surface)); }
 /* Beside a rail, the tool bar runs the whole width: its name starts at the left edge, over the rail. */
 body.with-rail .toolbar-row { max-width: none; margin: 0; }
+/* The Charts tab (charts.js): a card per chart, with a skeleton of bars until its data arrives. */
+#tab-charts { align-content: start; }
+.charts-head { display: flex; justify-content: flex-end; margin-bottom: -16px; }
+section.chart { padding: 14px 16px 16px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 1px 3px rgb(0 0 0 / 0.25); }
+section.chart > h2 { margin: 0 0 2px; }
+.chart-sub { min-height: 19px; margin: 0 0 12px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.chart-box { position: relative; height: 260px; }
+.chart-box > .unreadable { margin: 0; }
+.chart-skeleton { position: absolute; inset: 8px 0 26px 32px; display: flex; align-items: flex-end; gap: 8px; border-bottom: 1px solid var(--line); }
+.chart-skeleton i, .skeleton-text { background: linear-gradient(90deg, var(--idle-bg) 30%, #262e3a 50%, var(--idle-bg) 70%); background-size: 300% 100%; animation: skeleton 1.4s ease-in-out infinite; }
+.chart-skeleton i { flex: 1; border-radius: 3px 3px 0 0; }
+.skeleton-text { display: inline-block; width: min(420px, 70%); height: 12px; border-radius: 6px; vertical-align: middle; }
+@keyframes skeleton { from { background-position: 100% 0; } to { background-position: 0 0; } }
+@media (prefers-reduced-motion: reduce) { .chart-skeleton i, .skeleton-text { animation: none; } }

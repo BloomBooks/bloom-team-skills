@@ -37,6 +37,7 @@
 //   POST /decider, GET /decide/<id>, POST /decide/<id>/answers, GET /decider/<id>/wait,
 //                          POST /decider/<id>/done (a chat's watcher ends its decider; x-bloom-key)
 //   GET  /status           what the page's service indicator shows; no key
+//   GET  /charts/<name>    the points of one chart on the Charts tab (charts.mjs; x-dashboard-token)
 //   GET  /hooks            the newest hook payloads, for checking what sessions send (x-bloom-key)
 //   GET  /greenhouse       the Bloom Greenhouse page; GET /greenhouse-worker/state and
 //                          POST /greenhouse-worker/settings and POST /greenhouse-worker/developer-settings
@@ -77,6 +78,7 @@ import { developer } from "../../developer.mjs";
 import { openChange, openCommit } from "./open-change.mjs";
 import { workerState, workerGateNow, saveSettings, saveDeveloperSettings, recordHook, startRecording, workerLeftNow } from "./greenhouse-worker.mjs";
 import { readNeeds, passChange } from "./greenhouse-needs.mjs";
+import { CHARTS } from "./charts.mjs";
 import { READINESS_TARGETS, readinessTarget, mergeOffer, followOffer, followEntryOf, isMergeConflict, conflictOf, conflictStill, conflictRunName, conflictWorktree, conflictOffer, conflictBrief, CONFLICT_MODEL, CONFLICT_DONE_FILE } from "./readiness.mjs";
 import { HARVESTER_REPO, HARVESTER_TARGETS, harvesterTarget, lastSource, harvesterMergeOffer } from "./harvester.mjs";
 import { CROWDIN_NAME, DONE_FILE, CROWDIN_MODEL, CROWDIN_SYNC_PAGE, crowdinWorktree, languagesOf, strayFiles, strayCommits, crowdinStartOffer, crowdinBrief } from "./crowdin.mjs";
@@ -1936,6 +1938,13 @@ const server = http.createServer(async (req, res) => {
         if (!gits.has(key) || (!row && Date.now() - gits.get(key).at >= PANEL_GIT_MS)) await refreshGit(key);
         return send(res, 200, { version, service: state.service, row, git: gits.get(key)?.value ?? null, gitError: gits.get(key)?.error || "", activity: activityOf(key), deciders: state.deciders.filter(d => d.worktree === key) });
       }
+      // A chart on the Charts tab reads its data when the tab first shows, and again on "Read the charts again".
+      const chart = pathname.match(/^\/charts\/([a-z-]+)$/);
+      if (chart && Object.hasOwn(CHARTS, chart[1])) {
+        if (!fromPage(req)) return send(res, 403, { ok: false, error: "forbidden" });
+        try { return send(res, 200, await CHARTS[chart[1]]()); }
+        catch (e) { return send(res, 502, { ok: false, error: String(e.message).split("\n")[0] }); }
+      }
       const decide = pathname.match(/^\/decide\/([a-f0-9]+)$/);
       if (decide) { const html = deciderPage(decide[1]); return html ? send(res, 200, html, "text/html") : send(res, 404, "This decider is gone: it was answered, or its session ended.", "text/plain"); }
       const wait = pathname.match(/^\/decider\/([a-f0-9]+)\/wait$/);
@@ -1946,7 +1955,7 @@ const server = http.createServer(async (req, res) => {
       }
       const ext = path.extname(pathname);
       const file = path.join(dashboardDir, "page", pathname.slice(1));
-      if (STATIC[ext] && !pathname.includes("..") && /^\/(row\.js|dashboard\.css|icons\/icon-\d+\.png|icons\/greenhouse-status\.(png|svg)|icons\/greenhouse-worker\.svg)$/.test(pathname) && fs.existsSync(file)) {
+      if (STATIC[ext] && !pathname.includes("..") && /^\/(row\.js|charts\.js|vendor\/chart\.umd\.min\.js|dashboard\.css|icons\/icon-\d+\.png|icons\/greenhouse-status\.(png|svg)|icons\/greenhouse-worker\.svg)$/.test(pathname) && fs.existsSync(file)) {
         res.writeHead(200, { "content-type": STATIC[ext], "cache-control": "no-store" });
         return res.end(fs.readFileSync(file));
       }

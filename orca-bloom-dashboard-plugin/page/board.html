@@ -33,6 +33,7 @@
     <a class="rail-item" href="#todos" data-view="todos">My TODOs/History <span class="rail-count" id="todos-count" hidden></span></a>
     <a class="rail-item" href="#prs" data-view="prs">PRs <span class="rail-count" id="prs-count" hidden></span></a>
     <a class="rail-item" href="#tools" data-view="tools">Tools <span class="rail-count" id="tools-count" hidden></span></a>
+    <a class="rail-item" href="#charts" data-view="charts">Charts</a>
   </div>
   <hr class="rail-divider">
   <div class="rail-group rail-bottom">
@@ -132,6 +133,9 @@
     <div class="tool-rows" id="crowdin-row"></div>
   </section>
 </div>
+
+<!-- The Charts tab: charts.js fills it the first time it shows, and nothing is read before then. -->
+<div class="wrap view" data-view="charts" id="tab-charts" hidden></div>
 
 <div class="view frames" data-view="frames" id="frames" hidden>
   <p class="needs-note" id="needs-note" hidden>The Greenhouse's address isn't known: Bloom's tool server did not answer.</p>
@@ -364,11 +368,11 @@ addEventListener("focus", () => presence(true));
 
 // ---- the rail -----------------------------------------------------------------------------------
 // The rail down the left chooses what the page shows: three parts of the board (My Work, My
-// TODOs/History, PRs), the Tools, or a page of the Greenhouse in a frame. Each Greenhouse item has a
+// TODOs/History, PRs), the Tools, the Charts, or a page of the Greenhouse in a frame. Each Greenhouse item has a
 // frame of its own, made the first time the item is chosen and kept, hidden, while another item
 // shows, so that coming back to it loads nothing again. My Worker frames this service's own Bloom
 // Greenhouse page with only its worker's settings. The item shown is in the address (#work, #todos,
-// #prs, #tools, #worker, #status, #needs, #orders, #data, #how), so the browser's Back works, and the
+// #prs, #tools, #charts, #worker, #status, #needs, #orders, #data, #how), so the browser's Back works, and the
 // page always opens on My Work, whatever the address says. A reload that the page makes itself (the
 // service restarted onto new page files, or the page's token went stale) returns to the item that was
 // showing, which it passes through sessionStorage for that one load. `?app=http://localhost:5174` frames an app
@@ -377,7 +381,7 @@ addEventListener("focus", () => presence(true));
 // The Needs Help count and This week so far beside My Worker are read from the service when the page opens, when
 // it shows again and after a change was passed on, and never on a timer: every read of the
 // Greenhouse counts against its database's daily limit.
-const BOARD_VIEWS = ["work", "todos", "prs", "tools"];
+const BOARD_VIEWS = ["work", "todos", "prs", "tools", "charts"];
 // The page of the Greenhouse's app that each item shows: the app's `bloom-window`, and its route.
 const GREENHOUSE_PAGES = { needs: "needs#/needs-help", status: "status-page#/", orders: "orders", data: "data", how: "how#/how-it-works" };
 const VIEWS = [...BOARD_VIEWS, ...Object.keys(GREENHOUSE_PAGES), "worker"];
@@ -414,6 +418,21 @@ function showView(next) {
     if (b.dataset.view === view) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
   }
   if (shown === "frames") showFrame();
+  if (view === "charts") showCharts();
+}
+// The Charts tab loads Chart.js (page/vendor) and its own charts.js the first time it shows, and
+// charts.js then has every chart read its data at once. Until then the page reads nothing for them.
+let chartsLoading = null;
+function showCharts() {
+  const load = src => new Promise((resolve, reject) => {
+    const script = el("script", { src });
+    script.onload = resolve;
+    script.onerror = () => reject(new Error("couldn't load " + src));
+    document.head.append(script);
+  });
+  chartsLoading ??= load("vendor/chart.umd.min.js").then(() => load("charts.js"))
+    .then(() => window.dashboardCharts.start(document.getElementById("tab-charts")))
+    .catch(e => { chartsLoading = null; document.getElementById("tab-charts").replaceChildren(el("p", { class: "unreadable", role: "status" }, "The charts could not load: " + e.message)); });
 }
 function showFrame() {
   const had = frames.has(view);
