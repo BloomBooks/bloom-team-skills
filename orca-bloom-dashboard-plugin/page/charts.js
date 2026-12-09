@@ -117,12 +117,10 @@
 
   const reportsByVersion = {
     name: "reports-by-version",
-    title: "Reports by users per version",
+    title: "Bug reports by version (by end users)",
     tip: "Reports that Bloom's problem report dialog sent to YouTrack's BL project (reporter auto_report_creator) from people outside the team, counted by the Bloom version that sent each one and split by whether it was a release or a beta, from the version line in the report (an internal release or beta counts as one). The team's own reports are left out: those whose Reporter Email is one of the team's addresses in server/charts.mjs, or an address that has ever sent a report from a build made from source. So are reports from alphas and from BloomFAL, the harvester's reports (which the same reporter files in BH), and reports that name no version, such as Team Collection sync problems and Freeze Doctor reports. Bloom 3 names no channel, so the chart starts at 4.0. A version's count grows for as long as people use it, so the newest is lighter: it has had the least time.",
     draw({ versions }) {
       const last = versions.length - 1;
-      const total = v => v.release + v.beta;
-      const most = versions.reduce((a, v) => (total(v) > total(a) ? v : a), versions[0]);
       const options = baseOptions();
       options.scales.x.stacked = true;
       options.scales.y.stacked = true;
@@ -135,7 +133,7 @@
         backgroundColor: versions.map((_, i) => alpha(color, i === last ? 0.35 : 0.85)),
       });
       return {
-        sub: `The most came from Bloom ${most.version}: ${n(most.release)} from its release and ${n(most.beta)} from its betas. Bloom ${versions[last].version} has ${n(versions[last].release)} from its release and ${n(versions[last].beta)} from its betas so far.`,
+        sub: "",
         config: {
           type: "bar",
           data: { labels: versions.map(v => v.version), datasets: [bars("Release", "release", css("--you")), bars("Beta", "beta", css("--accent"))] },

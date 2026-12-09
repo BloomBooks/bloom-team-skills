@@ -5,7 +5,7 @@
 //   open-prs      BloomBooks' open PRs that are not drafts, every 6 hours over the last 14 days, split into people's,
 //                 Greenhouse workers' and bots' PRs
 //   merged-prs    BloomBooks' PRs merged in each month of the last 5 years
-//   reports-by-version  reports by users (byUsers) by the Bloom version that sent each one, split into
+//   reports-by-version  bug reports by end users (byUsers) by the Bloom version that sent each one, split into
 //                 release and beta
 import { ghJson } from "./gh.mjs";
 import { byGreenhouseWorker } from "./reviewed.mjs";
@@ -126,7 +126,7 @@ export async function mergedPrs(now = Date.now()) {
   return { org: ORG, months: months.map((m, k) => ({ month: m.month, merged: answer.data[`m${k}`].issueCount })) };
 }
 
-// ---- Reports by users per version ----------------------------------------------------------------
+// ---- Bug reports by version (by end users) -------------------------------------------------------
 
 // A report by a user is a card that Bloom's problem report dialog made in BL (reporter
 // auto_report_creator) for someone outside the team, from a release or a beta of Bloom. The same

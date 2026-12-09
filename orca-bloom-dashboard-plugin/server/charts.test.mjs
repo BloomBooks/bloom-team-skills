@@ -82,10 +82,10 @@ test("Open PRs: people's and workers' PRs are counted, and bots' start hidden", 
   assert.deepEqual(Array.from(config.data.datasets, d => !!d.hidden), [false, false, true]);
 });
 
-test("Reports by users per version: release and beta bars stack, and the line names the version with the most", () => {
+test("Bug reports by version (by end users): release and beta bars stack, with no line under the title", () => {
   const versions = [{ version: "6.1", release: 77, beta: 25 }, { version: "6.2", release: 42, beta: 78 }, { version: "6.5", release: 0, beta: 16 }];
   const { sub, config } = pageCharts()["reports-by-version"].draw({ versions });
-  assert.match(sub, /^The most came from Bloom 6\.2: 42 from its release and 78 from its betas\. Bloom 6\.5 has 0 from its release and 16 from its betas so far\.$/);
+  assert.equal(sub, "");
   assert.deepEqual(Array.from(config.data.datasets, d => d.label), ["Release", "Beta"]);
   assert.equal(config.options.scales.y.stacked, true);
 });

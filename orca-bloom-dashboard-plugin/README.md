@@ -83,7 +83,7 @@ flowchart TB
 | The developer's last 50 merged PRs whose titles have a place in a one-at-a-time PR sequence (`gather.mjs`, `mergedSequencePrs`) | `gather.mjs --core` | polled | with the cards and PRs |
 | History, "Back with you for review", "Review up for grabs", worktrees of resolved cards | `gather.mjs` | polled | every 15 min while visible; Refresh |
 | The developer's review marks; comments waiting | GitHub and Reviewable, one request at a time | polled | every 60 s while visible for a PR whose step depends on it, otherwise every 5 min; at once when the window gains focus |
-| The Charts tab: BloomBooks' open PRs over two weeks, PRs merged each month over five years, reports by users per Bloom version, split into release and beta (`server/charts.mjs`) | GitHub search; YouTrack, cards in BL with reporter `auto_report_creator`, leaving out the team's addresses (`TEAM_ADDRESSES`) and anyone who sent a report from a build made from source | read when the page asks (`GET /charts/<name>`) | only once the developer opens the Charts tab, and on its "Refresh Charts" |
+| The Charts tab: BloomBooks' open PRs over two weeks, PRs merged each month over five years, bug reports by end users per Bloom version, split into release and beta (`server/charts.mjs`) | GitHub search; YouTrack, cards in BL with reporter `auto_report_creator`, leaving out the team's addresses (`TEAM_ADDRESSES`) and anyone who sent a report from a build made from source | read when the page asks (`GET /charts/<name>`) | only once the developer opens the Charts tab, and on its "Refresh Charts" |
 | Prose | `claude -p` | computed | when the facts it describes have changed and stayed so for 2 min |
 | To-do items | the developer | `tasks.json` | the one file that nothing can work out again |
 
@@ -391,7 +391,7 @@ in three, the Tools and the Charts:
 | **To Do / Done** | the to-do items and History | the to-do items not done |
 | **PRs** | "Back with you for review", "Yours to review", "Review up for grabs" | the PRs that wait on the developer's review (every one under "Yours to review", and the ones under "Back with you for review" whose author responded or that are new to them); then the item is bold and its pill is in the "needs you" orange. With none, the PRs in the three lists |
 | **Tools** | Update harvester and Release readiness | |
-| **Charts** | Open PRs over time, PRs merged, Reports by users per version, read only once the item is chosen | |
+| **Charts** | Open PRs over time, PRs merged, Bug reports by version (by end users), read only once the item is chosen | |
 
 At the foot of the rail, under "Greenhouse" and in its green, each item shows a page of the
 Greenhouse's own app in a frame, chosen by `bloom-window` in its address: **Status**

@@ -544,6 +544,7 @@ body.with-rail .toolbar-row { max-width: none; margin: 0; }
 .charts-head { display: flex; justify-content: flex-end; margin-bottom: -16px; }
 section.chart { padding: 14px 16px 16px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 1px 3px rgb(0 0 0 / 0.25); }
 section.chart > h2 { margin: 0 0 2px; }
+.chart-sub:empty { display: none; }
 .chart-sub { min-height: 19px; margin: 0 0 12px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .chart-box { position: relative; height: 260px; }
 .chart-box > .unreadable { margin: 0; }
