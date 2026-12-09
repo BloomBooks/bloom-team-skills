@@ -365,9 +365,9 @@ async function replacedByForcePush(wt, head, dropped) {
 
 // Brings the checkout `wt`, which is on the PR's branch `head`, to origin's copy of that branch,
 // when no tracked file is changed and the move drops no commit but the PR's own older ones
-// (replacedByForcePush). Returns { updated, fact }: `fact` is null when the checkout now has the
-// PR's latest commit, or has it and commits of the developer's own besides; otherwise it is the
-// reason the checkout was left as it was, for Claude to tell the developer.
+// (replacedByForcePush). Returns { updated, fact }: `fact` is null when the checkout now holds
+// exactly the PR's latest commit; otherwise it is the reason the checkout differs from it, for the
+// developer to see.
 export async function updateToPr(wt, head) {
   const theirs = "origin/" + head;
   await git(wt, "fetch", "origin", head);
@@ -378,7 +378,7 @@ export async function updateToPr(wt, head) {
   ]);
   if (!dropped.length && !lacks) return { updated: false, fact: null };
   if (dropped.length && !(await replacedByForcePush(wt, head, dropped))) {
-    return { updated: false, fact: lacks ? `This worktree's branch ${head} has commits that the PR's branch on GitHub does not, and lacks some that it has, so it was not updated to the PR's latest commit; change neither branch until the developer says how to reconcile them.` : null };
+    return { updated: false, fact: `This worktree's branch ${head} has commits that the PR's branch on GitHub does not${lacks ? ", and lacks some that it has" : ""}, so it was left as it is rather than risk losing them; change neither branch until the developer says how to reconcile them.` };
   }
   if (await git(wt, "status", "--porcelain", "--untracked-files=no")) return { updated: false, fact: `This worktree has uncommitted changes, so it was not updated to the PR's latest commit on ${head}.` };
   // A commit made since `dropped` was read is one that nothing has judged. A fast-forward refuses

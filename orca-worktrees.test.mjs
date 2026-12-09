@@ -189,10 +189,26 @@ test("updateToPr: after the PR's author rewinds the PR to an earlier commit, the
   assert.equal(r.head(), first);
 }));
 
-test("updateToPr: a worktree ahead of the PR with a commit of the developer's own stays as it is, and says nothing", inPrRepos(async r => {
+test("updateToPr: a worktree ahead of the PR with a commit of the developer's own stays as it is, and says so", inPrRepos(async r => {
   r.commitLocal("local");
   const before = r.head();
-  assert.deepEqual(await updateToPr(r.wt, "fix"), { updated: false, fact: null });
+  const { updated, fact } = await updateToPr(r.wt, "fix");
+  assert.equal(updated, false);
+  assert.match(fact, /has commits that the PR's branch on GitHub does not, so it was left/);
+  assert.equal(r.head(), before);
+}));
+
+test("updateToPr: after the PR's author rewinds the PR past a commit that no fetch recorded, the worktree stays where it is, and says so", inPrRepos(async r => {
+  const first = r.theirs();
+  r.push("2");
+  r.git(r.wt, "pull", "-q", "--ff-only", "origin", "fix");
+  r.git(r.wt, "reflog", "expire", "--expire=now", "--all");
+  const before = r.head();
+  r.git(r.author, "reset", "-q", "--hard", first);
+  r.git(r.author, "push", "-q", "--force", "origin", "HEAD:fix");
+  const { updated, fact } = await updateToPr(r.wt, "fix");
+  assert.equal(updated, false);
+  assert.match(fact, /has commits that the PR's branch on GitHub does not/);
   assert.equal(r.head(), before);
 }));
 
