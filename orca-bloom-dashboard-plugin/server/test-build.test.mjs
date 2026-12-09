@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
-import { canTest, statusFile, bloomLabel, buildView, runsBuild, runBuild, START_MS } from "./test-build.mjs";
+import { canTest, statusFile, bloomLabel, bloomArgs, buildView, runsBuild, runBuild, START_MS } from "./test-build.mjs";
 
 const PR = "https://github.com/BloomBooks/BloomDesktop/pull/8123";
 
@@ -19,9 +19,17 @@ test("a PR's status file is named for its repo and number, whatever the case of 
   assert.throws(() => statusFile("d", "https://example.com/x"), /not a GitHub PR/);
 });
 
-test("Bloom's window title names the PR's card, when it has one, and the PR", () => {
+test("Bloom's window title names the PR's card, when it has one, the PR, and the PR's summary, when it has one", () => {
   assert.equal(bloomLabel(PR, "BL-17226"), "BL-17226 PR 8123");
   assert.equal(bloomLabel(PR, null), "PR 8123");
+  assert.equal(bloomLabel(PR, "BL-17226", " Save a page while its Motion preview plays "), "BL-17226 PR 8123: Save a page while its Motion preview plays");
+  assert.equal(bloomLabel(PR, "BL-17226", "  "), "BL-17226 PR 8123");
+});
+
+test("a test build of Bloom starts while another Bloom runs, and its title names the PR", () => {
+  const args = bloomArgs(PR, "BL-17226");
+  assert.ok(args.includes("--automation"));
+  assert.equal(args[args.indexOf("--label") + 1], "BL-17226 PR 8123");
 });
 
 const building = { pr: PR, worktree: "D:/wt", setup: "bash ./init.sh", state: "building", step: "setup", startedAt: 1000 };

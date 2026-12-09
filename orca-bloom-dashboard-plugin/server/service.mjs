@@ -84,7 +84,7 @@ import { READINESS_TARGETS, readinessTarget, mergeOffer, followOffer, followEntr
 import { HARVESTER_REPO, HARVESTER_TARGETS, harvesterTarget, lastSource, harvesterMergeOffer } from "./harvester.mjs";
 import { CROWDIN_NAME, DONE_FILE, CROWDIN_MODEL, CROWDIN_SYNC_PAGE, crowdinWorktree, languagesOf, strayFiles, strayCommits, crowdinStartOffer, crowdinBrief } from "./crowdin.mjs";
 import { parseDone } from "./agent-run.mjs";
-import { canTest, statusFile, bloomLabel, buildView, runsBuild, BLOOM_EXE, DEFAULT_SETUP, TAB_TITLE, TEST_REPO } from "./test-build.mjs";
+import { canTest, statusFile, bloomArgs, buildView, runsBuild, BLOOM_EXE, DEFAULT_SETUP, TAB_TITLE, TEST_REPO } from "./test-build.mjs";
 import { CHAIN_REPO, CHAIN_MODEL, MERGE_UP_DONE_FILE, liveVersions, chainSteps, mergeUpName, mergeUpWorktree, mergeUpOffer, mergeUpBrief } from "./version-chain.mjs";
 import { VIEWER_REPO, FIX_MODEL, FIX_DONE_FILE, FIX_RUN_NAME, nextPatch, versionsOf, withBump, checkScripts, fixWorktree, releaseView, fixBrief } from "./bloompub-release.mjs";
 import os from "node:os";
@@ -1735,7 +1735,7 @@ async function runOrBuild(pr, front) {
   // FEEDBACK=off keeps a reviewer's test run out of Bloom's analytics, as Bloom's own go.sh does.
   // The label goes into Bloom's window title, which tells one PR's Bloom from another's.
   await new Promise((resolve, reject) => {
-    const child = spawn(exe, ["--label", bloomLabel(pr, card)], { cwd: path.dirname(exe), detached: true, stdio: "ignore", env: { ...process.env, FEEDBACK: "off" } });
+    const child = spawn(exe, bloomArgs(pr, card, line.summary), { cwd: path.dirname(exe), detached: true, stdio: "ignore", env: { ...process.env, FEEDBACK: "off" } });
     child.once("error", e => reject(new Error("could not start Bloom: " + e.message)));
     child.once("spawn", () => { child.unref(); resolve(); });
   });

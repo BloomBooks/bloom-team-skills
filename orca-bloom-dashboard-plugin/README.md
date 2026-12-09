@@ -285,8 +285,11 @@ it is solid orange. After a failed build it is red with a dashed border and a "!
 the failed step and the reason in its tooltip. A build whose tab was closed before it finished shows
 as failed. The status file of a worktree that has been removed is deleted. The service runs Bloom
 with `FEEDBACK=off`, so that a reviewer's test run stays out of Bloom's analytics, and with
-`--label` naming the PR's card and the PR (`bloomLabel`), so that Bloom's window title reads, for
-example, "Bloom BL-17226 PR 9017".
+`--label` naming the PR's card, the PR and the summary that the dashboard shows for it
+(`bloomLabel`), so that Bloom's window title reads, for example, "Bloom BL-17226 PR 9017: Save a
+page while its Motion preview plays". It also passes `--automation` (`bloomArgs`), which lets the test
+build start while another Bloom runs, where Bloom otherwise quits because another Bloom holds its
+single-instance token. Bloom then shows its ports in the window title too.
 
 The board picker in the page's top bar lists each Kanban Board that holds one of the developer's
 unresolved cards, with the count, and "every board". A choice posts `set-board`, which the service

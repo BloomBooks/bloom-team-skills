@@ -42,10 +42,22 @@ export function statusFile(dir, pr) {
 
 /**
  * What Bloom's window title says after "Bloom" when a PR's test build runs (Bloom's --label
- * argument): the card that the PR names, when it names one, and the PR's number, as in
- * "BL-17226 PR 9017".
+ * argument): the card that the PR names, when it names one, the PR's number, and the summary that
+ * the dashboard shows for the PR, when it has one, as in "BL-17226 PR 9017: Save a page while its
+ * Motion preview plays".
  */
-export const bloomLabel = (pr, card) => [card, "PR " + parsePr(pr).number].filter(Boolean).join(" ");
+export const bloomLabel = (pr, card, summary) => {
+  const label = [card, "PR " + parsePr(pr).number].filter(Boolean).join(" ");
+  const text = String(summary || "").trim();
+  return text ? `${label}: ${text}` : label;
+};
+
+/**
+ * The arguments that a PR's test build of Bloom runs with: its --label (bloomLabel), and
+ * --automation, which lets it start while another Bloom runs. Without --automation, Bloom quits
+ * when another Bloom holds its single-instance token. Bloom has had both arguments since March 2026.
+ */
+export const bloomArgs = (pr, card, summary) => ["--label", bloomLabel(pr, card, summary), "--automation"];
 
 /**
  * What the page shows for a status file's content, or null when there is none:
