@@ -6,9 +6,11 @@
 //
 //   node test-build.mjs <status file>
 //
-// The status file: { pr, worktree, setup, state: "building" | "ready" | "failed", step, reason,
-// commit, changes, pid, tab, startedAt, endedAt }. The service writes pr, worktree, setup (the setup
-// command), state "building", step "starting" and startedAt before it starts the script. `commit`
+// The status file: { pr, worktree, setup, run, state: "building" | "ready" | "failed", step,
+// reason, commit, changes, pid, tab, startedAt, endedAt }. The service writes pr, worktree, setup
+// (the setup command), run (the arguments that Bloom starts with once it is built, bloomArgs, or
+// none to leave it unstarted), state "building", step "starting" and startedAt before it starts
+// the script. `commit`
 // and `changes` are the worktree's checkoutNow (git.mjs) when the build began, and `tab` is the
 // Orca handle of the script's terminal.
 import fs from "node:fs";
@@ -82,14 +84,31 @@ export const runsBuild = (view, { head, changes, built }) =>
   view?.state === "ready" && !!built && view.commit === head && view.changes === changes;
 
 /**
- * Runs the build that `status` describes, recording each step through `write(changes)`. Returns
- * the last changes written: state "ready", or state "failed" with the step and the reason.
+ * Starts BLOOM_EXE of the worktree `wt` with the arguments `args`, apart from the process that
+ * starts it, so that Bloom stays open when that process ends. FEEDBACK=off keeps a reviewer's test
+ * run out of Bloom's analytics, as Bloom's own go.sh does. Resolves once Bloom has started.
+ */
+export function startBloom(wt, args) {
+  const exe = path.join(wt, BLOOM_EXE);
+  return new Promise((resolve, reject) => {
+    const child = spawn(exe, args, { cwd: path.dirname(exe), detached: true, stdio: "ignore", env: { ...process.env, FEEDBACK: "off" } });
+    child.once("error", e => reject(new Error("could not start Bloom: " + e.message)));
+    child.once("spawn", () => { child.unref(); resolve(); });
+  });
+}
+
+/**
+ * Runs the build that `status` describes, recording each step through `write(changes)`, and then,
+ * when the build succeeded and `status.run` holds Bloom's arguments, starts Bloom with them. Returns
+ * the last changes written: state "ready", or state "failed" with the step and the reason. A Bloom
+ * that does not start leaves the build ready, and `launchError` says why.
  *   run(command, args)  runs a program in the worktree and resolves to its exit code
  *   bloomRunning()      whether the worktree's Release build of Bloom is running, which locks its files
  *   checkout()          resolves to the worktree's checkoutNow, { head, changes }
  *   built()             whether BLOOM_EXE is there
+ *   launch(args)        starts the built Bloom with `args` (startBloom)
  */
-export async function runBuild(status, { run, write, bloomRunning, checkout, built, now = Date.now }) {
+export async function runBuild(status, { run, write, bloomRunning, checkout, built, launch, now = Date.now }) {
   const fail = (step, reason) => { const c = { state: "failed", step, reason, endedAt: now() }; write(c); return c; };
   if (bloomRunning()) return fail("starting", "the Release build of Bloom from this worktree is running; close it and build again");
   const { head, changes } = await checkout();
@@ -102,7 +121,9 @@ export async function runBuild(status, { run, write, bloomRunning, checkout, bui
   if (!built()) return fail("build", `the build left no ${BLOOM_EXE}`);
   const done = { state: "ready", step: "", reason: "", endedAt: now() };
   write(done);
-  return done;
+  if (!status.run) return done;
+  try { await launch(status.run); return done; }
+  catch (e) { return { ...done, launchError: e.message }; }
 }
 
 if (isMain(import.meta.url)) {
@@ -128,7 +149,11 @@ if (isMain(import.meta.url)) {
     },
     checkout: () => checkoutNow(wt),
     built: () => fs.existsSync(exe),
+    launch: args => startBloom(wt, args),
   });
-  say(result.state === "ready" ? `Bloom is built. The PR's Bloom button on the dashboard runs ${exe}` : `FAILED at ${result.step}: ${result.reason}`);
+  const runs = `The PR's Bloom button on the dashboard runs ${exe}`;
+  say(result.state !== "ready" ? `FAILED at ${result.step}: ${result.reason}`
+    : result.launchError ? `Bloom is built, but ${result.launchError}. ${runs}`
+    : status.run ? `Bloom is built and started. ${runs}` : `Bloom is built. ${runs}`);
   process.exit(result.state === "ready" ? 0 : 1);
 }

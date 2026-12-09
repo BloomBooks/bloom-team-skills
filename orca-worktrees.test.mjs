@@ -113,3 +113,42 @@ test("updateToPr: a branch that has commits the PR lacks, and lacks some it has,
   assert.match(fact, /has commits that the PR's branch on GitHub does not/);
   assert.equal(r.head(), before);
 }));
+
+// The PR's author rewrites the PR's commit and force-pushes it, after the worktree fetched the old one.
+const forcePush = r => {
+  r.git(r.wt, "fetch", "origin");
+  r.push("2");
+  r.git(r.wt, "fetch", "origin");
+  r.git(r.wt, "merge", "--ff-only", "origin/fix");
+  fs.writeFileSync(path.join(r.author, "f.txt"), "2 rewritten");
+  r.git(r.author, "commit", "-a", "--amend", "-m", "2 rewritten");
+  r.git(r.author, "push", "--force", "origin", "HEAD:fix");
+};
+
+test("updateToPr: after the PR's author force-pushes, a worktree on the PR's older commit moves to its latest", inPrRepos(async r => {
+  forcePush(r);
+  assert.deepEqual(await updateToPr(r.wt, "fix"), { updated: true, fact: null });
+  assert.equal(r.head(), r.theirs());
+  assert.equal(r.git(r.wt, "rev-parse", "--abbrev-ref", "HEAD"), "fix");
+}));
+
+test("updateToPr: after a force-push, a local commit that was never on the PR's branch keeps the worktree where it is", inPrRepos(async r => {
+  forcePush(r);
+  fs.writeFileSync(path.join(r.wt, "g.txt"), "local");
+  r.git(r.wt, "add", "."); r.git(r.wt, "commit", "-m", "local");
+  const before = r.head();
+  const { updated, fact } = await updateToPr(r.wt, "fix");
+  assert.equal(updated, false);
+  assert.match(fact, /has commits that the PR's branch on GitHub does not/);
+  assert.equal(r.head(), before);
+}));
+
+test("updateToPr: after a force-push, changed tracked files keep the worktree where it is", inPrRepos(async r => {
+  forcePush(r);
+  const before = r.head();
+  fs.writeFileSync(path.join(r.wt, "f.txt"), "mine");
+  const { updated, fact } = await updateToPr(r.wt, "fix");
+  assert.equal(updated, false);
+  assert.match(fact, /uncommitted changes/);
+  assert.equal(r.head(), before);
+}));

@@ -80,15 +80,36 @@ test("the Bloom button builds again when the worktree is on another commit or ha
 });
 
 // Runs runBuild with programs that exit with the given codes, and returns what ran and what was written.
-async function build({ codes = {}, bloomRunning = false, built = true, setup = building.setup } = {}) {
-  const ran = [], written = [];
-  const result = await runBuild({ ...building, setup }, {
+async function build({ codes = {}, bloomRunning = false, built = true, setup = building.setup, run, launchFails = false } = {}) {
+  const ran = [], written = [], launched = [];
+  const result = await runBuild({ ...building, setup, ...(run ? { run } : {}) }, {
     run: async (command, args) => { ran.push([command, ...args].join(" ")); return codes[command] ?? 0; },
     write: c => written.push(c),
     bloomRunning: () => bloomRunning, checkout: async () => ({ head: "abc123", changes: "m1" }), built: () => built, now: () => 42,
+    launch: async args => { if (launchFails) throw new Error("could not start Bloom: denied"); launched.push(args); },
   });
-  return { ran, written, result };
+  return { ran, written, result, launched };
 }
+
+test("a build that succeeds starts Bloom with the arguments that the status file records", async () => {
+  const args = bloomArgs(PR, "BL-17226");
+  const { launched, result } = await build({ run: args });
+  assert.deepEqual(launched, [args]);
+  assert.equal(result.state, "ready");
+});
+
+test("a build that fails, or that records no arguments for Bloom, starts no Bloom", async () => {
+  assert.deepEqual((await build({ run: ["--automation"], codes: { dotnet: 1 } })).launched, []);
+  assert.deepEqual((await build({ run: ["--automation"], built: false })).launched, []);
+  assert.deepEqual((await build()).launched, []);
+});
+
+test("a Bloom that does not start leaves the build ready, and says why", async () => {
+  const { written, result } = await build({ run: ["--automation"], launchFails: true });
+  assert.equal(result.state, "ready");
+  assert.match(result.launchError, /denied/);
+  assert.equal(written.at(-1).state, "ready");
+});
 
 test("a build runs the setup command, then the Release build, and records the code it built", async () => {
   const { ran, written, result } = await build({ setup: "bash ./mine.sh" });
