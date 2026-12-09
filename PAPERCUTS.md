@@ -12,7 +12,7 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
 
 - **Cut:** On John's machine, `supabase start` could not bind its default ports 54321 (API) and 54322 (Postgres), because the TCP excluded port ranges that Hyper-V and WinNAT reserve (`netsh int ipv4 show excludedportrange protocol=tcp`) included 54255-54354. The Docker error names the port and does not say that Windows reserved it.
 - **Idea:** A line in `windows-agent-gotchas`: when a local server cannot bind a port, check the excluded ranges first. For Supabase, move the ports in `supabase/config.toml` (bloom-accounts uses 553xx), and write the chosen ports where every agent and script reads them.
-- **Context:** bloom-accounts, first local Supabase stack; a subagent of Claude Fable 5.2 following a prompt from Hatton. The Vitest entry of 2026-10-17 below is the same cause on another port.
+- **Context:** bloom-accounts, first local Supabase stack; a subagent of Claude Fable 5.2 following a prompt from Hatton.
 
 ## 2026-12-07 — Two preflight reports whose names differ only in case show as an uncommitted change forever on Windows
 
@@ -133,23 +133,6 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
   its own ports and a full import for each task.
 - **Context:** bloom-core-supabase readiness work 2026-07-18; CI-fixture agent vs a
   concurrent reset during B-track parallelism.
-
-## 2026-10-17 — Vitest's browser tests can't start when Windows reserves port 63315
-
-- **Cut:** In BloomDesktop, `pnpm exec vitest run` passed all the jsdom files but never ran the
-  `*.browser.spec.ts` files: `listen EACCES: permission denied ::1:63315`, even with the Bash sandbox
-  off. Port 63315 is Vitest browser mode's default API port, and this machine's TCP excluded port
-  ranges (`netsh int ipv4 show excludedportrange protocol=tcp`, which Hyper-V and WinNAT reserve)
-  included 63252-63351. The summary still printed "140 passed", so the run reads as green.
-  `--browser.api.port` on the command line has no effect, because the browser project's own config
-  does not inherit it.
-- **Idea:** Set `browser.api.port` in the browser project of `vite.config.mts` to a port outside the
-  usual reservations, or have the test script check the excluded ranges first. Meanwhile, a
-  temporary config that copies the browser project with `api: { port: 63360 }` runs them.
-- **Context:** BL-17020 undo, the whole-suite run before adding commits to PR 8484.
-- seen again 2026-12-02 (merging master into PR 8609, BL-17110): the excluded range is now
-  63301-63400, which still holds 63315. Adding `api: { port: 51735 }` to the browser block of
-  `vite.config.mts` for the one run, then reverting it, ran them.
 
 ## 2026-11-10 — The reviewable CLI hangs from an agent's Bash call unless stdin is closed
 
