@@ -83,7 +83,7 @@ flowchart TB
 | The developer's last 50 merged PRs whose titles have a place in a one-at-a-time PR sequence (`gather.mjs`, `mergedSequencePrs`) | `gather.mjs --core` | polled | with the cards and PRs |
 | History, "Back with you for review", "Review up for grabs", worktrees of resolved cards | `gather.mjs` | polled | every 15 min while visible; Refresh |
 | The developer's review marks; comments waiting | GitHub and Reviewable, one request at a time | polled | every 60 s while visible for a PR whose step depends on it, otherwise every 5 min; at once when the window gains focus |
-| The Charts tab: BloomBooks' open PRs over two weeks, PRs merged each month over five years, user bug reports each quarter over ten years (`server/charts.mjs`) | GitHub search; YouTrack, cards with reporter `auto_report_creator` | read when the page asks (`GET /charts/<name>`) | only once the developer opens the Charts tab, and on its "Read the charts again" |
+| The Charts tab: BloomBooks' open PRs over two weeks, PRs merged each month over five years, reports by users per Bloom version, split into release and beta (`server/charts.mjs`) | GitHub search; YouTrack, cards in BL with reporter `auto_report_creator`, leaving out the team's addresses (`TEAM_ADDRESSES`) and anyone who sent a report from a build made from source | read when the page asks (`GET /charts/<name>`) | only once the developer opens the Charts tab, and on its "Read the charts again" |
 | Prose | `claude -p` | computed | when the facts it describes have changed and stayed so for 2 min |
 | To-do items | the developer | `tasks.json` | the one file that nothing can work out again |
 

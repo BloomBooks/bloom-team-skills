@@ -5,7 +5,18 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
-import { prSource, sampleTimes, openAt, monthsBack, quartersBack, perQuarter } from "./charts.mjs";
+import { prSource, sampleTimes, openAt, monthsBack, VERSIONS, withReports, byUsers } from "./charts.mjs";
+
+test("the version chart asks about 4.0 to 7.9 and keeps only versions with reports from a release or a beta", () => {
+  assert.equal(VERSIONS[0], "4.0");
+  assert.ok(VERSIONS.includes("6.6") && VERSIONS.includes("5.7"));
+  assert.equal(VERSIONS.at(-1), "7.9");
+  // 5.7 had only alphas, which are in neither count; 5.8 and 5.9 were never made.
+  assert.deepEqual(withReports(["5.6", "5.7", "5.8", "6.0"], [53, 0, 0, 49], [87, 0, 0, 0]), [
+    { version: "5.6", release: 53, beta: 87 },
+    { version: "6.0", release: 49, beta: 0 },
+  ]);
+});
 
 test("prSource tells bots, Greenhouse workers and people apart", () => {
   assert.equal(prSource({ title: "Bump lodash", author: { __typename: "Bot", login: "dependabot" } }), "bot");
@@ -45,22 +56,6 @@ test("monthsBack gives whole calendar months ending with the current one", () =>
   ]);
 });
 
-test("quartersBack and perQuarter count each report in the quarter it was made, resolved or open", () => {
-  const quarters = quartersBack(new Date(2026, 11, 8).getTime(), 3);
-  assert.deepEqual(quarters.map(q => q.quarter), ["2026 Q2", "2026 Q3", "2026 Q4"]);
-  const rows = perQuarter([
-    { created: new Date(2026, 3, 1).getTime(), resolved: 1 },
-    { created: new Date(2026, 5, 30, 23).getTime(), resolved: null },
-    { created: new Date(2026, 6, 1).getTime(), resolved: null },
-    { created: new Date(2025, 11, 31).getTime(), resolved: 1 },
-  ], quarters);
-  assert.deepEqual(rows, [
-    { quarter: "2026 Q2", resolved: 1, open: 1 },
-    { quarter: "2026 Q3", resolved: 0, open: 1 },
-    { quarter: "2026 Q4", resolved: 0, open: 0 },
-  ]);
-});
-
 // page/charts.js, run with just enough of a browser for its chart definitions.
 function pageCharts() {
   const colors = { "--muted": "#8b95a5", "--line": "#232a35", "--fg": "#e6eaf0", "--accent": "#5eb1ff", "--agent": "#7fd1ae", "--done": "#c792ea", "--you": "#ffb454", "--font-body": "Segoe UI" };
@@ -89,9 +84,18 @@ test("Open PRs: people's and workers' PRs are counted, and bots' start hidden", 
   assert.deepEqual(Array.from(config.data.datasets, d => !!d.hidden), [false, false, true]);
 });
 
-test("User bug reports: the line counts the last four full quarters and every report still open", () => {
-  const quarters = Array.from({ length: 10 }, (_, i) => ({ quarter: `20${17 + Math.floor(i / 4)} Q${i % 4 + 1}`, resolved: i, open: 1 }));
-  const { sub } = pageCharts()["user-reports"].draw({ quarters });
-  // The last full quarters are 5..8: 5+6+7+8 resolved plus 4 open; the four before are 1..4 plus 4.
-  assert.match(sub, /^30 reports in the last four full quarters, against 14 in the four before\. 10 of the ten years' reports are still open\.$/);
+test("Reports by users per version: release and beta bars stack, and the line names the version with the most", () => {
+  const versions = [{ version: "6.1", release: 77, beta: 25 }, { version: "6.2", release: 42, beta: 78 }, { version: "6.5", release: 0, beta: 16 }];
+  const { sub, config } = pageCharts()["reports-by-version"].draw({ versions });
+  assert.match(sub, /^The most came from Bloom 6\.2: 42 from its release and 78 from its betas\. Bloom 6\.5 has 0 from its release and 16 from its betas so far\.$/);
+  assert.deepEqual(Array.from(config.data.datasets, d => d.label), ["Release", "Beta"]);
+  assert.equal(config.options.scales.y.stacked, true);
 });
+
+test("byUsers leaves out the team's reports and those of anyone who ran a build made from source, and keeps one with no address", () => {
+  const report = email => ({ created: 1, customFields: email == null ? [] : [{ name: "Reporter Email", value: email }] });
+  const developers = new Set(["noel_chou@sil.org"]);
+  const kept = byUsers([report("Colin_Suggett@sil.org"), report(" bharanidharan.j@ecgroup-intl.com"), report("Noel_Chou@sil.org"), report("someone@example.org"), report(null)], developers);
+  assert.deepEqual(kept.map(i => i.customFields[0]?.value ?? null), ["someone@example.org", null]);
+});
+

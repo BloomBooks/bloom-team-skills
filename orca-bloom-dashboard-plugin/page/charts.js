@@ -106,34 +106,37 @@
     },
   };
 
-  const userReports = {
-    name: "user-reports",
-    title: "User bug reports over time",
-    tip: "The YouTrack cards that Bloom's problem report dialog made (reporter auto_report_creator) in each quarter of the last ten years, split by whether YouTrack shows them resolved now. The current quarter is lighter because it is not over.",
-    draw({ quarters }) {
-      const sum = list => list.reduce((a, q) => a + q.resolved + q.open, 0);
-      const stillOpen = quarters.reduce((a, q) => a + q.open, 0);
-      const last = quarters.length - 1;
+  const reportsByVersion = {
+    name: "reports-by-version",
+    title: "Reports by users per version",
+    tip: "Reports that Bloom's problem report dialog sent to YouTrack's BL project (reporter auto_report_creator) from people outside the team, counted by the Bloom version that sent each one and split by whether it was a release or a beta, from the version line in the report (an internal release or beta counts as one). The team's own reports are left out: those whose Reporter Email is one of the team's addresses in server/charts.mjs, or an address that has ever sent a report from a build made from source. So are reports from alphas and from BloomFAL, the harvester's reports (which the same reporter files in BH), and reports that name no version, such as Team Collection sync problems and Freeze Doctor reports. Bloom 3 names no channel, so the chart starts at 4.0. A version's count grows for as long as people use it, so the newest is lighter: it has had the least time.",
+    draw({ versions }) {
+      const last = versions.length - 1;
+      const total = v => v.release + v.beta;
+      const most = versions.reduce((a, v) => (total(v) > total(a) ? v : a), versions[0]);
       const options = baseOptions();
       options.scales.x.stacked = true;
       options.scales.y.stacked = true;
-      options.scales.x.ticks.callback = (_, i) => quarters[i].quarter.endsWith("Q1") ? quarters[i].quarter.slice(0, 4) : "";
       options.plugins.tooltip.callbacks = {
-        title: items => quarters[items[0].dataIndex].quarter.replace(/(\d+) (Q\d)/, "$2 $1") + (items[0].dataIndex === last ? " (so far)" : ""),
+        title: items => `Bloom ${versions[items[0].dataIndex].version}${items[0].dataIndex === last ? " (so far)" : ""}`,
         footer: items => `${n(items.reduce((s, i) => s + i.parsed.y, 0))} reports`,
       };
       const bars = (label, key, color) => ({
-        label, data: quarters.map(q => q[key]), borderRadius: 2, categoryPercentage: 0.85, barPercentage: 0.9,
-        backgroundColor: quarters.map((_, i) => alpha(color, i === last ? 0.35 : 0.85)),
+        label, data: versions.map(v => v[key]), borderRadius: 2, categoryPercentage: 0.85, barPercentage: 0.9,
+        backgroundColor: versions.map((_, i) => alpha(color, i === last ? 0.35 : 0.85)),
       });
       return {
-        sub: `${n(sum(quarters.slice(-5, -1)))} reports in the last four full quarters, against ${n(sum(quarters.slice(-9, -5)))} in the four before. ${n(stillOpen)} of the ten years' reports are still open.`,
-        config: { type: "bar", data: { labels: quarters.map(q => q.quarter), datasets: [bars("Resolved", "resolved", css("--accent")), bars("Still open", "open", css("--you"))] }, options },
+        sub: `The most came from Bloom ${most.version}: ${n(most.release)} from its release and ${n(most.beta)} from its betas. Bloom ${versions[last].version} has ${n(versions[last].release)} from its release and ${n(versions[last].beta)} from its betas so far.`,
+        config: {
+          type: "bar",
+          data: { labels: versions.map(v => v.version), datasets: [bars("Release", "release", css("--you")), bars("Beta", "beta", css("--accent"))] },
+          options,
+        },
       };
     },
   };
 
-  const CHARTS = [openPrs, mergedPrs, userReports];
+  const CHARTS = [openPrs, mergedPrs, reportsByVersion];
 
   // ---- a chart's card --------------------------------------------------------------------------
 

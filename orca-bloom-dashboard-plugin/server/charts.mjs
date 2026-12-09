@@ -5,8 +5,8 @@
 //   open-prs      BloomBooks' open PRs every 6 hours over the last 14 days, split into people's,
 //                 Greenhouse workers' and bots' PRs
 //   merged-prs    BloomBooks' PRs merged in each month of the last 5 years
-//   user-reports  the YouTrack cards that Bloom's problem reports made (reporter auto_report_creator)
-//                 in each quarter of the last 10 years, split into resolved and still open
+//   reports-by-version  reports by users (byUsers) by the Bloom version that sent each one, split into
+//                 release and beta
 import { ghJson } from "./gh.mjs";
 import { byGreenhouseWorker } from "./reviewed.mjs";
 import { callService } from "../../bloom-services/sources.mjs";
@@ -93,48 +93,80 @@ export async function mergedPrs(now = Date.now()) {
   return { org: ORG, months: months.map((m, k) => ({ month: m.month, merged: answer.data[`m${k}`].issueCount })) };
 }
 
-// ---- User bug reports ---------------------------------------------------------------------------
+// ---- Reports by users per version ----------------------------------------------------------------
 
-/** The `count` calendar quarters that end with the quarter of `now`, oldest first: [{ quarter:
- * "2024 Q3", from: <ms>, to: <ms> }], `to` being the start of the next quarter. */
-export function quartersBack(now, count) {
-  const d = new Date(now);
-  const current = Math.floor(d.getMonth() / 3);
-  const quarters = [];
-  for (let k = count - 1; k >= 0; k--) {
-    const from = new Date(d.getFullYear(), (current - k) * 3, 1);
-    const to = new Date(from.getFullYear(), from.getMonth() + 3, 1);
-    quarters.push({ quarter: `${from.getFullYear()} Q${from.getMonth() / 3 + 1}`, from: from.getTime(), to: to.getTime() });
+// A report by a user is a card that Bloom's problem report dialog made in BL (reporter
+// auto_report_creator) for someone outside the team, from a release or a beta of Bloom. The same
+// reporter also files the harvester's reports, in BH. The team's own reports come from the addresses
+// below, and from any address that has ever sent a report from a build of Bloom made from its source
+// code, since only a developer runs one.
+const REPORTS = "project: BL reporter: auto_report_creator";
+export const TEAM_ADDRESSES = new Set([
+  "colin_suggett@sil.org", "heather_sullivan@sil.org", "bharanidharan.j@ecgroup-intl.com", "saibharanidharan76@gmail.com",
+  "john_hatton@sil.org", "john_thomson@sil.org", "stephen_mcconnel@sil.org", "andrew_polk@sil.org",
+  "suzanne_hatton@sil.org", "len_wallstrom@sil.org", "fraser_bennett@sil-lead.org", "fraser_bennett@sil.org",
+]);
+
+// A report's description has a line such as "Version: Version 6.5.1234 Beta", and the next line
+// starts "CommandLine:". So the phrase "<channel> CommandLine" finds the reports from one channel,
+// and matches nowhere else in a report. Bloom 3 wrote a build date there instead of a channel, so
+// the version chart starts at 4.0.
+const fromChannel = channel => `"${channel} CommandLine"`;
+/** The channels that each bar of the version chart counts. Alpha, Developer/Debug and FAL (a
+ * separate build, BloomFAL.exe) are in neither. */
+export const CHANNELS = { release: ["Release", "ReleaseInternal"], beta: ["Beta", "BetaInternal"] };
+
+/** The address in a report's Reporter Email field, in lower case; "" when it has none. */
+const reporterOf = issue => String(issue.customFields?.find(c => c.name === "Reporter Email")?.value ?? "").trim().toLowerCase();
+
+/** The `issues` that someone outside the team reported: neither one of TEAM_ADDRESSES nor one of
+ * `developers`. A report with no Reporter Email is kept. */
+export const byUsers = (issues, developers = new Set()) => issues.filter(i => { const e = reporterOf(i); return !TEAM_ADDRESSES.has(e) && !developers.has(e); });
+
+/** Every report that `query` finds among REPORTS, with its id, creation time and Reporter Email. */
+async function reportsFound(query) {
+  const issues = [];
+  for (let skip = 0; ; skip += 500) {
+    const page = await (await callService("youtrack", `/issues?${new URLSearchParams({ query: `${REPORTS} ${query}`, fields: "idReadable,created,customFields(name,value)", customFields: "Reporter Email", $top: "500", $skip: String(skip) })}`)).json();
+    issues.push(...page);
+    if (page.length < 500) return issues;
   }
-  return quarters;
 }
 
-/** How many of `issues` ({ created, resolved } in ms, resolved null while open) were created in each
- * of `quarters`, split by whether they are resolved now: [{ quarter, resolved, open }]. */
-export function perQuarter(issues, quarters) {
-  const rows = quarters.map(q => ({ quarter: q.quarter, resolved: 0, open: 0 }));
-  for (const i of issues) {
-    const k = quarters.findIndex(q => q.from <= i.created && i.created < q.to);
-    if (k >= 0) rows[k][i.resolved ? "resolved" : "open"]++;
-  }
-  return rows;
+/** The address of everyone who has sent a report from a build of Bloom made from its source code
+ * ("Developer/Debug"). */
+const developerAddresses = async () => new Set((await reportsFound(fromChannel("Developer/Debug"))).map(reporterOf).filter(Boolean));
+
+/** Every version that the version chart asks about, oldest first: 4.0 to 7.9. */
+export const VERSIONS = [4, 5, 6, 7].flatMap(major => Array.from({ length: 10 }, (_, minor) => `${major}.${minor}`));
+
+/** `versions` with their counts from releases and betas ([{ version, release, beta }]), leaving out
+ * each version with neither: a number that Bloom skipped, one that only ever had alphas (5.7), or
+ * one it has not reached. */
+export function withReports(versions, release, beta) {
+  return versions.map((version, k) => ({ version, release: release[k], beta: beta[k] })).filter(v => v.release + v.beta > 0);
 }
 
-export async function userReports(now = Date.now()) {
-  const quarters = quartersBack(now, 40);
-  // Each year's cards are read at the same time, a page of 500 (YouTrack's most) after another.
-  const years = [...new Set(quarters.map(q => new Date(q.from).getFullYear()))];
-  const ofYear = async year => {
-    const query = `reporter: auto_report_creator created: ${year}-01-01 .. ${year}-12-31`;
-    const issues = [];
-    for (let skip = 0; ; skip += 500) {
-      const page = await (await callService("youtrack", `/issues?${new URLSearchParams({ query, fields: "created,resolved", $top: "500", $skip: String(skip) })}`)).json();
-      issues.push(...page);
-      if (page.length < 500) return issues;
-    }
+/** Runs the `tasks` (functions that return promises), at most `limit` at a time, and returns their results in order. */
+async function atMost(limit, tasks) {
+  const results = [];
+  let next = 0;
+  await Promise.all(Array.from({ length: limit }, async () => {
+    while (next < tasks.length) { const k = next++; results[k] = await tasks[k](); }
+  }));
+  return results;
+}
+
+export async function reportsByVersion() {
+  const developers = await developerAddresses();
+  // One search for each version and channel.
+  const count = (version, channels) => async () => {
+    const found = await Promise.all(channels.map(c => reportsFound(`"Version: Version ${version}" ${fromChannel(c)}`)));
+    return byUsers(found.flat(), developers).length;
   };
-  return { quarters: perQuarter((await Promise.all(years.map(ofYear))).flat(), quarters) };
+  const counts = await atMost(8, VERSIONS.flatMap(v => [count(v, CHANNELS.release), count(v, CHANNELS.beta)]));
+  return { versions: withReports(VERSIONS, counts.filter((_, k) => k % 2 === 0), counts.filter((_, k) => k % 2 === 1)) };
 }
 
 /** The readers by the name in GET /charts/<name>. */
-export const CHARTS = { "open-prs": openPrs, "merged-prs": mergedPrs, "user-reports": userReports };
+export const CHARTS = { "open-prs": openPrs, "merged-prs": mergedPrs, "reports-by-version": reportsByVersion };
