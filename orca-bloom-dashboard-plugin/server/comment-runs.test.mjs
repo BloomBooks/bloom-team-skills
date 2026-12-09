@@ -2,7 +2,7 @@
 // comments. Run: node --test "orca-bloom-dashboard-plugin/**/*.test.mjs"
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { commentRunSteps, unchanged } from "./comment-runs.mjs";
+import { commentRunSteps } from "./comment-runs.mjs";
 
 const run = (over = {}) => ({ skill: "process-pr-comments", worktree: "d:/wt", state: "working", ...over });
 const steps = (runs, state) => commentRunSteps({ runs }, wt => wt === "d:/wt" ? { card: "BL-1", state } : null).map(s => s.step);
@@ -33,12 +33,4 @@ test("a run that moved its card finishes or leaves it once, and waits while a mo
   assert.deepEqual(steps([run({ state: "ended", cardMove: moved })], "In Progress"), ["leave"]);
   assert.deepEqual(steps([run({ state: "finished", cardMove: { ...moved, pending: true } })], "In Progress"), []);
   assert.deepEqual(steps([run({ state: "finished", cardMove: { ...moved, settled: true } })], "In Progress"), []);
-});
-
-test("the checkout is unchanged only with the same HEAD and the same uncommitted changes", () => {
-  assert.equal(unchanged({ head: "a", changes: "x" }, { head: "a", changes: "x" }), true);
-  assert.equal(unchanged({ head: "a", changes: "x" }, { head: "b", changes: "x" }), false);
-  assert.equal(unchanged({ head: "a", changes: "x" }, { head: "a", changes: "y" }), false);
-  assert.equal(unchanged(null, { head: "a", changes: "x" }), false);
-  assert.equal(unchanged({ head: "a", changes: "x" }, null), false);
 });

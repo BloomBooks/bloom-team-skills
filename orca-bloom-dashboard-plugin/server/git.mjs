@@ -136,6 +136,9 @@ export async function checkoutNow(wt) {
   return { head, changes: hash.digest("hex") };
 }
 
+/** Whether two checkoutNow readings are of the same code; a reading that is missing is never the same. */
+export const unchanged = (before, after) => !!before && !!after && before.head === after.head && before.changes === after.changes;
+
 /**
  * Watches the git folders of the given worktrees and calls onChange(worktree) a second after one
  * changes. `set(paths)` replaces the watched set; `close()` stops everything.

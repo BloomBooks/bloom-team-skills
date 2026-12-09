@@ -16,7 +16,7 @@ import path from "node:path";
 import { spawn, execFileSync } from "node:child_process";
 import { isMain } from "../../is-main.mjs";
 import { parsePr } from "../../orca-worktrees.mjs";
-import { checkoutNow } from "./git.mjs";
+import { checkoutNow, unchanged } from "./git.mjs";
 import { writeJsonFile } from "./env.mjs";
 
 // The only repo whose PRs get a test build ("owner/name", lower case, as parsePr gives it).
@@ -79,7 +79,7 @@ export function buildView(status, { now, alive }) {
  * now, `head` and `changes` being the worktree's checkoutNow (git.mjs).
  */
 export const runsBuild = (view, { head, changes, built }) =>
-  view?.state === "ready" && !!built && view.commit === head && view.changes === changes;
+  view?.state === "ready" && !!built && unchanged({ head: view.commit, changes: view.changes }, { head, changes });
 
 /**
  * Starts BLOOM_EXE of the worktree `wt` with the arguments `args`, apart from the process that
@@ -97,9 +97,10 @@ export function startBloom(wt, args) {
 
 /**
  * Runs the build that `status` describes, recording each step through `write(changes)`, and then,
- * when the build succeeded, starts Bloom with the arguments in `status.run`. Returns
- * the last changes written: state "ready", or state "failed" with the step and the reason. A Bloom
- * that does not start leaves the build ready, and `launchError` says why.
+ * when the build succeeded and the worktree still holds the code it built, starts Bloom with the
+ * arguments in `status.run`. Returns the last changes written: state "ready", or state "failed"
+ * with the step and the reason. A build ready while the worktree holds other code has `notStarted`,
+ * which says so; a Bloom that fails to start leaves the build ready, and `launchError` says why.
  *   run(command, args)  runs a program in the worktree and resolves to its exit code
  *   bloomRunning()      whether the worktree's Release build of Bloom is running, which locks its files
  *   checkout()          resolves to the worktree's checkoutNow, { head, changes }
@@ -119,6 +120,8 @@ export async function runBuild(status, { run, write, bloomRunning, checkout, bui
   if (!built()) return fail("build", `the build left no ${BLOOM_EXE}`);
   const done = { state: "ready", step: "", reason: "", endedAt: now() };
   write(done);
+  // The worktree can change during a build of several minutes; then the build is not of its code.
+  if (!unchanged({ head, changes }, await checkout())) return { ...done, notStarted: "the worktree's code changed during the build, so Bloom was not started; the PR's Bloom button will build it again" };
   try { await launch(status.run); return done; }
   catch (e) { return { ...done, launchError: e.message }; }
 }
@@ -150,6 +153,7 @@ if (isMain(import.meta.url)) {
   });
   const runs = `The PR's Bloom button on the dashboard runs ${exe}`;
   say(result.state !== "ready" ? `FAILED at ${result.step}: ${result.reason}`
+    : result.notStarted ? `Bloom is built, but ${result.notStarted}.`
     : result.launchError ? `Bloom is built, but ${result.launchError}. ${runs}` : `Bloom is built and started. ${runs}`);
   process.exit(result.state === "ready" ? 0 : 1);
 }

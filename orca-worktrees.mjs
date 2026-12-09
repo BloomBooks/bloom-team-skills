@@ -14,6 +14,8 @@ import { promisify } from "node:util";
 
 const execP = promisify(exec);
 const execFileP = promisify(execFile);
+// Runs git in the checkout `wt` and resolves to its trimmed output.
+const git = async (wt, ...args) => (await execFileP("git", ["-C", wt, ...args], { windowsHide: true })).stdout.trim();
 
 let log = () => {};
 export function setLog(fn) { log = fn; }
@@ -247,12 +249,6 @@ export async function prHeadBranch(repo, number) {
   return head;
 }
 
-// Whether commit `a` is an ancestor of `b` in the checkout `wt` (or the same commit).
-async function isAncestor(wt, a, b) {
-  try { await execFileP("git", ["-C", wt, "merge-base", "--is-ancestor", a, b], { windowsHide: true }); return true; }
-  catch (e) { if (e.code === 1) return false; throw e; }
-}
-
 // The GitHub default branch of `repo`, e.g. "master".
 async function defaultBranch(repo) {
   const base = (await execFileP("gh", ["repo", "view", repo, "--json", "defaultBranchRef", "--jq", ".defaultBranchRef.name"], { windowsHide: true })).stdout.trim();
@@ -344,44 +340,50 @@ export function prWorktree(worktrees, repo, head) {
     .sort((a, b) => (b.lastActivityAt || 0) - (a.lastActivityAt || 0))[0] ?? null;
 }
 
-// Whether every commit of the checkout `wt` came from origin's copy of the branch `head` by a fetch,
-// so that the commits that only the checkout has are older versions of the PR that its author
-// replaced by force-pushing (a rebase, an amended commit). The reflog of
-// refs/remotes/origin/<head> records each commit that the branch has pointed at here, and how it
-// got there: a push of the developer's own reads "update by push", and does not count.
-async function replacedByForcePush(wt, head) {
-  const git = (...a) => execFileP("git", ["-C", wt, ...a], { windowsHide: true }).then(r => r.stdout);
+// Whether `dropped`, the commits that the checkout `wt` has and origin's copy of the branch `head`
+// now lacks, are older versions of the PR that its author replaced by force-pushing (a rebase, an
+// amended commit, a rewind): a fetch of the PR's branch brought each of them, and the developer
+// pushed none of them.
+async function replacedByForcePush(wt, head, before, dropped) {
   try {
-    const fetched = new Set((await git("reflog", "show", "--format=%H %gs", "refs/remotes/origin/" + head)).split("\n")
-      .filter(line => line && !line.includes(" update by push")).map(line => line.split(" ")[0]));
-    if (!fetched.size) return false;
-    // Empty when every commit that HEAD reaches is one that a fetched commit reaches too.
-    return (await git("rev-list", "--max-count=1", "HEAD", "--not", ...fetched)).trim() === "";
+    // The reflog records each commit that the branch has pointed at here, and how it got there;
+    // a push of the developer's own reads "update by push".
+    const fetched = new Set(), pushed = new Set();
+    for (const line of (await git(wt, "reflog", "show", "--format=%H %gs", "refs/remotes/origin/" + head)).split("\n").filter(Boolean)) {
+      (line.includes(" update by push") ? pushed : fetched).add(line.split(" ")[0]);
+    }
+    // A reflog that began with this update's fetch lacks the commit that the branch was on before it.
+    if (before && !pushed.has(before)) fetched.add(before);
+    // A pushed commit that a later fetch of the author's work contains is still the developer's.
+    if (!fetched.size || dropped.some(c => pushed.has(c))) return false;
+    return (await git(wt, "rev-list", "--max-count=1", ...dropped, "--not", ...fetched)) === "";
   } catch {
     // No reflog, or one that names a commit that git has since pruned.
     return false;
   }
 }
 
-// Brings the checkout `wt`, which is on the PR's branch `head`, up to origin's copy of that branch,
-// when no tracked file is changed and the move drops no commit but the PR's own older ones: a fast-forward, or,
-// after the PR's author force-pushed, a reset of the checked-out branch whose own commits are the
-// PR's older ones (replacedByForcePush). Returns { updated, fact }: `fact` is null when the
-// checkout now has the PR's latest commit, otherwise the reason it was left as it was, for Claude
-// to tell the developer.
+// Brings the checkout `wt`, which is on the PR's branch `head`, to origin's copy of that branch,
+// when no tracked file is changed and the move drops no commit but the PR's own older ones
+// (replacedByForcePush). Returns { updated, fact }: `fact` is null when the checkout now has the
+// PR's latest commit, or has it and commits of the developer's own besides; otherwise it is the
+// reason the checkout was left as it was, for Claude to tell the developer.
 export async function updateToPr(wt, head) {
-  await execFileP("git", ["-C", wt, "fetch", "origin", head], { windowsHide: true });
   const theirs = "origin/" + head;
-  if (await isAncestor(wt, theirs, "HEAD")) return { updated: false, fact: null };
-  const forward = await isAncestor(wt, "HEAD", theirs);
-  if (!forward && !(await replacedByForcePush(wt, head))) {
-    return { updated: false, fact: `This worktree's branch ${head} has commits that the PR's branch on GitHub does not, and lacks some that it has, so it was not updated to the PR's latest commit; change neither branch until the developer says how to reconcile them.` };
+  const before = await git(wt, "rev-parse", "--verify", "--quiet", theirs).catch(() => "");
+  await git(wt, "fetch", "origin", head);
+  const [dropped, lacks] = await Promise.all([
+    git(wt, "rev-list", `${theirs}..HEAD`).then(out => out.split("\n").filter(Boolean)),
+    git(wt, "rev-list", "--count", `HEAD..${theirs}`).then(n => n !== "0"),
+  ]);
+  if (!dropped.length && !lacks) return { updated: false, fact: null };
+  if (dropped.length && !(await replacedByForcePush(wt, head, before, dropped))) {
+    return { updated: false, fact: lacks ? `This worktree's branch ${head} has commits that the PR's branch on GitHub does not, and lacks some that it has, so it was not updated to the PR's latest commit; change neither branch until the developer says how to reconcile them.` : null };
   }
-  const changed = (await execFileP("git", ["-C", wt, "status", "--porcelain", "--untracked-files=no"], { windowsHide: true })).stdout.trim();
-  if (changed) return { updated: false, fact: `This worktree has uncommitted changes, so it was not updated to the PR's latest commit on ${head}.` };
-  // Both move the branch that is checked out, which may carry Orca's prefix before `head`, and
-  // both refuse to overwrite an untracked file that the PR's commits add.
-  await execFileP("git", ["-C", wt, ...(forward ? ["merge", "--ff-only", theirs] : ["reset", "--keep", theirs])], { windowsHide: true });
+  if (await git(wt, "status", "--porcelain", "--untracked-files=no")) return { updated: false, fact: `This worktree has uncommitted changes, so it was not updated to the PR's latest commit on ${head}.` };
+  // Moves the branch that is checked out, which may carry Orca's prefix before `head`, and refuses
+  // to overwrite an untracked file that the PR's commits add.
+  await git(wt, "reset", "--keep", theirs);
   return { updated: true, fact: null };
 }
 
