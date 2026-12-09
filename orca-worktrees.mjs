@@ -344,26 +344,27 @@ export function prWorktree(worktrees, repo, head) {
     .sort((a, b) => (b.lastActivityAt || 0) - (a.lastActivityAt || 0))[0] ?? null;
 }
 
-// Whether the commits that only the checkout `wt` has, and origin's copy of the branch `head` lacks,
-// are older versions of the PR that its author replaced by force-pushing (a rebase, an amended
-// commit): HEAD is an ancestor of a commit that the reflog of refs/remotes/origin/<head> records,
-// and none of those commits is the developer's own (by the checkout's user.email). The second test
-// matters because a push of the developer's own also goes into that reflog.
+// Whether every commit of the checkout `wt` came from origin's copy of the branch `head` by a fetch,
+// so that the commits that only the checkout has are older versions of the PR that its author
+// replaced by force-pushing (a rebase, an amended commit). The reflog of
+// refs/remotes/origin/<head> records each commit that the branch has pointed at here, and how it
+// got there: a push of the developer's own reads "update by push", and does not count.
 async function replacedByForcePush(wt, head) {
-  let logged;
-  try { logged = (await execFileP("git", ["-C", wt, "reflog", "show", "--format=%H", "refs/remotes/origin/" + head], { windowsHide: true })).stdout.split("\n").filter(Boolean); }
-  catch { return false; }
-  let wasOnOrigin = false;
-  for (const commit of new Set(logged)) if (await isAncestor(wt, "HEAD", commit).catch(() => false)) { wasOnOrigin = true; break; }
-  if (!wasOnOrigin) return false;
-  const me = (await execFileP("git", ["-C", wt, "config", "user.email"], { windowsHide: true }).catch(() => ({ stdout: "" }))).stdout.trim().toLowerCase();
-  if (!me) return false;
-  const authors = (await execFileP("git", ["-C", wt, "log", "--format=%ae", `origin/${head}..HEAD`], { windowsHide: true })).stdout.split("\n").map(a => a.trim().toLowerCase()).filter(Boolean);
-  return !authors.includes(me);
+  const git = (...a) => execFileP("git", ["-C", wt, ...a], { windowsHide: true }).then(r => r.stdout);
+  try {
+    const fetched = new Set((await git("reflog", "show", "--format=%H %gs", "refs/remotes/origin/" + head)).split("\n")
+      .filter(line => line && !line.includes(" update by push")).map(line => line.split(" ")[0]));
+    if (!fetched.size) return false;
+    // Empty when every commit that HEAD reaches is one that a fetched commit reaches too.
+    return (await git("rev-list", "--max-count=1", "HEAD", "--not", ...fetched)).trim() === "";
+  } catch {
+    // No reflog, or one that names a commit that git has since pruned.
+    return false;
+  }
 }
 
 // Brings the checkout `wt`, which is on the PR's branch `head`, up to origin's copy of that branch,
-// when no tracked file is changed and the move loses no commit that matters: a fast-forward, or,
+// when no tracked file is changed and the move drops no commit but the PR's own older ones: a fast-forward, or,
 // after the PR's author force-pushed, a reset of the checked-out branch whose own commits are the
 // PR's older ones (replacedByForcePush). Returns { updated, fact }: `fact` is null when the
 // checkout now has the PR's latest commit, otherwise the reason it was left as it was, for Claude

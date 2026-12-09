@@ -80,9 +80,9 @@ test("the Bloom button builds again when the worktree is on another commit or ha
 });
 
 // Runs runBuild with programs that exit with the given codes, and returns what ran and what was written.
-async function build({ codes = {}, bloomRunning = false, built = true, setup = building.setup, run, launchFails = false } = {}) {
+async function build({ codes = {}, bloomRunning = false, built = true, setup = building.setup, run = ["--automation"], launchFails = false } = {}) {
   const ran = [], written = [], launched = [];
-  const result = await runBuild({ ...building, setup, ...(run ? { run } : {}) }, {
+  const result = await runBuild({ ...building, setup, run }, {
     run: async (command, args) => { ran.push([command, ...args].join(" ")); return codes[command] ?? 0; },
     write: c => written.push(c),
     bloomRunning: () => bloomRunning, checkout: async () => ({ head: "abc123", changes: "m1" }), built: () => built, now: () => 42,
@@ -98,14 +98,14 @@ test("a build that succeeds starts Bloom with the arguments that the status file
   assert.equal(result.state, "ready");
 });
 
-test("a build that fails, or that records no arguments for Bloom, starts no Bloom", async () => {
-  assert.deepEqual((await build({ run: ["--automation"], codes: { dotnet: 1 } })).launched, []);
-  assert.deepEqual((await build({ run: ["--automation"], built: false })).launched, []);
-  assert.deepEqual((await build()).launched, []);
+test("a build that fails starts no Bloom", async () => {
+  assert.deepEqual((await build({ codes: { dotnet: 1 } })).launched, []);
+  assert.deepEqual((await build({ built: false })).launched, []);
+  assert.deepEqual((await build({ bloomRunning: true })).launched, []);
 });
 
 test("a Bloom that does not start leaves the build ready, and says why", async () => {
-  const { written, result } = await build({ run: ["--automation"], launchFails: true });
+  const { written, result } = await build({ launchFails: true });
   assert.equal(result.state, "ready");
   assert.match(result.launchError, /denied/);
   assert.equal(written.at(-1).state, "ready");

@@ -70,15 +70,13 @@ test("prWorktree finds the repo's worktree on the PR's branch, with or without O
 // A repo on GitHub (a bare repo here) with the PR's branch, and a clone of it on that branch.
 function prRepos() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pr-worktree-test-"));
-  const git = (cwd, ...a) => execFileSync("git", ["-C", cwd, "-c", "user.name=t", "-c", `user.email=${cwd.endsWith("author") ? "a@a" : "t@t"}`, ...a], { stdio: "pipe" }).toString().trim();
+  const git = (cwd, ...a) => execFileSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { stdio: "pipe" }).toString().trim();
   const origin = path.join(dir, "origin.git"), author = path.join(dir, "author"), wt = path.join(dir, "wt");
   execFileSync("git", ["init", "--bare", "-b", "fix", origin], { stdio: "pipe" });
   execFileSync("git", ["clone", origin, author], { stdio: "pipe" });
   fs.writeFileSync(path.join(author, "f.txt"), "1");
   git(author, "add", "."); git(author, "commit", "-m", "one"); git(author, "push", "origin", "HEAD:fix");
   execFileSync("git", ["clone", "-b", "fix", origin, wt], { stdio: "pipe" });
-  // The developer's own address, which their commits carry; the PR's author commits as a@a.
-  git(wt, "config", "user.email", "t@t");
   const push = text => { fs.writeFileSync(path.join(author, "f.txt"), text); git(author, "commit", "-am", text); git(author, "push", "origin", "HEAD:fix"); };
   return { dir, git, author, wt, push, head: () => git(wt, "rev-parse", "HEAD"), theirs: () => git(author, "rev-parse", "HEAD") };
 }

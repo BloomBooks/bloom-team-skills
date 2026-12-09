@@ -1714,7 +1714,8 @@ async function setupCommand() {
 // A PR's Bloom button. While the PR's test build runs, it shows the build's terminal tab in Orca.
 // Otherwise it brings the PR's worktree up to the PR's latest commit on GitHub, making the worktree
 // when there is none (orca-worktrees.mjs, ensurePrWorktree), and then runs the PR's build when that
-// is of the code that the worktree holds (runsBuild), or starts a build. A new worktree skips Orca's
+// is of the code that the worktree holds (runsBuild), or starts a build, which runs Bloom once it
+// succeeds. A new worktree skips Orca's
 // own run of the setup script, because the build runs that script itself, as it must again for each
 // later build. When GitHub or Orca cannot be asked about the PR, a build that is ready counts as it
 // stands. Whenever the worktree could not move up to the PR's latest commit, the answer's message
