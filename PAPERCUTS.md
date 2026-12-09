@@ -8,12 +8,6 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
 - **Idea:** Give the report the decider's controls (or embed the decider page in it), or put a prominent link from the report's decisions to the live form, so the page a developer opens is where they answer.
 - **Context:** BloomDesktop BL-17269, PR 9082; Claude Opus 5.5 following a prompt from John Thomson.
 
-## 2026-12-07 — The Supabase CLI's default local ports fall inside a range that Windows reserves
-
-- **Cut:** On John's machine, `supabase start` could not bind its default ports 54321 (API) and 54322 (Postgres), because the TCP excluded port ranges that Hyper-V and WinNAT reserve (`netsh int ipv4 show excludedportrange protocol=tcp`) included 54255-54354. The Docker error names the port and does not say that Windows reserved it.
-- **Idea:** A line in `windows-agent-gotchas`: when a local server cannot bind a port, check the excluded ranges first. For Supabase, move the ports in `supabase/config.toml` (bloom-accounts uses 553xx), and write the chosen ports where every agent and script reads them.
-- **Context:** bloom-accounts, first local Supabase stack; a subagent of Claude Fable 5.2 following a prompt from Hatton.
-
 ## 2026-12-07 — Two preflight reports whose names differ only in case show as an uncommitted change forever on Windows
 
 - **Cut:** `dev-process-artifacts` tracks both `deciders/BloomDesktop-BL-16822-inline-4-interactions.html` and `deciders/bloomdesktop-bl-16822-inline-4-interactions.html`. A Windows checkout can hold only one of them, so `git status` always shows the other as modified, with a diff of over 200 lines. It reads as someone's unpublished rewrite of a report, and a session spent a decider question on whether to publish or discard it.
