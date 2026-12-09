@@ -8,7 +8,7 @@
 //   reports-by-version  bug reports by end users (byUsers) by the Bloom version that sent each one, split into
 //                 release and beta
 import { ghJson } from "./gh.mjs";
-import { byGreenhouseWorker } from "./reviewed.mjs";
+import { byGreenhouseWorker, graphqlBatches } from "./reviewed.mjs";
 import { callService } from "../../bloom-services/sources.mjs";
 
 const ORG = "BloomBooks";
@@ -118,12 +118,14 @@ export function monthsBack(now, count) {
   return months;
 }
 
-export async function mergedPrs(now = Date.now()) {
+/** BloomBooks' merged PRs in each of the last 60 months. ask(query) runs a GraphQL query, as for
+ * graphqlBatches. GitHub answers 502 when sixty month searches share one request, so they go ten
+ * to a request, and graphqlBatches splits any request that GitHub still gives up on. */
+export async function mergedPrs(now = Date.now(), ask = query => ghJson(["api", "graphql", "-f", "query=" + query])) {
   const months = monthsBack(now, 60);
-  // One GraphQL request asks GitHub's search for every month's count.
   const searches = months.map((m, k) => `m${k}: search(query: "org:${ORG} is:pr is:merged merged:${m.from}..${m.to}", type: ISSUE) { issueCount }`);
-  const answer = await ghJson(["api", "graphql", "-f", `query=query { ${searches.join("\n")} }`]);
-  return { org: ORG, months: months.map((m, k) => ({ month: m.month, merged: answer.data[`m${k}`].issueCount })) };
+  const data = await graphqlBatches(searches, ask, 10);
+  return { org: ORG, months: months.map((m, k) => ({ month: m.month, merged: data[`m${k}`].issueCount })) };
 }
 
 // ---- Bug reports by version (by end users) -------------------------------------------------------

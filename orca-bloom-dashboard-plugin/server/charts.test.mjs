@@ -5,7 +5,22 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
-import { prSource, sampleTimes, openAt, monthsBack, VERSIONS, withReports, byUsers, cardOf, openByCardState } from "./charts.mjs";
+import { prSource, sampleTimes, openAt, monthsBack, VERSIONS, withReports, byUsers, cardOf, openByCardState, mergedPrs } from "./charts.mjs";
+
+test("PRs merged: a request that GitHub answers with 502 is asked again in halves, and every month gets its count", async () => {
+  const sizes = [];
+  const ask = async query => {
+    const aliases = [...query.matchAll(/(m\d+): search/g)].map(m => m[1]);
+    sizes.push(aliases.length);
+    if (aliases.length > 5) throw new Error("gh api graphql failed: gh: HTTP 502");
+    return { data: Object.fromEntries(aliases.map(a => [a, { issueCount: Number(a.slice(1)) }])) };
+  };
+  const { months } = await mergedPrs(new Date(2026, 11, 9).getTime(), ask);
+  assert.equal(months.length, 60);
+  assert.equal(months.at(-1).month, "2026-12");
+  assert.deepEqual(months.map(m => m.merged), Array.from({ length: 60 }, (_, k) => k));
+  assert.ok(Math.max(...sizes) <= 10);
+});
 
 test("the version chart asks about 4.0 to 7.9 and keeps only versions with reports from a release or a beta", () => {
   assert.equal(VERSIONS[0], "4.0");
