@@ -39,7 +39,7 @@
   <div class="rail-group rail-bottom">
     <h2 class="rail-heading"><img class="rail-icon" src="icons/greenhouse-status.svg" alt="" width="16" height="16">Greenhouse</h2>
     <a class="rail-item" href="#worker" data-view="worker" id="view-worker">My Worker <span class="rail-week" id="worker-left" role="img" hidden></span></a>
-    <a class="rail-item" href="#status" data-view="status">Status</a>
+    <a class="rail-item" href="#status" data-view="status" id="view-status">Status <span class="rail-working" id="status-working" role="img" hidden></span></a>
     <a class="rail-item" href="#needs" data-view="needs" id="view-needs">Needs Help <span class="rail-count" id="needs-count" hidden></span></a>
     <a class="rail-item" href="#orders" data-view="orders">Workstreams</a>
     <a class="rail-item" href="#data" data-view="data">Data</a>
@@ -378,7 +378,7 @@ addEventListener("focus", () => presence(true));
 // showing, which it passes through sessionStorage for that one load. `?app=http://localhost:5174` frames an app
 // served on this machine instead of the Greenhouse, as page/greenhouse.html does.
 //
-// The Needs Help count and This week so far beside My Worker are read from the service when the page opens, when
+// The Needs Help count, the work items in progress beside Status and This week so far beside My Worker are read from the service when the page opens, when
 // it shows again and after a change was passed on, and never on a timer: every read of the
 // Greenhouse counts against its database's daily limit.
 const BOARD_VIEWS = ["work", "todos", "prs", "tools", "charts"];
@@ -471,6 +471,20 @@ function showWorkerLeft(left) {
   leftBadge.setAttribute("aria-label", says);
   item.title = `${says} The worker may still use ${pct(left.share)}.${resets}`;
 }
+/** Beside Status: a square for each work item that a worker holds now, and its summary in the tooltip.
+ * The track holds six squares, so a seventh and more show as a count after the fifth. */
+function showWorking(working) {
+  const badge = document.getElementById("status-working"), item = document.getElementById("view-status");
+  badge.hidden = !working?.length;
+  badge.replaceChildren();
+  if (!working) { item.title = "The Greenhouse could not be read"; badge.removeAttribute("aria-label"); return; }
+  const squares = working.length > 6 ? 5 : working.length;
+  for (let i = 0; i < squares; i++) badge.append(el("i"));
+  if (working.length > squares) badge.append(el("b", {}, "+" + (working.length - squares)));
+  const says = working.length ? `${working.length} ${working.length === 1 ? "work item" : "work items"} in progress` : "No work item in progress";
+  badge.setAttribute("aria-label", says);
+  item.title = [says + (working.length ? ":" : ""), ...working.map(s => "• " + s)].join("\n");
+}
 async function readNeeds() {
   try {
     const r = await fetch("/greenhouse-needs", { headers: { "x-dashboard-token": window.DASHBOARD_TOKEN } });
@@ -478,8 +492,10 @@ async function readNeeds() {
     if (!localApp && j.greenhouseUrl) greenhouseBase = j.greenhouseUrl;
     showNeedsCount(Number.isInteger(j.count) ? j.count : null);
     showWorkerLeft(j.workerLeft ?? null);
+    showWorking(Array.isArray(j.working) ? j.working : null);
   } catch {
     showNeedsCount(null);
+    showWorking(null);
   }
   needsAsked = true;
   if (!BOARD_VIEWS.includes(view)) showFrame();

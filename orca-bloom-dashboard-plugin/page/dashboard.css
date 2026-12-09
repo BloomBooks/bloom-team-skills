@@ -528,6 +528,13 @@ body.with-rail { display: flex; flex-direction: column; height: 100dvh; overflow
   .rail-heading { margin: 0; }
   .rail-item { width: auto; }
 }
+/* Beside Status: a square for each work item that a worker holds now, in the blue of the Greenhouse
+   app's in-progress blocks under a workstream, on a track as wide as the bar beside My Worker. Six
+   squares fill the track; more show as a count after the fifth. */
+.rail-working { display: flex; flex: none; align-items: center; gap: 2px; box-sizing: border-box; width: 64px; height: 10px; padding: 0 1px; border-radius: 3px; background: var(--gh-surface); }
+.rail-working[hidden] { display: none; }
+.rail-working > i { flex: 0 0 8px; height: 8px; border-radius: 1px; background: #3987e5; }
+.rail-working > b { margin-left: 2px; font-size: 10px; font-weight: 400; line-height: 1; color: var(--gh-ink-2); }
 /* Beside My Worker: a small copy of the worker page's "This week so far" bar, in its colors. */
 .rail-week { display: flex; flex: none; width: 64px; height: 10px; border-radius: 3px; overflow: hidden; background: var(--gh-surface); }
 .rail-week[hidden] { display: none; }

@@ -8,7 +8,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 process.env.GREENHOUSE_URL = "http://greenhouse.test/";
-const { helpPath, needsCount, readNeeds, passChange } = await import("./greenhouse-needs.mjs");
+const { helpPath, needsCount, workingItems, readNeeds, passChange } = await import("./greenhouse-needs.mjs");
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 /** Runs `fn` with global fetch answering each request from `answer(url, init)`, and gives back the
@@ -35,19 +35,37 @@ test("the count is the number of items in the Greenhouse's answer", () => {
   assert.equal(needsCount(null), null);
 });
 
-test("the count is read with the last ETag, a 304 keeps the last count, and a failed read gives none", async () => {
+test("the work items in progress are the summaries of the Greenhouse's active work items", () => {
+  assert.deepEqual(workingItems({ active: [{ id: 4, summary: "Fix nightly failure in x.spec" }, { id: 5, summary: "Convert case 12" }], queue: [] }),
+    ["Fix nightly failure in x.spec", "Convert case 12"]);
+  assert.deepEqual(workingItems({ active: [] }), []);
+  assert.deepEqual(workingItems({ active: [{ id: 6 }] }), [""]);
+  assert.equal(workingItems({}), null);
+  assert.equal(workingItems(null), null);
+});
+
+test("each read sends its own last ETag, a 304 keeps what was read last, and a failed read gives null", async () => {
+  const answers = {
+    "/api/help": { etag: '"h1"', body: { items: [{ id: 1 }, { id: 2 }], claims: [], answers: [] } },
+    "/api/dashboard": { etag: '"d1"', body: { active: [{ id: 9, summary: "Fix nightly failures" }], queue: [] } },
+  };
   const calls = await withFetch((url, init) => {
-    if (init.headers?.["If-None-Match"] === '"v1"') return new Response(null, { status: 304 });
-    return new Response(JSON.stringify({ items: [{ id: 1 }, { id: 2 }], claims: [], answers: [] }), { status: 200, headers: { etag: '"v1"', "content-type": "application/json" } });
+    const answer = answers[new URL(url).pathname];
+    if (init.headers?.["If-None-Match"] === answer.etag) return new Response(null, { status: 304 });
+    return new Response(JSON.stringify(answer.body), { status: 200, headers: { etag: answer.etag, "content-type": "application/json" } });
   }, async () => {
-    assert.deepEqual(await readNeeds(), { count: 2, greenhouseUrl: "http://greenhouse.test" });
-    assert.deepEqual(await readNeeds(), { count: 2, greenhouseUrl: "http://greenhouse.test" });
+    const expected = { count: 2, working: ["Fix nightly failures"], greenhouseUrl: "http://greenhouse.test" };
+    assert.deepEqual(await readNeeds(), expected);
+    assert.deepEqual(await readNeeds(), expected);
   });
-  assert.equal(calls[0].url, "http://greenhouse.test/api/help");
-  assert.equal(calls[0].init.headers["If-None-Match"], undefined);
-  assert.equal(calls[1].init.headers["If-None-Match"], '"v1"');
-  await withFetch(() => { throw new Error("connect ECONNREFUSED"); }, async () => {
-    assert.deepEqual(await readNeeds(), { count: null, greenhouseUrl: "http://greenhouse.test" });
+  const sent = path => calls.filter(c => c.url === "http://greenhouse.test" + path).map(c => c.init.headers["If-None-Match"]);
+  assert.deepEqual(sent("/api/help"), [undefined, '"h1"']);
+  assert.deepEqual(sent("/api/dashboard"), [undefined, '"d1"']);
+  await withFetch(url => {
+    if (url.endsWith("/api/dashboard")) throw new Error("connect ECONNREFUSED");
+    return new Response(null, { status: 304 });
+  }, async () => {
+    assert.deepEqual(await readNeeds(), { count: 2, working: null, greenhouseUrl: "http://greenhouse.test" });
   });
 });
 

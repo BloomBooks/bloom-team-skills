@@ -45,8 +45,9 @@
 //                          (x-dashboard-token);
 //                          GET /greenhouse-worker/gate: whether the Greenhouse worker may claim an
 //                          item now (x-bloom-key; greenhouse.mjs's `gate` asks it)
-//   GET  /greenhouse-needs  { count, greenhouseUrl, workerLeft }: how many work items wait for a
-//                          person's help on the Greenhouse, read when the page asks, and the share of
+//   GET  /greenhouse-needs  { count, working, greenhouseUrl, workerLeft }: how many work items wait for a
+//                          person's help on the Greenhouse and the summaries of the work items that
+//                          its workers hold now, read when the page asks, and the share of
 //                          the plan's week that the worker may still use, from what the service last
 //                          read (x-dashboard-token)
 //   POST /greenhouse-needs/change  { path, body }: a change that the Greenhouse's framed needs page

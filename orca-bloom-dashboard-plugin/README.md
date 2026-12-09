@@ -62,7 +62,7 @@ flowchart TB
 | `server/deciders.mjs` | the decider forms that wait for answers |
 | `page/row.js`, `page/dashboard.css` | drawing a row. The page and the panel both load them, and they hold no rule |
 | `worker.ts`, `panel-facts.mjs`, `panel.js` | Orca's side: the worker relays, `panel-facts.mjs` reads what only Orca knows, `panel.js` draws |
-| `server/greenhouse-needs.mjs` | the count of work items that wait for a person's help on the Greenhouse, and which changes a Greenhouse frame may have the service send (`helpPath`) |
+| `server/greenhouse-needs.mjs` | the count of work items that wait for a person's help on the Greenhouse, the work items its workers hold now, and which changes a Greenhouse frame may have the service send (`helpPath`) |
 | `server/greenhouse-worker-plan.mjs` | how much of the developer's Claude plan the Greenhouse worker may use (`plan`), and which settings are valid (`cleanSettings`) |
 
 `rows.mjs` and `runs.mjs` are plain functions of their arguments, tested in `server/*.test.mjs`.
@@ -406,6 +406,12 @@ The item shown is in the address (`#work`, `#todos`, `#prs`, `#tools`, `#worker`
 Work, whatever the address says.
 
 Needs Help has a pill with how many work items wait for a person's help, and is tinted while any do.
+Status has a small bar with a blue square for each work item that a Greenhouse worker holds now,
+like the blocks under a workstream in the Greenhouse's own rail; its tooltip lists their summaries.
+The bar holds six squares, so seven or more show as five squares and a count. The service takes
+them from the `active` list of the Greenhouse's `GET /api/dashboard`, the read that every page of
+the Greenhouse's app makes, which the Greenhouse answers from a copy it keeps for each change of its
+data.
 My Worker has a small bar of "This week so far": what the developer, the Greenhouse Supervisor and
 the worker used of the plan's week, and what is not used yet. Its tooltip adds what the worker may
 still use (`workerWeekLeft` in `server/greenhouse-worker-plan.mjs`): its share of the week less what
@@ -414,8 +420,9 @@ is left less the share the developer keeps. The service works that out from the 
 Greenhouse's answer that it last read, and reads the worker's state once when it has neither. The
 page asks the service for both (`GET /greenhouse-needs`) when it opens, when it shows again and
 after it passed a change on, never on a timer, since every read of the Greenhouse counts against
-its database's daily limit. The service reads the Greenhouse's `GET /api/help` with the ETag of its
-last answer, so an unchanged list costs a 304 (`server/greenhouse-needs.mjs`).
+its database's daily limit. The service reads the Greenhouse's `GET /api/help` and `GET
+/api/dashboard` each with the ETag of its last answer, so an unchanged answer costs a 304
+(`server/greenhouse-needs.mjs`).
 
 A Greenhouse frame sends each change as a message to the dashboard page, which accepts it only from
 one of its Greenhouse frames and the Greenhouse's origin and posts it to `POST

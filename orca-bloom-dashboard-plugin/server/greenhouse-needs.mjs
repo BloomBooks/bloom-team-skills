@@ -1,5 +1,5 @@
 // The dashboard page's "Greenhouse needs": how many work items wait for a person's help on the
-// Greenhouse, and the changes that the Greenhouse's own needs page, framed in the dashboard page,
+// Greenhouse, which work items its workers hold now, and the changes that the Greenhouse's own needs page, framed in the dashboard page,
 // asks the page to pass on with the developer's GitHub token.
 //
 // Every read of the Greenhouse counts against its database's daily limit, so the count is read
@@ -24,28 +24,45 @@ export function helpPath(path) {
  * answer, or null when the answer holds no list. */
 export const needsCount = answer => (Array.isArray(answer?.items) ? answer.items.length : null);
 
-// The last answer of GET /api/help: its ETag and the count worked out from it.
-const last = { etag: "", count: null };
+/** The work items that workers hold now, each as its summary, from the Greenhouse's GET
+ * /api/dashboard answer (its `active`), or null when the answer holds no list. */
+export const workingItems = answer => (Array.isArray(answer?.active) ? answer.active.map(a => String(a?.summary ?? "")) : null);
+
+// The last answer of each GET that readNeeds makes: its ETag and what was worked out from it.
+const last = { "/api/help": { etag: "", value: null }, "/api/dashboard": { etag: "", value: null } };
+
+/** What `worked` makes of the Greenhouse's answer to GET `path`, sent with the ETag of the last answer
+ * so that an unchanged answer costs a 304 and keeps what was worked out before; null when the
+ * Greenhouse cannot be read. */
+async function readWithEtag(url, path, worked) {
+  const kept = last[path];
+  try {
+    const response = await fetch(url + path, { headers: kept.etag ? { "If-None-Match": kept.etag } : {}, signal: AbortSignal.timeout(20_000) });
+    if (response.status === 304) return kept.value;
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const value = worked(await response.json());
+    kept.etag = value === null ? "" : response.headers.get("etag") || "";
+    kept.value = value;
+    return value;
+  } catch (error) {
+    log(`greenhouse needs: could not read the Greenhouse's ${path}: ${error.message}`);
+    return null;
+  }
+}
+
 let reading = null;
 
-/** { count, greenhouseUrl }. `count` is null when the Greenhouse cannot be read or its address is
- * not known. Reads that overlap share one request. */
+/** { count, working, greenhouseUrl }. `count` is how many work items wait for a person's help, and
+ * `working` lists the summaries of the work items that workers hold now; each is null when the
+ * Greenhouse cannot be read or its address is not known. GET /api/dashboard is the read that every
+ * page of the Greenhouse's app makes, and the Greenhouse answers it from a copy that it keeps for
+ * each change of its data. Reads that overlap share one request. */
 export function readNeeds() {
   reading ??= (async () => {
     const url = await greenhouseUrl();
-    if (!url) return { count: null, greenhouseUrl: null };
-    try {
-      const response = await fetch(url + "/api/help", { headers: last.etag ? { "If-None-Match": last.etag } : {}, signal: AbortSignal.timeout(20_000) });
-      if (response.status === 304) return { count: last.count, greenhouseUrl: url };
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const count = needsCount(await response.json());
-      last.etag = count === null ? "" : response.headers.get("etag") || "";
-      last.count = count;
-      return { count, greenhouseUrl: url };
-    } catch (error) {
-      log(`greenhouse needs: could not read the Greenhouse: ${error.message}`);
-      return { count: null, greenhouseUrl: url };
-    }
+    if (!url) return { count: null, working: null, greenhouseUrl: null };
+    const [count, working] = await Promise.all([readWithEtag(url, "/api/help", needsCount), readWithEtag(url, "/api/dashboard", workingItems)]);
+    return { count, working, greenhouseUrl: url };
   })().finally(() => { reading = null; });
   return reading;
 }
