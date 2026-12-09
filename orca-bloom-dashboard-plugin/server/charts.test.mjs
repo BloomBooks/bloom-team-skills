@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
-import { prSource, sampleTimes, openAt, monthsBack, VERSIONS, withReports, byUsers } from "./charts.mjs";
+import { prSource, sampleTimes, openAt, monthsBack, VERSIONS, withReports, byUsers, cardOf, openByCardState } from "./charts.mjs";
 
 test("the version chart asks about 4.0 to 7.9 and keeps only versions with reports from a release or a beta", () => {
   assert.equal(VERSIONS[0], "4.0");
@@ -22,6 +22,7 @@ test("prSource tells bots, Greenhouse workers and people apart", () => {
   assert.equal(prSource({ title: "Bump lodash", author: { __typename: "Bot", login: "dependabot" } }), "bot");
   assert.equal(prSource({ title: "Bump lodash", author: { __typename: "User", login: "renovate-bot" } }), "bot");
   assert.equal(prSource({ title: "🐝 Fix the crash", author: { __typename: "User", login: "hatton" } }), "worker");
+  assert.equal(prSource({ title: "🐝 Fix the crash", author: { __typename: "Bot", login: "bloom-greenhouse" } }), "worker");
   assert.equal(prSource({ title: "Fix the crash", author: { __typename: "User", login: "hatton" } }), "people");
   assert.equal(prSource({ title: "Fix the crash", author: null }), "people");
 });
@@ -36,8 +37,9 @@ test("sampleTimes counts every 6 hours from midnight 14 days back, and ends at n
   assert.equal(times.length, 14 * 4 + 3 + 1);
 });
 
-test("openAt counts a PR from its creation until it closed, by who it is by", () => {
+test("openAt counts a PR from its creation until it closed, by who it is by, and leaves drafts out", () => {
   const prs = [
+    { createdAt: "2026-11-01T00:00:00Z", closedAt: null, isDraft: true, title: "Draft", author: { login: "a" } },
     { createdAt: "2026-12-01T00:00:00Z", closedAt: null, title: "A", author: { login: "a" } },
     { createdAt: "2026-12-01T00:00:00Z", closedAt: "2026-12-03T00:00:00Z", title: "🐝 B", author: { login: "a" } },
     { createdAt: "2026-12-02T00:00:00Z", closedAt: null, title: "C", author: { __typename: "Bot", login: "x" } },
@@ -65,15 +67,11 @@ function pageCharts() {
   return Object.fromEntries(window.dashboardCharts.charts.map(c => [c.name, c]));
 }
 
-test("PRs merged: the six-month average leaves out the current month, and the line says how the last 12 full months compare", () => {
+test("PRs merged: one bar a month, and the line says how the last 12 full months compare", () => {
   const months = Array.from({ length: 26 }, (_, i) => ({ month: `20${24 + Math.floor(i / 12)}-${String(i % 12 + 1).padStart(2, "0")}`, merged: i < 13 ? 10 : 20 }));
   months[25].merged = 3;
   const { sub, config } = pageCharts()["merged-prs"].draw({ months });
-  const average = config.data.datasets.find(d => d.type === "line").data;
-  assert.equal(average[4], null);
-  assert.equal(average[5], 10);
-  assert.equal(average[15], Math.round((10 * 3 + 20 * 3) / 6));
-  assert.equal(average[25], null, "the current month has no average");
+  assert.deepEqual(Array.from(config.data.datasets, d => d.label), ["Merged that month"]);
   assert.match(sub, /^240 merged in the last 12 full months, against 120 in the 12 before\. 3 so far/);
 });
 
@@ -99,3 +97,24 @@ test("byUsers leaves out the team's reports and those of anyone who ran a build 
   assert.deepEqual(kept.map(i => i.customFields[0]?.value ?? null), ["someone@example.org", null]);
 });
 
+
+test("cardOf finds the card that a PR's title or branch names", () => {
+  assert.equal(cardOf({ title: "Make resized images exactly the size we asked for (BL-16829)", headRefName: "x" }), "BL-16829");
+  assert.equal(cardOf({ title: "Fix it", headRefName: "BL-12890DuplicateThumbnails" }), "BL-12890");
+  assert.equal(cardOf({ title: "Fix it", headRefName: "JohnThomson/BL-17153" }), "BL-17153");
+  assert.equal(cardOf({ title: "PR Skills", headRefName: "PR-Skills" }), null);
+});
+
+test("openByCardState counts the PRs at each card State, Ready For Code Review first, then the busiest states, then unknown cards, then PRs with no card", () => {
+  const pr = (number, title) => ({ url: `u${number}`, repository: { name: "BloomDesktop" }, number, title, headRefName: "" });
+  const groups = openByCardState(
+    [pr(1, "A (BL-10001)"), pr(2, "B (BL-10002)"), pr(3, "C (BL-10003)"), pr(4, "D (BL-10004)"), pr(5, "No card"), pr(6, "E (BL-10006)"), pr(7, "F (BL-10007)")],
+    { "BL-10001": "In Progress", "BL-10002": "Ready For Code Review", "BL-10003": "In Progress", "BL-10004": "Open", "BL-10007": "Open" });
+  assert.deepEqual(groups, [
+    { state: "Ready For Code Review", count: 1 },
+    { state: "In Progress", count: 2 },
+    { state: "Open", count: 2 },
+    { state: "Card not found", count: 1 },
+    { state: "Names no card", count: 1 },
+  ]);
+});

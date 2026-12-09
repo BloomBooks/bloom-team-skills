@@ -1938,7 +1938,7 @@ const server = http.createServer(async (req, res) => {
         if (!gits.has(key) || (!row && Date.now() - gits.get(key).at >= PANEL_GIT_MS)) await refreshGit(key);
         return send(res, 200, { version, service: state.service, row, git: gits.get(key)?.value ?? null, gitError: gits.get(key)?.error || "", activity: activityOf(key), deciders: state.deciders.filter(d => d.worktree === key) });
       }
-      // A chart on the Charts tab reads its data when the tab first shows, and again on "Read the charts again".
+      // A chart on the Charts tab reads its data when the tab first shows, and again on "Refresh Charts".
       const chart = pathname.match(/^\/charts\/([a-z-]+)$/);
       if (chart && Object.hasOwn(CHARTS, chart[1])) {
         if (!fromPage(req)) return send(res, 403, { ok: false, error: "forbidden" });

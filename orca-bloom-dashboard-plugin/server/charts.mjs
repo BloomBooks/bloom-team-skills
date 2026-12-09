@@ -2,7 +2,7 @@
 // the developer has opened the tab; nothing here runs on a timer. Each reader returns the points that
 // its chart draws, worked out here so that the page only draws them.
 //
-//   open-prs      BloomBooks' open PRs every 6 hours over the last 14 days, split into people's,
+//   open-prs      BloomBooks' open PRs that are not drafts, every 6 hours over the last 14 days, split into people's,
 //                 Greenhouse workers' and bots' PRs
 //   merged-prs    BloomBooks' PRs merged in each month of the last 5 years
 //   reports-by-version  reports by users (byUsers) by the Bloom version that sent each one, split into
@@ -17,12 +17,13 @@ const isoDay = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "
 
 // ---- Open PRs over time -------------------------------------------------------------------------
 
-/** Who a PR is by: "bot" for an app (Dependabot, Renovate), "worker" for a Greenhouse worker, whose
- * titles start with its bee, and "people" for the rest. */
+/** Who a PR is by: "worker" for a Greenhouse worker, whose titles start with its bee (it opens PRs
+ * as the bloom-greenhouse app, or under its owner's account); "bot" for any other app (Dependabot,
+ * Renovate); and "people" for the rest. */
 export function prSource(pr) {
+  if (byGreenhouseWorker(pr.title)) return "worker";
   const author = pr.author || {};
-  if (author.__typename === "Bot" || /\[bot\]$|^dependabot|^renovate/i.test(author.login || "")) return "bot";
-  return byGreenhouseWorker(pr.title) ? "worker" : "people";
+  return author.__typename === "Bot" || /\[bot\]$|^dependabot|^renovate/i.test(author.login || "") ? "bot" : "people";
 }
 
 /** The times at which the open-PR chart counts: every `stepHours` from local midnight `days` days
@@ -37,10 +38,12 @@ export function sampleTimes(now, days = 14, stepHours = 6) {
   return times;
 }
 
-/** How many of `prs` ({ createdAt, closedAt, title, author }) were open at each of `times`, by who
- * they are by: [{ at, people, worker, bot }]. A PR is open from its creation until it closed. */
+/** How many of `prs` ({ createdAt, closedAt, isDraft, title, author }) were open at each of `times`,
+ * by who they are by: [{ at, people, worker, bot }]. A PR is open from its creation until it closed.
+ * A draft is left out: GitHub says only whether a PR is a draft now, so a PR that is ready for
+ * review now counts for all the time it was open. */
 export function openAt(prs, times) {
-  const spans = prs.map(pr => ({ from: Date.parse(pr.createdAt), to: pr.closedAt ? Date.parse(pr.closedAt) : Infinity, source: prSource(pr) }));
+  const spans = prs.filter(pr => !pr.isDraft).map(pr => ({ from: Date.parse(pr.createdAt), to: pr.closedAt ? Date.parse(pr.closedAt) : Infinity, source: prSource(pr) }));
   return times.map(at => {
     const point = { at, people: 0, worker: 0, bot: 0 };
     for (const s of spans) if (s.from <= at && at < s.to) point[s.source]++;
@@ -54,7 +57,7 @@ async function searchPrs(query) {
   for (let after = null; ;) {
     const page = await ghJson(["api", "graphql", "-f", `query=query { search(query: ${JSON.stringify(query)}, type: ISSUE, first: 100${after ? `, after: ${JSON.stringify(after)}` : ""}) {
       pageInfo { hasNextPage endCursor }
-      nodes { ... on PullRequest { createdAt closedAt title author { __typename login } } } } }`]);
+      nodes { ... on PullRequest { createdAt closedAt isDraft title url number headRefName repository { name } author { __typename login } } } } }`]);
     const search = page.data.search;
     prs.push(...search.nodes.filter(n => n.createdAt));
     if (!search.pageInfo.hasNextPage) return prs;
@@ -67,7 +70,37 @@ export async function openPrs(now = Date.now()) {
   // The PRs open now, and those that closed since the first time counted, are all that were open at any of them.
   const since = isoDay(new Date(times[0]));
   const [open, closed] = await Promise.all([searchPrs(`org:${ORG} is:pr is:open`), searchPrs(`org:${ORG} is:pr closed:>=${since}`)]);
-  return { org: ORG, points: openAt([...open, ...closed], times) };
+  const shown = open.filter(pr => !pr.isDraft && prSource(pr) !== "bot");
+  return { org: ORG, points: openAt([...open, ...closed], times), openNow: openByCardState(shown, await cardStates(shown.map(cardOf).filter(Boolean))) };
+}
+
+/** The card that a PR names in its title or branch, such as "BL-16829"; null when it names none. */
+export const cardOf = pr => {
+  const m = /\bBL-?(\d{4,5})(?!\d)/i.exec(`${pr.title} ${pr.headRefName || ""}`);
+  return m ? `BL-${m[1]}` : null;
+};
+
+/** The State of each of `cards` in YouTrack: { "BL-16829": "Open" }. A card YouTrack does not find is left out. */
+async function cardStates(cards) {
+  if (!cards.length) return {};
+  const page = await (await callService("youtrack", `/issues?${new URLSearchParams({ query: `issue id: ${[...new Set(cards)].join(", ")}`, fields: "idReadable,customFields(name,value(name))", customFields: "State", $top: "500" })}`)).json();
+  return Object.fromEntries(page.map(i => [i.idReadable, i.customFields?.find(c => c.name === "State")?.value?.name ?? "No state"]));
+}
+
+const REVIEW_STATE = "Ready For Code Review";
+/** How many of the `prs` open now are at each place their card is: [{ state, count }]. Ready For
+ * Code Review comes first, then the other states with the most PRs first, then the PRs whose card
+ * YouTrack does not know, and last those that name no card. */
+export function openByCardState(prs, states) {
+  const counts = new Map();
+  for (const pr of prs) {
+    const card = cardOf(pr);
+    const state = !card ? "Names no card" : states[card] ?? "Card not found";
+    counts.set(state, (counts.get(state) || 0) + 1);
+  }
+  const rank = state => (state === REVIEW_STATE ? 0 : state === "Card not found" ? 2 : state === "Names no card" ? 3 : 1);
+  return [...counts.entries()].map(([state, count]) => ({ state, count }))
+    .sort((a, b) => rank(a.state) - rank(b.state) || b.count - a.count);
 }
 
 // ---- PRs merged ---------------------------------------------------------------------------------

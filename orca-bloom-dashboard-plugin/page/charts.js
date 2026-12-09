@@ -39,11 +39,21 @@
 
   // ---- the charts ------------------------------------------------------------------------------
 
+  // How many of the PRs that the open-PR chart counts now are at each place their YouTrack card is:
+  // a board's Ready For Code Review column shows only some of them, and this line says where the rest are.
+  function openNowLine(groups) {
+    const count = groups.reduce((a, g) => a + g.count, 0);
+    if (!count) return null;
+    const part = g => g.state === "Names no card" ? `${n(g.count)} name no card`
+      : g.state === "Card not found" ? `${n(g.count)} name a card YouTrack doesn't find` : `${n(g.count)} ${g.state}`;
+    return el("p", { class: "open-now" }, `Of the ${n(count)} open now, by where their card is: ${groups.map(part).join(", ")}.`);
+  }
+
   const openPrs = {
     name: "open-prs",
     title: "Open PRs over time",
-    tip: "How many PRs were open in BloomBooks' repositories every 6 hours over the last two weeks, from GitHub. A Greenhouse worker's PR is one whose title starts with its bee. Bots' PRs (Dependabot and the like) are hidden until you click them in the legend.",
-    draw({ points }) {
+    tip: "How many PRs that are not drafts were open in BloomBooks' repositories every 6 hours over the last two weeks, from GitHub. GitHub says only whether a PR is a draft now, so a PR that was a draft at first and is ready for review now counts for all the time it was open. A Greenhouse worker's PR is one whose title starts with its bee. Bots' PRs (Dependabot and the like) are hidden until you click them in the legend. The line under the chart counts the PRs open now by the State of the YouTrack card each one names in its title or branch, so you can see why a board's Ready For Code Review column shows fewer.",
+    draw({ points, openNow }) {
       const last = points.at(-1), first = points[0];
       const total = p => p.people + p.worker;
       const midnight = at => { const d = new Date(at); return d.getHours() === 0 && d.getMinutes() === 0; };
@@ -61,6 +71,7 @@
         footer: items => `${n(items.reduce((s, i) => s + i.parsed.y, 0))} open in all shown`,
       };
       return {
+        more: openNowLine(openNow || []),
         sub: `${n(total(last))} open now (${n(last.people)} by people, ${n(last.worker)} by Greenhouse workers), against ${n(total(first))} two weeks ago. Bots have ${n(last.bot)} more open.`,
         config: {
           type: "line",
@@ -81,13 +92,12 @@
   const mergedPrs = {
     name: "merged-prs",
     title: "PRs merged",
-    tip: "How many PRs were merged in BloomBooks' repositories in each month of the last five years, bots' PRs included, from GitHub's search. The line is the average of the six months before and including each month; the current month is lighter because it is not over, and the line leaves it out.",
+    tip: "How many PRs were merged in BloomBooks' repositories in each month of the last five years, bots' PRs included, from GitHub's search. The current month is lighter because it is not over.",
     draw({ months }) {
-      const done = months.slice(0, -1).map(m => m.merged);
-      const average = months.map((_, i) => i < 5 || i >= done.length ? null : Math.round(done.slice(i - 5, i + 1).reduce((a, b) => a + b, 0) / 6));
       const sum = list => list.reduce((a, m) => a + m.merged, 0);
       const color = css("--done");
       const options = baseOptions();
+      options.plugins.legend.display = false;
       options.scales.x.ticks.callback = (_, i) => months[i].month.endsWith("-01") ? months[i].month.slice(0, 4) : "";
       options.plugins.tooltip.callbacks = { title: items => monthName(months[items[0].dataIndex].month) + (items[0].dataIndex === months.length - 1 ? " (so far)" : "") };
       return {
@@ -96,7 +106,6 @@
           data: {
             labels: months.map(m => m.month),
             datasets: [
-              { type: "line", label: "Six-month average", data: average, borderColor: css("--fg"), borderWidth: 1.5, pointRadius: 0, pointHoverRadius: 0, tension: 0.35, spanGaps: false, order: 0 },
               { type: "bar", label: "Merged that month", data: months.map(m => m.merged), backgroundColor: months.map((_, i) => i === months.length - 1 ? alpha(color, 0.35) : alpha(color, 0.8)), borderRadius: 2, categoryPercentage: 0.9, barPercentage: 0.9, order: 1 },
             ],
           },
@@ -152,11 +161,14 @@
     info.append(el("span", { class: "tip", role: "tooltip" }, def.tip));
     const sub = el("p", { class: "chart-sub" });
     const box = el("div", { class: "chart-box" });
-    container.append(el("section", { class: "group chart", "data-chart": def.name }, el("h2", {}, def.title, info), sub, box));
+    // Under the chart, whatever else a chart's draw() returns as `more`, such as a list.
+    const more = el("div", { class: "chart-more" });
+    container.append(el("section", { class: "group chart", "data-chart": def.name }, el("h2", {}, def.title, info), sub, box, more));
     let chart = null;
     return async function read() {
       chart?.destroy();
       chart = null;
+      more.replaceChildren();
       sub.replaceChildren(el("span", { class: "skeleton-text" }));
       box.setAttribute("aria-busy", "true");
       box.replaceChildren(el("div", { class: "chart-skeleton", "aria-label": "Reading the data for this chart" },
@@ -165,11 +177,12 @@
         const r = await fetch("/charts/" + def.name, { headers: { "x-dashboard-token": token() } });
         const data = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(data.error || `the dashboard service answered ${r.status}`);
-        const { sub: text, config } = def.draw(data);
+        const { sub: text, config, more: below } = def.draw(data);
         const canvas = el("canvas", { role: "img", "aria-label": `${def.title}. ${text}` });
         sub.textContent = text;
         box.replaceChildren(canvas);
         chart = new Chart(canvas, config);
+        if (below) more.replaceChildren(below);
       } catch (e) {
         sub.replaceChildren();
         const again = el("button", { type: "button", class: "refresh" }, "Try again");
@@ -184,7 +197,7 @@
   window.dashboardCharts = {
     charts: CHARTS,
     start(container) {
-      const again = el("button", { type: "button", class: "refresh", title: "Read every chart's data from GitHub and YouTrack again" }, "Read the charts again");
+      const again = el("button", { type: "button", class: "refresh", title: "Read every chart's data from GitHub and YouTrack again" }, "Refresh Charts");
       container.replaceChildren(el("div", { class: "charts-head" }, again));
       const reads = CHARTS.map(def => mount(container, def));
       const readAll = async () => {

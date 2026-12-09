@@ -553,3 +553,6 @@ section.chart > h2 { margin: 0 0 2px; }
 .skeleton-text { display: inline-block; width: min(420px, 70%); height: 12px; border-radius: 6px; vertical-align: middle; }
 @keyframes skeleton { from { background-position: 100% 0; } to { background-position: 0 0; } }
 @media (prefers-reduced-motion: reduce) { .chart-skeleton i, .skeleton-text { animation: none; } }
+/* Under the open-PR chart: how many PRs are open now at each place their card is. */
+.chart-more:empty { display: none; }
+.open-now { margin: 10px 0 0; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
