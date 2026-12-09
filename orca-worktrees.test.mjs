@@ -196,12 +196,15 @@ test("updateToPr: a worktree ahead of the PR with a commit of the developer's ow
   assert.equal(r.head(), before);
 }));
 
-test("updateToPr: a force-push of the commit that the worktree was cloned at is followed, though no fetch has been recorded since", inPrRepos(async r => {
+test("updateToPr: after a force-push of the commit that the worktree was cloned at, which no fetch recorded, the worktree stays where it is, and says so", inPrRepos(async r => {
+  const before = r.head();
   fs.writeFileSync(path.join(r.author, "f.txt"), "1 rewritten");
   r.git(r.author, "commit", "-a", "--amend", "-m", "1 rewritten");
   r.git(r.author, "push", "-q", "--force", "origin", "HEAD:fix");
-  assert.deepEqual(await updateToPr(r.wt, "fix"), { updated: true, fact: null });
-  assert.equal(r.head(), r.theirs());
+  const { updated, fact } = await updateToPr(r.wt, "fix");
+  assert.equal(updated, false);
+  assert.match(fact, /has commits that the PR's branch on GitHub does not/);
+  assert.equal(r.head(), before);
 }));
 
 test("updateToPr: an untracked file that the PR's new commit would overwrite keeps the worktree where it is, and says so", inPrRepos(async r => {

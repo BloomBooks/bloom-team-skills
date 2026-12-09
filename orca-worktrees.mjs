@@ -344,7 +344,7 @@ export function prWorktree(worktrees, repo, head) {
 // now lacks, are older versions of the PR that its author replaced by force-pushing (a rebase, an
 // amended commit, a rewind): a fetch of the PR's branch brought each of them, and the developer
 // pushed none of them.
-async function replacedByForcePush(wt, head, before, dropped) {
+async function replacedByForcePush(wt, head, dropped) {
   try {
     // The reflog records each commit that the branch has pointed at here, and how it got there;
     // a push of the developer's own reads "update by push".
@@ -352,8 +352,8 @@ async function replacedByForcePush(wt, head, before, dropped) {
     for (const line of (await git(wt, "reflog", "show", "--format=%H %gs", "refs/remotes/origin/" + head)).split("\n").filter(Boolean)) {
       (line.includes(" update by push") ? pushed : fetched).add(line.split(" ")[0]);
     }
-    // A reflog that began with this update's fetch lacks the commit that the branch was on before it.
-    if (before && !pushed.has(before)) fetched.add(before);
+    // A commit that the reflog has no record of (one from the original clone, or one whose entry
+    // has expired) does not count as fetched: it may be a push of the developer's own.
     // A pushed commit that a later fetch of the author's work contains is still the developer's.
     if (!fetched.size || dropped.some(c => pushed.has(c))) return false;
     return (await git(wt, "rev-list", "--max-count=1", ...dropped, "--not", ...fetched)) === "";
@@ -370,7 +370,6 @@ async function replacedByForcePush(wt, head, before, dropped) {
 // reason the checkout was left as it was, for Claude to tell the developer.
 export async function updateToPr(wt, head) {
   const theirs = "origin/" + head;
-  const before = await git(wt, "rev-parse", "--verify", "--quiet", theirs).catch(() => "");
   await git(wt, "fetch", "origin", head);
   // `dropped` lists HEAD first, when HEAD is not on the PR's branch.
   const [dropped, lacks] = await Promise.all([
@@ -378,7 +377,7 @@ export async function updateToPr(wt, head) {
     git(wt, "rev-list", "--count", `HEAD..${theirs}`).then(n => n !== "0"),
   ]);
   if (!dropped.length && !lacks) return { updated: false, fact: null };
-  if (dropped.length && !(await replacedByForcePush(wt, head, before, dropped))) {
+  if (dropped.length && !(await replacedByForcePush(wt, head, dropped))) {
     return { updated: false, fact: lacks ? `This worktree's branch ${head} has commits that the PR's branch on GitHub does not, and lacks some that it has, so it was not updated to the PR's latest commit; change neither branch until the developer says how to reconcile them.` : null };
   }
   if (await git(wt, "status", "--porcelain", "--untracked-files=no")) return { updated: false, fact: `This worktree has uncommitted changes, so it was not updated to the PR's latest commit on ${head}.` };
