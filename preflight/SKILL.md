@@ -827,7 +827,8 @@ state in step 5. Every push in step 3 sets `devin`, `ci` and `tests` back to `ru
   if its newest post (by the same test: the sha its summary names, else its last edit) predates the
   PR's *previous* push and it has no check context, it is not re-triggering on this PR (Greptile
   has done this). Record it at once as "has not reviewed the current code" rather than waiting
-  out the cap; a PR nothing re-reviewed should say so.
+  out the cap; a PR nothing re-reviewed should say so. A bot that this run re-triggered is never
+  absent: wait for its summary to name HEAD, or for the cap.
   You *can* re-trigger Greptile: a PR comment with the attribution tag followed by
   `@greptile-apps review` starts a fresh review within a minute or so. (The Retrigger link in its
   summary comment needs a Greptile login, so it only works from the developer's browser.) That is
