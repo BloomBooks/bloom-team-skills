@@ -813,16 +813,18 @@ state in step 5. Every push in step 3 sets `devin`, `ci` and `tests` back to `ru
    adopt whatever is better (see "The PR narrative"); this is the one point in the run where the
    narrative gets a second opinion, and it is usually a good one.
   - **Comment-posting bots:** complete when the bot has posted its review/summary for the
-  **current HEAD sha**: a review or comment created or last edited after the latest commit,
-  **or** a summary comment that names the HEAD sha, **or** its check context in a terminal
-  `completed` conclusion. A re-review that finds nothing new may post nothing and only edit the
+  **current HEAD sha**: a review or summary comment that names the commit it reviewed, when that
+  commit is HEAD; a review or comment that names no commit, when it was created or last edited
+  after the latest commit; **or** its check context in a terminal `completed` conclusion. A named
+  commit outranks a timestamp, because a bot can edit its summary of the previous commit after
+  the next one was made. A re-review that finds nothing new may post nothing and only edit the
   bot's summary comment in place, so look in `issues/<n>/comments`, not only
   `pulls/<n>/reviews`. Greptile does this: its summary comment's last line reads
   `Reviews (N) · Last reviewed commit: [...](…/commit/<sha>)`, so once you know that comment's
   id, poll it alone (`issues/comments/<id>`) until the sha is HEAD. A "reviewing…" placeholder or
   in-progress check means keep waiting. Once complete, fold its findings into step 2's
   evaluate/fix/reply logic. **A bot that has skipped several pushes is absent, not pending:**
-  if its newest post (by the same test: last edit, or the sha its summary names) predates the
+  if its newest post (by the same test: the sha its summary names, else its last edit) predates the
   PR's *previous* push and it has no check context, it is not re-triggering on this PR (Greptile
   has done this). Record it at once as "has not reviewed the current code" rather than waiting
   out the cap; a PR nothing re-reviewed should say so.
