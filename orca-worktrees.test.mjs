@@ -204,6 +204,18 @@ test("updateToPr: a force-push of the commit that the worktree was cloned at is 
   assert.equal(r.head(), r.theirs());
 }));
 
+test("updateToPr: an untracked file that the PR's new commit would overwrite keeps the worktree where it is, and says so", inPrRepos(async r => {
+  fs.writeFileSync(path.join(r.author, "n.txt"), "the PR's");
+  r.git(r.author, "add", "."); r.git(r.author, "commit", "-m", "adds n.txt"); r.git(r.author, "push", "origin", "HEAD:fix");
+  const before = r.head();
+  fs.writeFileSync(path.join(r.wt, "n.txt"), "mine");
+  const { updated, fact } = await updateToPr(r.wt, "fix");
+  assert.equal(updated, false);
+  assert.match(fact, /git refused to move it/);
+  assert.equal(r.head(), before);
+  assert.equal(fs.readFileSync(path.join(r.wt, "n.txt"), "utf8"), "mine");
+}));
+
 test("updateToPr: after a force-push, changed tracked files keep the worktree where it is", inPrRepos(async r => {
   forcePush(r);
   const before = r.head();

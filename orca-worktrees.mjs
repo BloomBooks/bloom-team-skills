@@ -372,6 +372,7 @@ export async function updateToPr(wt, head) {
   const theirs = "origin/" + head;
   const before = await git(wt, "rev-parse", "--verify", "--quiet", theirs).catch(() => "");
   await git(wt, "fetch", "origin", head);
+  // `dropped` lists HEAD first, when HEAD is not on the PR's branch.
   const [dropped, lacks] = await Promise.all([
     git(wt, "rev-list", `${theirs}..HEAD`).then(out => out.split("\n").filter(Boolean)),
     git(wt, "rev-list", "--count", `HEAD..${theirs}`).then(n => n !== "0"),
@@ -381,9 +382,15 @@ export async function updateToPr(wt, head) {
     return { updated: false, fact: lacks ? `This worktree's branch ${head} has commits that the PR's branch on GitHub does not, and lacks some that it has, so it was not updated to the PR's latest commit; change neither branch until the developer says how to reconcile them.` : null };
   }
   if (await git(wt, "status", "--porcelain", "--untracked-files=no")) return { updated: false, fact: `This worktree has uncommitted changes, so it was not updated to the PR's latest commit on ${head}.` };
-  // Moves the branch that is checked out, which may carry Orca's prefix before `head`, and refuses
-  // to overwrite an untracked file that the PR's commits add.
-  await git(wt, "reset", "--keep", theirs);
+  // A commit made since `dropped` was read is one that nothing has judged. A fast-forward refuses
+  // to drop one by itself; a reset checks just before it moves that HEAD is still the commit that
+  // was judged, which narrows that window to one git process. Both move the branch that is checked
+  // out, which may carry Orca's prefix before `head`, and refuse to overwrite an untracked file
+  // that the PR's commits add.
+  const notMoved = why => ({ updated: false, fact: `This worktree was not updated to the PR's latest commit on ${head}: ${why}.` });
+  if (dropped.length && await git(wt, "rev-parse", "HEAD") !== dropped[0]) return notMoved("its HEAD moved while it was being updated");
+  try { await git(wt, ...(dropped.length ? ["reset", "--keep", theirs] : ["merge", "--ff-only", theirs])); }
+  catch (e) { return notMoved("git refused to move it (" + String(e.stderr || e.message).trim().split("\n")[0] + ")"); }
   return { updated: true, fact: null };
 }
 
