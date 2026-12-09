@@ -77,8 +77,11 @@ function prRepos() {
   fs.writeFileSync(path.join(author, "f.txt"), "1");
   git(author, "add", "."); git(author, "commit", "-m", "one"); git(author, "push", "origin", "HEAD:fix");
   execFileSync("git", ["clone", "-b", "fix", origin, wt], { stdio: "pipe" });
-  const push = text => { fs.writeFileSync(path.join(author, "f.txt"), text); git(author, "commit", "-am", text); git(author, "push", "origin", "HEAD:fix"); };
-  return { dir, git, author, wt, push, head: () => git(wt, "rev-parse", "HEAD"), theirs: () => git(author, "rev-parse", "HEAD") };
+  // The author commits `text` on top of their branch and pushes it, by force when `force`.
+  const push = (text, force) => { fs.writeFileSync(path.join(author, "f.txt"), text); git(author, "commit", "-am", text); git(author, "push", ...(force ? ["--force"] : []), "origin", "HEAD:fix"); };
+  // The developer commits `text` in the worktree, a commit that the PR does not have.
+  const commitLocal = text => { fs.writeFileSync(path.join(wt, "g.txt"), text); git(wt, "add", "."); git(wt, "commit", "-m", text); };
+  return { dir, git, author, wt, push, commitLocal, head: () => git(wt, "rev-parse", "HEAD"), theirs: () => git(author, "rev-parse", "HEAD") };
 }
 const inPrRepos = fn => async () => { const r = prRepos(); try { await fn(r); } finally { fs.rmSync(r.dir, { recursive: true, force: true }); } };
 
@@ -105,11 +108,139 @@ test("updateToPr: changed tracked files keep a worktree that is behind where it 
 
 test("updateToPr: a branch that has commits the PR lacks, and lacks some it has, stays as it is, and says so", inPrRepos(async r => {
   r.push("2");
-  fs.writeFileSync(path.join(r.wt, "g.txt"), "local");
-  r.git(r.wt, "add", "."); r.git(r.wt, "commit", "-m", "local");
+  r.commitLocal("local");
   const before = r.head();
   const { updated, fact } = await updateToPr(r.wt, "fix");
   assert.equal(updated, false);
   assert.match(fact, /has commits that the PR's branch on GitHub does not/);
+  assert.equal(r.head(), before);
+}));
+
+// The PR's author rewrites the PR's commit and force-pushes it, after the worktree fetched the old one.
+const forcePush = r => {
+  r.git(r.wt, "fetch", "origin");
+  r.push("2");
+  r.git(r.wt, "fetch", "origin");
+  r.git(r.wt, "merge", "--ff-only", "origin/fix");
+  fs.writeFileSync(path.join(r.author, "f.txt"), "2 rewritten");
+  r.git(r.author, "commit", "-a", "--amend", "-m", "2 rewritten");
+  r.git(r.author, "push", "--force", "origin", "HEAD:fix");
+};
+
+test("updateToPr: after the PR's author force-pushes, a worktree on the PR's older commit moves to its latest", inPrRepos(async r => {
+  forcePush(r);
+  assert.deepEqual(await updateToPr(r.wt, "fix"), { updated: true, fact: null });
+  assert.equal(r.head(), r.theirs());
+  assert.equal(r.git(r.wt, "rev-parse", "--abbrev-ref", "HEAD"), "fix");
+}));
+
+test("updateToPr: after a force-push, a local commit that was never on the PR's branch keeps the worktree where it is", inPrRepos(async r => {
+  forcePush(r);
+  r.commitLocal("local");
+  const before = r.head();
+  const { updated, fact } = await updateToPr(r.wt, "fix");
+  assert.equal(updated, false);
+  assert.match(fact, /has commits that the PR's branch on GitHub does not/);
+  assert.equal(r.head(), before);
+}));
+
+test("updateToPr: after a force-push, a worktree on a branch with Orca's prefix moves that branch", inPrRepos(async r => {
+  forcePush(r);
+  r.git(r.wt, "branch", "-m", "fix", "me/fix");
+  assert.deepEqual(await updateToPr(r.wt, "fix"), { updated: true, fact: null });
+  assert.equal(r.git(r.wt, "rev-parse", "--abbrev-ref", "HEAD"), "me/fix");
+  assert.equal(r.head(), r.theirs());
+  assert.equal(r.git(r.wt, "branch", "--list", "fix"), "");
+}));
+
+test("updateToPr: a commit that the developer pushed, which the author's force-push dropped, keeps the worktree where it is", inPrRepos(async r => {
+  r.commitLocal("reviewer's fix");
+  r.git(r.wt, "push", "origin", "HEAD:fix");
+  const mine = r.head();
+  r.push("rebased without the reviewer's fix", true);
+  const { updated, fact } = await updateToPr(r.wt, "fix");
+  assert.equal(updated, false);
+  assert.match(fact, /has commits that the PR's branch on GitHub does not/);
+  assert.equal(r.head(), mine);
+}));
+
+test("updateToPr: a commit that the developer pushed keeps the worktree where it is, even after a fetch of the author's work on top of it", inPrRepos(async r => {
+  r.commitLocal("reviewer's fix");
+  r.git(r.wt, "push", "origin", "HEAD:fix");
+  const mine = r.head();
+  const base = r.theirs();
+  r.git(r.author, "pull", "-q", "origin", "fix");
+  r.push("author's work on the fix");
+  r.git(r.wt, "fetch", "origin");
+  r.git(r.author, "reset", "-q", "--hard", base);
+  r.push("rebased without the reviewer's fix", true);
+  const { updated } = await updateToPr(r.wt, "fix");
+  assert.equal(updated, false);
+  assert.equal(r.head(), mine);
+}));
+
+test("updateToPr: after the PR's author rewinds the PR to an earlier commit, the worktree moves back to it", inPrRepos(async r => {
+  const first = r.theirs();
+  r.push("2");
+  r.git(r.wt, "pull", "-q", "--ff-only", "origin", "fix");
+  r.git(r.author, "reset", "-q", "--hard", first);
+  r.git(r.author, "push", "-q", "--force", "origin", "HEAD:fix");
+  assert.deepEqual(await updateToPr(r.wt, "fix"), { updated: true, fact: null });
+  assert.equal(r.head(), first);
+}));
+
+test("updateToPr: a worktree ahead of the PR with a commit of the developer's own stays as it is, and says so", inPrRepos(async r => {
+  r.commitLocal("local");
+  const before = r.head();
+  const { updated, fact } = await updateToPr(r.wt, "fix");
+  assert.equal(updated, false);
+  assert.match(fact, /has commits that the PR's branch on GitHub does not, so it was left/);
+  assert.equal(r.head(), before);
+}));
+
+test("updateToPr: after the PR's author rewinds the PR past a commit that no fetch recorded, the worktree stays where it is, and says so", inPrRepos(async r => {
+  const first = r.theirs();
+  r.push("2");
+  r.git(r.wt, "pull", "-q", "--ff-only", "origin", "fix");
+  r.git(r.wt, "reflog", "expire", "--expire=now", "--all");
+  const before = r.head();
+  r.git(r.author, "reset", "-q", "--hard", first);
+  r.git(r.author, "push", "-q", "--force", "origin", "HEAD:fix");
+  const { updated, fact } = await updateToPr(r.wt, "fix");
+  assert.equal(updated, false);
+  assert.match(fact, /has commits that the PR's branch on GitHub does not/);
+  assert.equal(r.head(), before);
+}));
+
+test("updateToPr: after a force-push of the commit that the worktree was cloned at, which no fetch recorded, the worktree stays where it is, and says so", inPrRepos(async r => {
+  const before = r.head();
+  fs.writeFileSync(path.join(r.author, "f.txt"), "1 rewritten");
+  r.git(r.author, "commit", "-a", "--amend", "-m", "1 rewritten");
+  r.git(r.author, "push", "-q", "--force", "origin", "HEAD:fix");
+  const { updated, fact } = await updateToPr(r.wt, "fix");
+  assert.equal(updated, false);
+  assert.match(fact, /has commits that the PR's branch on GitHub does not/);
+  assert.equal(r.head(), before);
+}));
+
+test("updateToPr: an untracked file that the PR's new commit would overwrite keeps the worktree where it is, and says so", inPrRepos(async r => {
+  fs.writeFileSync(path.join(r.author, "n.txt"), "the PR's");
+  r.git(r.author, "add", "."); r.git(r.author, "commit", "-m", "adds n.txt"); r.git(r.author, "push", "origin", "HEAD:fix");
+  const before = r.head();
+  fs.writeFileSync(path.join(r.wt, "n.txt"), "mine");
+  const { updated, fact } = await updateToPr(r.wt, "fix");
+  assert.equal(updated, false);
+  assert.match(fact, /git refused to move it/);
+  assert.equal(r.head(), before);
+  assert.equal(fs.readFileSync(path.join(r.wt, "n.txt"), "utf8"), "mine");
+}));
+
+test("updateToPr: after a force-push, changed tracked files keep the worktree where it is", inPrRepos(async r => {
+  forcePush(r);
+  const before = r.head();
+  fs.writeFileSync(path.join(r.wt, "f.txt"), "mine");
+  const { updated, fact } = await updateToPr(r.wt, "fix");
+  assert.equal(updated, false);
+  assert.match(fact, /uncommitted changes/);
   assert.equal(r.head(), before);
 }));

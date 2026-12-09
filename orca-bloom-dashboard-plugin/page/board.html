@@ -607,10 +607,10 @@ function bloomButton(pr) {
   if (!build) return null;
   const step = BUILD_STEP[build.step], tab = "the Test build tab of the PR's worktree in Orca";
   const title = {
-    none: () => "Get this PR ready to run: opens its worktree in Orca (making it when there is none), runs the setup script and makes a Release build of Bloom there",
+    none: () => "Run this PR: opens its worktree in Orca (making it when there is none), runs the setup script, makes a Release build of Bloom there and starts it",
     building: () => `Building this PR for testing since ${clock(build.startedAt)}${step ? ", now running " + step : ""}. Click to see the build's output in ${tab}.`,
-    ready: () => `Run the Release build of this PR that was made at ${clock(build.endedAt)} from commit ${build.commit.slice(0, 7)}. A click first looks for newer code, on GitHub and in the worktree; when there is some, it builds that and Bloom does not start.`,
-    failed: () => `The test build failed${step ? " during " + step : ""}: ${build.reason}. Click to build again; ${tab} shows the output.`,
+    ready: () => `Run the Release build of this PR that was made at ${clock(build.endedAt)} from commit ${build.commit.slice(0, 7)}. A click first looks for newer code, on GitHub and in the worktree; when there is some, it builds that and starts Bloom once the build succeeds.`,
+    failed: () => `The test build failed${step ? " during " + step : ""}: ${build.reason}. Click to build again and run Bloom; ${tab} shows the output.`,
   }[build.state]();
   const b = action("bloom-icon " + build.state, title, "", async () => {
     // The service's message says what the click did, and why when Bloom or the build is perhaps not of the PR's latest code.

@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { checkoutNow } from "./git.mjs";
+import { checkoutNow, unchanged } from "./git.mjs";
 
 // A new checkout with one committed file, a.txt.
 function checkout() {
@@ -58,4 +58,12 @@ test("checkoutNow passes over a file that git ignores", async () => {
   fs.writeFileSync(path.join(dir, "output", "Bloom.exe"), "built");
   assert.deepEqual(await checkoutNow(dir), before);
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("the checkout is unchanged only with the same HEAD and the same uncommitted changes", () => {
+  assert.equal(unchanged({ head: "a", changes: "x" }, { head: "a", changes: "x" }), true);
+  assert.equal(unchanged({ head: "a", changes: "x" }, { head: "b", changes: "x" }), false);
+  assert.equal(unchanged({ head: "a", changes: "x" }, { head: "a", changes: "y" }), false);
+  assert.equal(unchanged(null, { head: "a", changes: "x" }), false);
+  assert.equal(unchanged({ head: "a", changes: "x" }, null), false);
 });

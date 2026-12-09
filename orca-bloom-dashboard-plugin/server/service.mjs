@@ -62,8 +62,8 @@ import { promisify } from "node:util";
 import { PORT, ORIGIN, serviceDir, dashboardDir, repoDir, dataDir, dataFile, serviceKey, readJsonFile, writeJsonFile, ownEnvironment, orcaRunning, log, TRIAL, trialRefusal } from "./env.mjs";
 import { emptyState, applyHook, applyProgress, applyInterrupt, checkLiveness, openRun, latestRun, sessionsIn, prune, isOpen, SKILLS } from "./runs.mjs";
 import { computeRow, allowAction, orderOf, wantsRow, prSets, prRowTitle, sequenceOf, sequencePosition, sequenceViews, originalBranch, splittingWorktree, cardRows, splitOffCheck, splitOffBrief, originalPrNote, reviewLine, withClaims, claimShown, leftReviewRequests, readyForWork, workUpForGrabs, GROUPS, ROW_STATES, IN_REVIEW, REVIEW_FOLLOW_UPS } from "./rows.mjs";
-import { readGit, gitWatcher, checkoutNow } from "./git.mjs";
-import { commentRunSteps, unchanged, WORKING } from "./comment-runs.mjs";
+import { readGit, gitWatcher, checkoutNow, unchanged } from "./git.mjs";
+import { commentRunSteps, WORKING } from "./comment-runs.mjs";
 import { callService } from "../../bloom-services/sources.mjs";
 import { writeProse, writeStanding, writeReleaseNotes, digestOf, proseUsage, config, llmDir, SETTLE_MS } from "./prose.mjs";
 import { addDecider, getDecider, deciderPage, answerDecider, waitForAnswers, waitingDeciders, dropDecider, endDecider, isAbandoned } from "./deciders.mjs";
@@ -84,7 +84,7 @@ import { READINESS_TARGETS, readinessTarget, mergeOffer, followOffer, followEntr
 import { HARVESTER_REPO, HARVESTER_TARGETS, harvesterTarget, lastSource, harvesterMergeOffer } from "./harvester.mjs";
 import { CROWDIN_NAME, DONE_FILE, CROWDIN_MODEL, CROWDIN_SYNC_PAGE, crowdinWorktree, languagesOf, strayFiles, strayCommits, crowdinStartOffer, crowdinBrief } from "./crowdin.mjs";
 import { parseDone } from "./agent-run.mjs";
-import { canTest, statusFile, bloomArgs, buildView, runsBuild, BLOOM_EXE, DEFAULT_SETUP, TAB_TITLE, TEST_REPO } from "./test-build.mjs";
+import { canTest, statusFile, bloomArgs, buildView, runsBuild, startBloom, BLOOM_EXE, DEFAULT_SETUP, TAB_TITLE, TEST_REPO } from "./test-build.mjs";
 import { CHAIN_REPO, CHAIN_MODEL, MERGE_UP_DONE_FILE, liveVersions, chainSteps, mergeUpName, mergeUpWorktree, mergeUpOffer, mergeUpBrief } from "./version-chain.mjs";
 import { VIEWER_REPO, FIX_MODEL, FIX_DONE_FILE, FIX_RUN_NAME, nextPatch, versionsOf, withBump, checkScripts, fixWorktree, releaseView, fixBrief } from "./bloompub-release.mjs";
 import os from "node:os";
@@ -1714,7 +1714,8 @@ async function setupCommand() {
 // A PR's Bloom button. While the PR's test build runs, it shows the build's terminal tab in Orca.
 // Otherwise it brings the PR's worktree up to the PR's latest commit on GitHub, making the worktree
 // when there is none (orca-worktrees.mjs, ensurePrWorktree), and then runs the PR's build when that
-// is of the code that the worktree holds (runsBuild), or starts a build. A new worktree skips Orca's
+// is of the code that the worktree holds (runsBuild), or starts a build, which runs Bloom once it
+// succeeds. A new worktree skips Orca's
 // own run of the setup script, because the build runs that script itself, as it must again for each
 // later build. When GitHub or Orca cannot be asked about the PR, a build that is ready counts as it
 // stands. Whenever the worktree could not move up to the PR's latest commit, the answer's message
@@ -1731,14 +1732,10 @@ async function runOrBuild(pr, front) {
   }
   const exe = path.join(wt.path, BLOOM_EXE);
   const now = view?.state === "ready" && norm(view.worktree) === norm(wt.path) ? await checkoutNow(wt.path).catch(() => ({})) : {};
-  if (!runsBuild(view, { ...now, built: fs.existsSync(exe) })) return startTestBuild(pr, wt);
-  // FEEDBACK=off keeps a reviewer's test run out of Bloom's analytics, as Bloom's own go.sh does.
-  // The label goes into Bloom's window title, which tells one PR's Bloom from another's.
-  await new Promise((resolve, reject) => {
-    const child = spawn(exe, bloomArgs(pr, card, line.summary), { cwd: path.dirname(exe), detached: true, stdio: "ignore", env: { ...process.env, FEEDBACK: "off" } });
-    child.once("error", e => reject(new Error("could not start Bloom: " + e.message)));
-    child.once("spawn", () => { child.unref(); resolve(); });
-  });
+  // The label in Bloom's arguments goes into Bloom's window title, which tells one PR's Bloom from another's.
+  const args = bloomArgs(pr, card, line.summary);
+  if (!runsBuild(view, { ...now, built: fs.existsSync(exe) })) return startTestBuild(pr, wt, args);
+  await startBloom(wt.path, args);
   note(norm(wt.path), `ran the test build of ${pr}`);
   return { message: wt.fact ? "Started Bloom, though perhaps not on the PR's latest code. " + wt.fact : "Started Bloom." };
 }
@@ -1753,10 +1750,10 @@ async function testPr(pr, front) {
   try { return await runOrBuild(pr, front); } finally { testing.delete(pr); }
 }
 // Starts a test build of a PR in its worktree `wt` (ensurePrWorktree's): runs test-build.mjs in a
-// new terminal tab of the worktree.
-async function startTestBuild(pr, wt) {
+// new terminal tab of the worktree, which starts Bloom with the arguments `args` once it is built.
+async function startTestBuild(pr, wt, args) {
   const file = statusFile(testBuildDir, pr);
-  writeJsonFile(file, { pr, worktree: wt.path, setup: await setupCommand(), state: "building", step: "starting", startedAt: Date.now() });
+  writeJsonFile(file, { pr, worktree: wt.path, setup: await setupCommand(), run: args, state: "building", step: "starting", startedAt: Date.now() });
   // A path goes into the command bare when it needs no quotes: an Orca CLI that is a .cmd file
   // refuses an argument that has a quote in it (orca-worktrees.mjs, orca). quote is not used here,
   // because it also refuses characters that only such a CLI cannot take.
@@ -1775,7 +1772,7 @@ async function startTestBuild(pr, wt) {
   readPsSoon();
   if (wt.created) gather(false);
   recompute();
-  return { message: `${before} Started a Release build in its ${TAB_TITLE} tab; the PR's Bloom button will run it.` };
+  return { message: `${before} Started a Release build in its ${TAB_TITLE} tab; Bloom will start when the build succeeds.` };
 }
 // Shows the terminal tab of a test build that is under way.
 async function showTestBuild(view, front) {

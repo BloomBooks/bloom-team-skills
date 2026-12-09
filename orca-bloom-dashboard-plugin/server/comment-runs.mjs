@@ -39,9 +39,3 @@ export function commentRunSteps(runs, cardOf) {
   }
   return out;
 }
-
-/**
- * Whether the checkout is as it was when the run began: the same HEAD and the same uncommitted
- * changes (git.mjs, checkoutNow). A checkout that could not be read counts as changed.
- */
-export const unchanged = (before, after) => !!before && !!after && before.head === after.head && before.changes === after.changes;
