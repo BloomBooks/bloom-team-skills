@@ -1,6 +1,6 @@
 ---
 name: windows-agent-gotchas
-description: Diagnose a tooling failure on a Windows dev machine under Claude Code that presents as a bug in the code or the repo — a subprocess that "can't find" a file in its own cwd, a node -e that prints nothing, a heredoc-written script with impossible syntax errors, a module that won't resolve from a scratch directory, a .cmd shim that rejects arguments, a browser screenshot tool that times out, a background tab whose CSS or focus seems dead, mojibake seen only through a formatter, a backgrounded command that shows no output for minutes, npm -C serving the wrong root, sed -i or a heredoc corrupting a script, a Filename-too-long worktree, a pnpm install that does nothing after a rebase. Use when the symptom matches a line of the "Tooling traps" index in TEAM-AGENTS.md, before changing any product code.
+description: Diagnose a tooling failure on a Windows dev machine under Claude Code that presents as a bug in the code or the repo — a subprocess that "can't find" a file in its own cwd, a node -e that prints nothing, a heredoc-written script with impossible syntax errors, a module that won't resolve from a scratch directory, a .cmd shim that rejects arguments, a browser screenshot tool that times out, a background tab whose CSS or focus seems dead, mojibake seen only through a formatter, a backgrounded command that shows no output for minutes, npm -C serving the wrong root, sed -i or a heredoc corrupting a script, a Filename-too-long worktree, a port that won't bind though nothing holds it, a pnpm install that does nothing after a rebase. Use when the symptom matches a line of the "Tooling traps" index in TEAM-AGENTS.md, before changing any product code.
 ---
 
 # Windows and Claude Code tooling gotchas
@@ -112,6 +112,35 @@ bad. Eyeball non-ASCII JSON through `node -e`, or set `PYTHONIOENCODING=utf-8` a
 `ensure_ascii=False`. Before believing any encoding bug seen through a formatter, check one record
 through a second path. (Relatedly, Python's `urllib` gets a bare 403 from endpoints that answer
 node's `fetch` fine — probably the missing User-Agent; use node for API probing.)
+
+## A local server cannot bind its port, and nothing else is using it
+
+**Symptom:** a local server, test runner or container fails to start because it cannot listen on
+its port, yet `netstat -ano | findstr :<port>` shows no process on that port. The message blames
+permissions or names the port, never Windows: Node says `listen EACCES: permission denied
+127.0.0.1:<port>`, and Docker says `Ports are not available: ... bind: An attempt was made to
+access a socket in a way forbidden by its access permissions`. (A server that exits 0 with no
+output is the Bash sandbox case above, not this one.)
+
+**Cause:** Hyper-V, WSL 2 and Docker Desktop (through WinNAT) make Windows reserve blocks of TCP
+ports, and no program may listen on a reserved port, even when nothing holds it. Windows picks
+the blocks again at each boot, so a port that worked yesterday can fall inside one today. Two
+cases that the team has met: the Supabase CLI's defaults, 54321 (API) and 54322 (Postgres), inside
+a reserved 54255-54354; and Vitest's browser tests on port 63315.
+
+**Check first,** before you look at the server's code or config:
+
+```powershell
+netsh int ipv4 show excludedportrange protocol=tcp
+```
+
+When the port falls inside one of the ranges it lists, the reservation is the cause.
+
+**Fix:** move the server to a port outside every listed range, and write the chosen port where
+every agent and script that talks to the server reads it. For a local Supabase stack, set the
+ports in `supabase/config.toml` (`[api] port`, `[db] port`, `[studio] port` and the rest);
+bloom-accounts uses ports in 553xx. Restarting WinNAT (`net stop winnat`, then `net start
+winnat`, as administrator) frees the ranges only until the next boot.
 
 ## pnpm says "Already up to date" after a rebase, and installs nothing
 

@@ -343,6 +343,8 @@ load the `windows-agent-gotchas` skill for the fix before touching the product.
 - After a rebase, `pnpm install` says "Already up to date" and a test from the base branch fails
   only on your branch → pnpm 11 before 11.8 skips an install when only the lockfile changed; delete
   `node_modules/.pnpm-workspace-state-v1.json` and install again.
+- A port won't bind (`EACCES`, "forbidden by its access permissions") though nothing holds it →
+  Windows reserved its range; `netsh int ipv4 show excludedportrange protocol=tcp`, move outside.
 - Mojibake seen only through `py -m json.tool` → the formatter re-encoded; check via node.
 - `sed -i` broke a script → it eats backslashes; rewrite the file. Seven `<` in `node -e` → shell
   redirection; build the marker by concatenation. `git apply -3` → read `git diff --cached`.
