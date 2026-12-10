@@ -58,9 +58,9 @@
 //                                                        with a read-only token
 //   mixpanel-projects                                    the Mixpanel projects the service account can read
 //   mixpanel <project id> <api path>                     a GET on Mixpanel's Query API for one project
-//   parse <api path>                                     a GET on Bloom Library's Parse server with its
+//   parse-public <api path>                              a GET on Bloom Library's Parse server with its
 //                                                        public application id (/classes/books?...)
-//   parse-admin [--env prod|dev|unittest] <api path> [<name>=<value>...]
+//   parse-readonly [--env prod|dev|unittest] <api path> [<name>=<value>...]
 //                                                        a GET on one of Bloom Library's Parse servers
 //                                                        (production unless --env says otherwise) with
 //                                                        its read-only master key: every class and
@@ -100,7 +100,7 @@ const PARSE = "https://server.bloomlibrary.org/parse";
 // ParseConnectionConfig.ts). It reads only what anyone may read.
 const PARSE_APP_ID = "R6qNTeumQXjJCMutAJYAwPtip1qBulkFyLefkCE5";
 // The tool server's services that reach each Parse server with its read-only master key.
-const PARSE_ADMIN_SERVICES = { prod: "parse", dev: "parse-dev", unittest: "parse-unittest" };
+const PARSE_READONLY_SERVICES = { prod: "parse", dev: "parse-dev", unittest: "parse-unittest" };
 const TEAMCITY_URL = "https://build.palaso.org";
 // Bloom Library's Contentful space and the two read-only keys that its website sends
 // (BloomLibrary2's src/ContentfulContext.tsx): one reads published content, the other drafts too.
@@ -813,11 +813,11 @@ export const sourceCommands = {
         const projects = Object.entries(me.results?.projects ?? {});
         return projects.map(([id, p]) => `${id} | ${p.name} | ${p.domain ?? ""}`).join("\n") || "the service account sees no projects";
     },
-    async parse(args) {
+    async "parse-public"(args) {
         return json(await publicJson(`${PARSE}${apiPath(args[0])}`, { "X-Parse-Application-Id": PARSE_APP_ID }));
     },
-    async "parse-admin"(args) {
-        const { service, path: p } = parseAdminTarget(args);
+    async "parse-readonly"(args) {
+        const { service, path: p } = parseReadonlyTarget(args);
         return json(await serviceJson(service, p));
     },
     async contentful(args) {
@@ -834,13 +834,13 @@ export const sourceCommands = {
     },
 };
 
-/** The tool server's service and the API path that `parse-admin`'s arguments ask for. */
-export function parseAdminTarget(args) {
+/** The tool server's service and the API path that `parse-readonly`'s arguments ask for. */
+export function parseReadonlyTarget(args) {
     const [environment, p, ...parameters] = args[0] === "--env" ? args.slice(1) : ["prod", ...args];
-    if (!Object.hasOwn(PARSE_ADMIN_SERVICES, environment) || p === undefined) {
-        throw new Error("usage: parse-admin [--env prod|dev|unittest] <api path> [<name>=<value>...]");
+    if (!Object.hasOwn(PARSE_READONLY_SERVICES, environment) || p === undefined) {
+        throw new Error("usage: parse-readonly [--env prod|dev|unittest] <api path> [<name>=<value>...]");
     }
-    return { service: PARSE_ADMIN_SERVICES[environment], path: withQueryParameters(apiPath(p), parameters) };
+    return { service: PARSE_READONLY_SERVICES[environment], path: withQueryParameters(apiPath(p), parameters) };
 }
 
 /** A GET on one of Contentful's read-only APIs (Delivery or Preview) in Bloom Library's space and
