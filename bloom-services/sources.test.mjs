@@ -128,16 +128,14 @@ test("withQueryParameters encodes each name=value argument and joins them to the
     assert.throws(() => withQueryParameters("/issues", ["fields"]), /name=value/);
 });
 
-test("parse-admin reads production unless --env names dev or unit-test", () => {
-    assert.deepEqual(parseAdminTarget(["/classes/apiAccount?limit=1"]), { service: "parse", path: "/classes/apiAccount?limit=1" });
-    assert.deepEqual(parseAdminTarget(["--env", "prod", "/schemas"]), { service: "parse", path: "/schemas" });
-    assert.deepEqual(parseAdminTarget(["--env", "dev", "/schemas"]), { service: "parse-dev", path: "/schemas" });
-    assert.deepEqual(parseAdminTarget(["--env", "unittest", "/schemas"]), { service: "parse-unittest", path: "/schemas" });
-    assert.deepEqual(parseAdminTarget(["--env", "unit-test", "/schemas"]), { service: "parse-unittest", path: "/schemas" });
+test("parse-admin reads production unless --env names dev or unittest", () => {
+    assert.deepEqual(parseAdminTarget(["/schemas"]), { service: "parse", path: "/schemas" });
+    for (const [environment, service] of [["prod", "parse"], ["dev", "parse-dev"], ["unittest", "parse-unittest"]]) {
+        assert.deepEqual(parseAdminTarget(["--env", environment, "/schemas"]), { service, path: "/schemas" });
+    }
+    assert.equal(parseAdminTarget(["/classes/books", "limit=1"]).path, "/classes/books?limit=1");
     assert.throws(() => parseAdminTarget(["--env", "staging", "/schemas"]), /usage: parse-admin/);
     assert.throws(() => parseAdminTarget(["--env", "dev"]), /usage: parse-admin/);
-    assert.deepEqual(parseAdminTarget(["/classes/books", "limit=1", 'where={"title":"A & B"}']),
-        { service: "parse", path: "/classes/books?limit=1&where=%7B%22title%22%3A%22A+%26+B%22%7D" });
     assert.throws(() => parseAdminTarget([]), /usage: parse-admin/);
     assert.throws(() => parseAdminTarget(["--env", "toString", "/schemas"]), /usage: parse-admin/);
     assert.throws(() => parseAdminTarget(["https://evil.example/x"]), /API path starting with \//);

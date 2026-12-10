@@ -100,7 +100,7 @@ const PARSE = "https://server.bloomlibrary.org/parse";
 // ParseConnectionConfig.ts). It reads only what anyone may read.
 const PARSE_APP_ID = "R6qNTeumQXjJCMutAJYAwPtip1qBulkFyLefkCE5";
 // The tool server's services that reach each Parse server with its read-only master key.
-const PARSE_ADMIN_SERVICES = { prod: "parse", dev: "parse-dev", unittest: "parse-unittest", "unit-test": "parse-unittest" };
+const PARSE_ADMIN_SERVICES = { prod: "parse", dev: "parse-dev", unittest: "parse-unittest" };
 const TEAMCITY_URL = "https://build.palaso.org";
 // Bloom Library's Contentful space and the two read-only keys that its website sends
 // (BloomLibrary2's src/ContentfulContext.tsx): one reads published content, the other drafts too.
@@ -837,7 +837,7 @@ export const sourceCommands = {
 /** The tool server's service and the API path that `parse-admin`'s arguments ask for. */
 export function parseAdminTarget(args) {
     const [environment, p, ...parameters] = args[0] === "--env" ? args.slice(1) : ["prod", ...args];
-    if (!Object.hasOwn(PARSE_ADMIN_SERVICES, environment ?? "") || p === undefined) {
+    if (!Object.hasOwn(PARSE_ADMIN_SERVICES, environment) || p === undefined) {
         throw new Error("usage: parse-admin [--env prod|dev|unittest] <api path> [<name>=<value>...]");
     }
     return { service: PARSE_ADMIN_SERVICES[environment], path: withQueryParameters(apiPath(p), parameters) };
