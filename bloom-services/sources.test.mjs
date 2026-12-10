@@ -178,13 +178,14 @@ test("parse-readonly passes on the tool server's word when it lacks that server'
     });
 });
 
-test("parse-public reads production directly with the public application id, under that name only", async () => {
-    const sent = await withToolServer(() => new Response('{"results":[]}'), async () => {
-        await sourceCommands["parse-public"](["/classes/books?limit=1"]);
+for (const command of ["parse-public", "parse"]) {
+    test(`${command} reads production directly with the public application id and no sign-in`, async () => {
+        const sent = await withToolServer(() => new Response('{"results":[]}'), async () => {
+            await sourceCommands[command](["/classes/books?limit=1"]);
+        });
+        assert.equal(sent.length, 1);
+        assert.equal(sent[0].url, "https://server.bloomlibrary.org/parse/classes/books?limit=1");
+        assert.equal(sent[0].init.headers["X-Parse-Application-Id"], "R6qNTeumQXjJCMutAJYAwPtip1qBulkFyLefkCE5");
+        assert.equal(sent[0].init.headers.Authorization, undefined);
     });
-    assert.equal(sent.length, 1);
-    assert.equal(sent[0].url, "https://server.bloomlibrary.org/parse/classes/books?limit=1");
-    assert.equal(sent[0].init.headers["X-Parse-Application-Id"], "R6qNTeumQXjJCMutAJYAwPtip1qBulkFyLefkCE5");
-    assert.equal(sent[0].init.headers.Authorization, undefined);
-    assert.equal(Object.hasOwn(sourceCommands, "parse"), false);
-});
+}

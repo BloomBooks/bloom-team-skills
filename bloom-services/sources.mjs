@@ -60,6 +60,8 @@
 //   mixpanel <project id> <api path>                     a GET on Mixpanel's Query API for one project
 //   parse-public <api path>                              a GET on Bloom Library's Parse server with its
 //                                                        public application id (/classes/books?...)
+//   parse <api path>                                     the same as parse-public, under its old name,
+//                                                        kept for now
 //   parse-readonly [--env prod|dev|unittest] <api path> [<name>=<value>...]
 //                                                        a GET on one of Bloom Library's Parse servers
 //                                                        (production unless --env says otherwise) with
@@ -816,6 +818,7 @@ export const sourceCommands = {
     async "parse-public"(args) {
         return json(await publicJson(`${PARSE}${apiPath(args[0])}`, { "X-Parse-Application-Id": PARSE_APP_ID }));
     },
+    parse: (args) => sourceCommands["parse-public"](args),
     async "parse-readonly"(args) {
         const { service, path: p } = parseReadonlyTarget(args);
         return json(await serviceJson(service, p));
