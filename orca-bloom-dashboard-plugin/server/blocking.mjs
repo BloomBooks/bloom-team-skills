@@ -50,6 +50,40 @@ export async function readBlocking({ url = greenhouseUrl, fetchFn = fetch } = {}
   }
 }
 
+/** One blocker of `what` as GET /api/blocking?what= gives it, in the shape that the Nightly tab
+ * reads (nightly.mjs): { card, label, workItem, prUrl, reason, fixState, since }. `card` is null
+ * for a blocker with no card, and `label` then says what it is (the reason when the Greenhouse gives
+ * no label). `fixState` and `since` are null while the Greenhouse does not give them. */
+export function blockerOf(item) {
+  const text = v => (v == null ? "" : String(v).trim());
+  const card = /^BL-\d+$/i.test(text(item?.card)) ? text(item.card).toUpperCase() : null;
+  const reason = text(item?.reason);
+  return {
+    card, label: text(item?.label) || (card ? "" : reason), workItem: item?.workItem ?? null, prUrl: text(item?.prUrl) || null,
+    reason, fixState: text(item?.fixState) || null, since: text(item?.since) || null,
+  };
+}
+
+/** Every blocker of `what` ("nightly", for one) from the Greenhouse's GET /api/blocking?what=, each
+ * by blockerOf, once for each card (or each label, for a blocker with no card). [] when the
+ * Greenhouse answers 404 (the call is not deployed); throws when it cannot be read, so that the
+ * caller can say so. `url` and `fetchFn` are for the tests. */
+export async function readBlockers(what, { url = greenhouseUrl, fetchFn = fetch } = {}) {
+  const base = await url();
+  if (!base) throw new Error("Bloom's tool server did not say where the Greenhouse runs");
+  const response = await fetchFn(`${base}/api/blocking?what=${encodeURIComponent(what)}`, { signal: AbortSignal.timeout(20_000) });
+  if (response.status === 404) return [];
+  if (!response.ok) throw new Error(`the Greenhouse answered ${response.status} to /api/blocking`);
+  const answer = await response.json();
+  const seen = new Set();
+  return (Array.isArray(answer) ? answer : []).map(blockerOf).filter(b => {
+    const key = b.card ?? "label:" + b.label;
+    if ((!b.card && !b.label) || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 /** `line` with `blocks`: the [{ what, reason }] of its PR (`line.pr`) in `blocking` (blockingByPr),
  * or null when its PR blocks nothing. */
 export function markLine(line, blocking) {

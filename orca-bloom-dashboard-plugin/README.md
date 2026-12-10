@@ -64,6 +64,7 @@ flowchart TB
 | `worker.ts`, `panel-facts.mjs`, `panel.js` | Orca's side: the worker relays, `panel-facts.mjs` reads what only Orca knows, `panel.js` draws |
 | `server/greenhouse-needs.mjs` | the count of work items that wait for a person's help on the Greenhouse, the work items its workers hold now, and which changes a Greenhouse frame may have the service send (`helpPath`) |
 | `server/blocking.mjs` | which PRs block something, such as the nightly (it cannot pass without them), from the Greenhouse's `GET /api/blocking` with no filter, read with each full gather: each PR line and each row's PR among them shows 🚧, with a tooltip line for each thing it blocks, such as "Blocks the nightly: it cannot pass without this" and the Greenhouse's reason, and "Review up for grabs" puts them first among the workers' PRs, after the PRs that people opened. When the Greenhouse cannot be read, or answers 404, no PR is marked |
+| `server/nightly.mjs` | the Nightly tab: the streak of failed nightly runs (`streakOf`: hand-started runs count, and a run with BloomE2E unticked or a cancelled run neither ends nor extends it), the jobs that ran no tests, which cards hold the nightly up, each card's fix state, whether anybody is on it, how many nights in a row it failed, and their order (`nightlyLines`). The nightly's blockers are read only through `readBlockers` in `server/blocking.mjs` |
 | `server/greenhouse-worker-plan.mjs` | how much of the developer's Claude plan the Greenhouse worker may use (`plan`), and which settings are valid (`cleanSettings`) |
 
 `rows.mjs` and `runs.mjs` are plain functions of their arguments, tested in `server/*.test.mjs`.
@@ -85,6 +86,7 @@ flowchart TB
 | History, "Back with you for review", "Review up for grabs", worktrees of resolved cards | `gather.mjs` | polled | every 15 min while visible; Refresh |
 | The developer's review marks; comments waiting | GitHub and Reviewable, one request at a time | polled | every 60 s while visible for a PR whose step depends on it, otherwise every 5 min; at once when the window gains focus |
 | The Charts tab: BloomBooks' open PRs over two weeks, PRs merged each month over five years, bug reports by end users per Bloom version, split into release and beta (`server/charts.mjs`) | GitHub search; YouTrack, cards in BL with reporter `auto_report_creator`, leaving out the team's addresses (`TEAM_ADDRESSES`) and anyone who sent a report from a build made from source | read when the page asks (`GET /charts/<name>`) | only once the developer opens the Charts tab, and on its "Refresh Charts" |
+| The Nightly tab (`server/nightly.mjs`) | GitHub: the runs of "Nightly Build and Test" on master, and the jobs of the hand-started ones and of the newest finished one (kept once read); the Greenhouse: the triage of order 9 (`nightly-runs/newest`, `nightly-runs?after=`), `GET /api/blocking?what=nightly`, and the fix order's work items (`GET /api/orders/3/cards`); YouTrack: the cards the triage names and the unresolved cards tagged "Nightly Failure"; GitHub: the fixes' PRs | polled | every 15 min while visible; Refresh |
 | Prose | `claude -p` | computed | when the facts it describes have changed and stayed so for 2 min |
 | To-do items | the developer | `tasks.json` | the one file that nothing can work out again |
 
@@ -387,7 +389,7 @@ one. `orca-plugins.mjs` loads the plugin, and first takes out of Orca the two pl
 ## The rail
 
 A rail down the left of the dashboard page chooses what it shows. Its top items are the board, split
-in three, the Tools and the Charts:
+in three, the Tools, the Nightly and the Charts:
 
 | Item | Shows | Pill |
 | --- | --- | --- |
@@ -395,6 +397,7 @@ in three, the Tools and the Charts:
 | **To Do / Done** | the to-do items and History | the to-do items not done |
 | **PRs** | "Back with you for review", "Yours to review", "Review up for grabs" | the PRs that wait on the developer's review (every one under "Yours to review", and the ones under "Back with you for review" whose author responded or that are new to them); then the item is bold and its pill is in the "needs you" orange. With none, the PRs in the three lists |
 | **Tools** | Update harvester and Release readiness | |
+| **Nightly** | BloomDesktop's newest nightly run, its streak of failures and its jobs that ran no tests; the Greenhouse's triage and its note; a line for each card that holds the nightly up, with 🚧 for a blocker, its fix state in the fix order and its assignee while it is In Progress. The 🚧 lines come first, then the rest; within each, the cards with nobody on them first, then the cards that have failed the most nights in a row, then by card id | the cards with nobody on them; the item is red while the newest finished run failed |
 | **Charts** | Open PRs over time, PRs merged, Bug reports by version (by end users), read only once the item is chosen | |
 
 At the foot of the rail, under "Greenhouse" and in its green, each item shows a page of the
@@ -405,7 +408,7 @@ service's `/greenhouse?only=worker`: the worker page of `page/greenhouse.html` a
 Greenhouse's app. Each frame is made the first time its item is chosen and kept, hidden, after.
 `?app=http://localhost:<port>` frames an app served on this machine.
 
-The item shown is in the address (`#work`, `#todos`, `#prs`, `#tools`, `#worker`, `#status`,
+The item shown is in the address (`#work`, `#todos`, `#prs`, `#tools`, `#nightly`, `#worker`, `#status`,
 `#needs`, `#orders`, `#data`, `#how`), so the browser's Back works, and the page always opens on My
 Work, whatever the address says.
 

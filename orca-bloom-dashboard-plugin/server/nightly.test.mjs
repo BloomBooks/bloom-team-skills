@@ -1,0 +1,160 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { cardsIn, e2eRan, fixStateOf, jobsWithoutTests, nightlyLines, nightlySummary, personOf, streakOf } from "./nightly.mjs";
+
+const shard = (n, conclusion, step) => ({ name: `BloomE2E shard ${n}`, conclusion, steps: step ? [{ name: "Set up toolchains and dependencies", conclusion: "success" }, { name: "Run BloomE2E tests", conclusion: step }] : [] });
+const allJobs = [shard(1, "success", "success"), shard(2, "failure", "failure"), { name: "report", conclusion: "failure", steps: [] }];
+const unticked = [{ name: "BloomE2E shard ${{ matrix.shard }}", conclusion: "skipped", steps: [] }, { name: "BloomE2E shard 1", conclusion: "skipped", steps: [] }, { name: "build-and-test", conclusion: "success", steps: [] }];
+
+test("e2eRan: a run whose every BloomE2E shard was skipped did not run the suite; unknown jobs count as run", () => {
+  assert.equal(e2eRan(allJobs), true);
+  assert.equal(e2eRan(unticked), false);
+  assert.equal(e2eRan([{ name: "build-and-test", conclusion: "success" }]), false, "no shard at all");
+  assert.equal(e2eRan(null), true);
+});
+
+test("jobsWithoutTests: a job whose test steps were all skipped ran no tests; a skipped job or one with no test steps is left out", () => {
+  const jobs = [
+    shard(10, "failure", "skipped"), shard(2, "failure", "skipped"), shard(3, "failure", "failure"), shard(4, "success", "success"),
+    { name: "build-and-test", conclusion: "failure", steps: [{ name: "Run C# tests", conclusion: "skipped" }, { name: "Run browser UI tests", conclusion: "failure" }] },
+    { name: "report", conclusion: "failure", steps: [{ name: "Compose the nightly report", conclusion: "skipped" }] },
+    { name: "BloomE2E shard 5", conclusion: "skipped", steps: [{ name: "Run BloomE2E tests", conclusion: "skipped" }] },
+  ];
+  assert.deepEqual(jobsWithoutTests(jobs), ["BloomE2E shard 2", "BloomE2E shard 10"]);
+  assert.deepEqual(jobsWithoutTests(null), []);
+});
+
+const run = (id, conclusion, event = "workflow_dispatch", status = "completed") => ({ databaseId: id, event, status, conclusion, createdAt: `2026-12-${String(id).padStart(2, "0")}T04:00:00Z` });
+
+test("streakOf: counts failed runs, newest first, hand-started ones too, until a run that passed", async () => {
+  const runs = [run(9, "", "workflow_dispatch", "in_progress"), run(8, "failure"), run(7, "failure", "schedule"), run(6, "failure"), run(5, "success"), run(4, "failure")];
+  const s = await streakOf(runs, async () => allJobs);
+  assert.equal(s.count, 3, "the run still going is not counted, and the pass on the 5th ends the streak");
+  assert.deepEqual(s.runs, [8, 7, 6]);
+  assert.equal(s.since, "2026-12-06T04:00:00Z");
+  assert.equal(s.ended, true);
+});
+
+test("streakOf: a run with the BloomE2E suite unticked neither ends nor extends the streak; nor does a cancelled one", async () => {
+  const jobs = { 7: unticked, 5: unticked };
+  const runs = [run(8, "failure"), run(7, "success"), run(6, "cancelled"), run(5, "failure"), run(4, "failure", "schedule"), run(3, "success", "schedule")];
+  const asked = [];
+  const s = await streakOf(runs, async id => { asked.push(id); return jobs[id] ?? allJobs; });
+  assert.equal(s.count, 2);
+  assert.deepEqual(s.runs, [8, 4]);
+  assert.deepEqual(s.neutral.map(n => [n.id, n.why]), [[7, "e2e-unticked"], [6, "cancelled"], [5, "e2e-unticked"]]);
+  assert.deepEqual(asked, [8, 7, 5], "only hand-started runs' jobs are read: a scheduled run runs every suite");
+});
+
+test("streakOf: with every run listed failing, the streak may be longer", async () => {
+  const s = await streakOf([run(2, "failure"), run(1, "failure")], async () => allJobs);
+  assert.equal(s.count, 2);
+  assert.equal(s.ended, false);
+  assert.equal((await streakOf([run(1, "success")], async () => allJobs)).count, 0);
+});
+
+test("cardsIn: each card a triage's note names, once", () => {
+  assert.deepEqual(cardsIn("New: x [BL-17426](https://issues.bloomlibrary.org/youtrack/issue/BL-17426), back: bl-17244; BL-1708 BL-123"), ["BL-17426", "BL-17244", "BL-1708", "BL-123"]);
+  assert.deepEqual(cardsIn(null), []);
+});
+
+const PR = "https://github.com/BloomBooks/BloomDesktop/pull/9152";
+test("fixStateOf: the fix state of each work item status and PR state", () => {
+  const item = (status, more = {}) => ({ id: 1, card: "BL-1", status, pr_url: null, finished_at: "2026-12-09T00:00:00Z", ...more });
+  assert.equal(fixStateOf(undefined).kind, "none");
+  assert.equal(fixStateOf(item("ready")).kind, "ready");
+  assert.equal(fixStateOf(item("working")).kind, "working");
+  assert.equal(fixStateOf(item("needs_help")).kind, "needs-help");
+  assert.equal(fixStateOf(item("failed")).kind, "failed");
+  assert.equal(fixStateOf(item("cancelled", { pr_url: PR })).kind, "cancelled");
+  assert.deepEqual(fixStateOf(item("succeeded")), { kind: "no-pr", since: "2026-12-09T00:00:00Z", pr: null });
+  const done = item("succeeded", { pr_url: PR });
+  assert.deepEqual(fixStateOf(done, { state: "OPEN", isDraft: false, createdAt: "2026-12-08T00:00:00Z" }), { kind: "pr-open", since: "2026-12-08T00:00:00Z", pr: PR }, "waits on review since the PR opened");
+  assert.equal(fixStateOf(done, { state: "OPEN", isDraft: true, createdAt: "x" }).kind, "pr-draft");
+  assert.deepEqual(fixStateOf(done, { state: "MERGED", mergedAt: "2026-12-10T00:00:00Z" }), { kind: "pr-merged", since: "2026-12-10T00:00:00Z", pr: PR });
+  assert.equal(fixStateOf(done, { state: "CLOSED", closedAt: "y" }).kind, "pr-closed");
+  assert.equal(fixStateOf(done, undefined).kind, "pr-unknown", "the PR's state could not be read");
+});
+
+test("personOf: the assignee only while the card is In Progress", () => {
+  assert.equal(personOf({ state: "In Progress", assignee: "John Thomson" }), "John Thomson");
+  assert.equal(personOf({ state: "Open", assignee: "John Thomson" }), null);
+  assert.equal(personOf({ state: "In Progress", assignee: null }), null);
+});
+
+const card = (summary, more = {}) => ({ summary, state: "Open", assignee: null, resolved: false, ...more });
+const pr = n => `https://github.com/BloomBooks/BloomDesktop/pull/${n}`;
+
+test("nightlyLines: the triage's unresolved cards, the tagged cards and the blockers, each once", () => {
+  const lines = nightlyLines({
+    named: ["BL-1", "BL-2", "BL-3"],
+    tagged: ["BL-3", "BL-4"],
+    blockers: [{ card: "BL-5", label: "", workItem: 50, prUrl: null, reason: "fails in every run" }, { card: null, label: "The runner image has no unzip", workItem: null, prUrl: null, reason: "x" }],
+    cards: { "BL-1": card("one"), "BL-2": card("two", { resolved: true }), "BL-3": card("three"), "BL-4": card("four"), "BL-5": card("five") },
+  });
+  assert.deepEqual(lines.map(l => l.card ?? l.label).sort(), ["BL-1", "BL-3", "BL-4", "BL-5", "The runner image has no unzip"], "BL-2 is resolved, so it holds nothing up");
+  const three = lines.find(l => l.card === "BL-3");
+  assert.equal(three.named && three.tagged, true);
+  assert.equal(three.label, "three");
+  assert.deepEqual(lines.find(l => l.card === "BL-5").blocks, { reason: "fails in every run" });
+  assert.equal(lines.find(l => l.card === "BL-5").workItem, 50);
+  assert.equal(lines.find(l => !l.card).url, null);
+});
+
+test("nightlyLines: each card's fix state comes from its work item and that PR; a blocker's own PR when it has no work item", () => {
+  const lines = nightlyLines({
+    tagged: ["BL-1", "BL-2", "BL-3"],
+    blockers: [{ card: "BL-3", label: "", workItem: 9, prUrl: pr(3), reason: "r" }],
+    cards: { "BL-1": card("one"), "BL-2": card("two"), "BL-3": card("three") },
+    items: [{ id: 7, card: "BL-1", status: "succeeded", pr_url: pr(1), finished_at: "t" }, { id: 8, card: "bl-2", status: "working", pr_url: null }],
+    prs: { [pr(1).toLowerCase()]: { state: "MERGED", mergedAt: "m" }, [pr(3).toLowerCase()]: { state: "OPEN", isDraft: false, createdAt: "c" } },
+  });
+  const of = id => lines.find(l => l.card === id);
+  assert.equal(of("BL-1").fix.kind, "pr-merged");
+  assert.equal(of("BL-1").workItem, 7);
+  assert.equal(of("BL-2").fix.kind, "working", "the work item's card is matched whatever its case");
+  assert.equal(of("BL-3").fix.kind, "pr-open");
+});
+
+test("nightlyLines: 🚧 lines first, then the rest; within each, nobody on it first, then nights in a row, then id", () => {
+  // Oldest first: BL-3 is named by all three, BL-6 by the newest two, BL-1 and BL-7 only by older ones.
+  const triages = [{ note: "BL-1 BL-3 BL-7" }, { note: "BL-1 BL-3 BL-6" }, { note: "BL-3 BL-6 BL-8" }];
+  const lines = nightlyLines({
+    tagged: ["BL-1", "BL-2", "BL-3", "BL-4", "BL-5", "BL-6", "BL-7", "BL-8", "BL-9"],
+    blockers: [{ card: "BL-4", label: "", reason: "r" }, { card: "BL-5", label: "", reason: "r" }, { card: "BL-8", label: "", reason: "r" }, { card: "BL-9", label: "", reason: "r" }],
+    cards: {
+      "BL-1": card("no work item"), "BL-2": card("needs help"), "BL-3": card("a worker on it"),
+      "BL-4": card("blocker, a person on it", { state: "In Progress", assignee: "Andrew Polk" }), "BL-5": card("blocker, nobody"),
+      "BL-6": card("no work item, but a person on it", { state: "In Progress", assignee: "John Hatton" }),
+      "BL-7": card("a worker on it, failed once long ago"), "BL-8": card("blocker, a worker on it"), "BL-9": card("blocker, a worker on it, never named"),
+    },
+    items: [{ id: 2, card: "BL-2", status: "needs_help" }, { id: 3, card: "BL-3", status: "working" }, { id: 7, card: "BL-7", status: "working" }, { id: 8, card: "BL-8", status: "working" }, { id: 9, card: "BL-9", status: "working" }],
+    triages,
+  });
+  assert.deepEqual(lines.map(l => l.card), ["BL-5", "BL-8", "BL-4", "BL-9", "BL-1", "BL-2", "BL-3", "BL-6", "BL-7"],
+    "a blocker nobody is on, then the other blockers by nights and id; then BL-1 and BL-2, nobody on them, above the cards someone is on");
+  assert.deepEqual(lines.map(l => !!l.blocks), [true, true, true, true, false, false, false, false, false]);
+  assert.deepEqual(lines.map(l => l.nobody), [true, false, false, false, true, true, false, false, false]);
+  assert.deepEqual(lines.map(l => l.nights), [0, 1, 0, 0, 0, 0, 3, 2, 0], "only the newest triages in a row count: BL-1's run ended a night ago");
+  assert.equal(lines.find(l => l.card === "BL-6").person, "John Hatton");
+  assert.equal(lines.find(l => l.card === "BL-3").person, null);
+});
+
+test("nightlyLines: which fix states count as nobody on it", () => {
+  const states = { none: undefined, ready: "ready", working: "working", "needs-help": "needs_help", failed: "failed", cancelled: "cancelled", "no-pr": "succeeded" };
+  const cards = Object.fromEntries(Object.keys(states).map((k, i) => [`BL-${i + 1}`, card(k)]));
+  const items = Object.values(states).map((status, i) => status && { id: i, card: `BL-${i + 1}`, status, pr_url: null }).filter(Boolean);
+  const lines = nightlyLines({ tagged: Object.keys(cards), cards, items });
+  assert.deepEqual(Object.fromEntries(lines.map(l => [l.fix.kind, l.nobody])),
+    { none: true, ready: false, working: false, "needs-help": true, failed: true, cancelled: true, "no-pr": true });
+  const withPr = state => nightlyLines({ tagged: ["BL-1"], cards: { "BL-1": card("x") }, items: [{ id: 1, card: "BL-1", status: "succeeded", pr_url: pr(1) }], prs: { [pr(1).toLowerCase()]: { state } } })[0].nobody;
+  assert.deepEqual([withPr("OPEN"), withPr("MERGED"), withPr("CLOSED")], [false, false, true]);
+});
+
+test("nightlySummary: the rail's tone and the count of lines with nobody on them", () => {
+  const lines = [{ nobody: true }, { nobody: false }, { nobody: true }];
+  assert.deepEqual(nightlySummary({ lastFinished: { conclusion: "failure" }, streak: { count: 4 }, lines }), { tone: "failing", nobody: 2, streak: 4 });
+  assert.equal(nightlySummary({ lastFinished: { conclusion: "success" }, lines: [] }).tone, "green");
+  assert.equal(nightlySummary({ lastFinished: null, lines: [] }).tone, "unknown");
+  assert.equal(nightlySummary(null).nobody, 0);
+});

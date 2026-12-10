@@ -81,6 +81,7 @@ import { workerState, workerGateNow, saveSettings, saveDeveloperSettings, record
 import { readNeeds, passChange } from "./greenhouse-needs.mjs";
 import { markLines, markRow } from "./blocking.mjs";
 import { CHARTS } from "./charts.mjs";
+import { readNightly, nightlySummary } from "./nightly.mjs";
 import { READINESS_TARGETS, readinessTarget, mergeOffer, followOffer, followEntryOf, isMergeConflict, conflictOf, conflictStill, conflictRunName, conflictWorktree, conflictOffer, conflictBrief, CONFLICT_MODEL, CONFLICT_DONE_FILE } from "./readiness.mjs";
 import { HARVESTER_REPO, HARVESTER_TARGETS, harvesterTarget, lastSource, harvesterMergeOffer } from "./harvester.mjs";
 import { CROWDIN_NAME, DONE_FILE, CROWDIN_MODEL, CROWDIN_SYNC_PAGE, crowdinWorktree, languagesOf, strayFiles, strayCommits, crowdinStartOffer, crowdinBrief } from "./crowdin.mjs";
@@ -161,6 +162,9 @@ function setCrowdinReport(report) {
 // while the service runs, and each step's last run report (step key -> { at, worktree, status,
 // report, removeError? }), kept in merge-up-reports.json, because a run's worktree is gone once it ends.
 const chain = { read: null, reading: false, reports: readJsonFile(dataFile("merge-up-reports.json"), null) || {} };
+// The Nightly tab (nightly.mjs): the last read of BloomDesktop's nightly and what holds it up, and
+// whether a read is running, kept only while the service runs.
+const nightly = { read: null, reading: false };
 function setMergeUpReport(key, report) {
   chain.reports[key] = report;
   writeJsonFile(dataFile("merge-up-reports.json"), chain.reports);
@@ -438,7 +442,7 @@ async function refreshAll() {
   const prs = [...new Set([...rowsNow, ...inReviewNow].map(r => r.pr).filter(Boolean))];
   const reads = pool(prs.flatMap(pr => [["comments", pr], ["review", pr]]), 4, ([kind, pr]) => readReview(kind, pr));
   if (gathering) await gathering;
-  await Promise.all([gather(true), readPs(), reads, readChain(), ...[...rowsNow, ...inReviewNow].map(r => r.key && refreshGit(r.key))]);
+  await Promise.all([gather(true), readPs(), reads, readChain(), readNightlyNow(), ...[...rowsNow, ...inReviewNow].map(r => r.key && refreshGit(r.key))]);
   // All of it was just read, so the timer starts over from now.
   const now = Date.now();
   due.git = now;
@@ -737,6 +741,7 @@ function buildState() {
     harvesters: HARVESTER_TARGETS.map(t => ({ ...t, ...harvesters.get(t.key), merge: harvesterMergeOffer(t, harvesters.get(t.key)) })),
     crowdin: crowdinState(),
     chain: chainState(),
+    nightly: nightly.read ? { ...nightly.read, summary: nightlySummary(nightly.read), reading: nightly.reading } : { reading: nightly.reading },
   };
 }
 let recomputeTimer = null;
@@ -1599,6 +1604,21 @@ function chainState() {
     }),
   };
 }
+// Reads the Nightly tab's facts (nightly.mjs). Runs every FULL_MS while a page shows, and on
+// Refresh. A read that could not list the runs keeps the last good read, with the new errors, so a
+// failure of GitHub does not empty the tab.
+async function readNightlyNow() {
+  if (nightly.reading) return;
+  nightly.reading = true;
+  recompute();
+  let read;
+  try { read = await readNightly(); }
+  catch (e) { read = { at: Date.now(), errors: [String(e.message).split("\n")[0]], newest: null, lines: [] }; }
+  nightly.read = !read.newest && nightly.read ? { ...nightly.read, at: read.at, errors: read.errors } : read;
+  nightly.reading = false;
+  note(null, `nightly read: ${read.errors.length ? read.errors.join("; ") : `${read.lines.length} cards, streak ${read.streak?.count ?? 0}`}`);
+  recompute();
+}
 // Reads the chain: the live versions from TeamCity's unpaused Publish configs, then one GitHub
 // compare per step for the commits on the lower branch that the upper one lacks. Runs every FULL_MS
 // while the page is visible, on Refresh, and after a run ends. It never throws; a failure is the
@@ -1834,6 +1854,7 @@ function tick() {
   if ((looking || runs.runs.some(isOpen)) && now - due.ps >= psEvery) { due.ps = now; readPs(); }
   if (!looking) return;
   if (now - (chain.read?.at || 0) >= FULL_MS) readChain();
+  if (now - (nightly.read?.at || 0) >= FULL_MS) readNightlyNow();
   if (now - (sources.gather.fullAt || extras.at || 0) >= FULL_MS && !gathering) gather(true);
   else if (now - sources.gather.at >= CORE_MS && !gathering) gather(false);
   if (now - due.git >= GIT_MS) { due.git = now; for (const r of [...rowsNow, ...inReviewNow]) if (r.key) refreshGit(r.key); for (const k of viewKeys) refreshGit(k); }

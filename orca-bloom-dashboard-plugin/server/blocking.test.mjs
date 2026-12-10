@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { blockingByPr, markLine, markLines, markRow, prKey, readBlocking } from "./blocking.mjs";
+import { blockerOf, blockingByPr, markLine, markLines, markRow, prKey, readBlockers, readBlocking } from "./blocking.mjs";
 
 const PR = "https://github.com/BloomBooks/BloomDesktop/pull/9001";
 const url = async () => "https://greenhouse.example";
@@ -63,4 +63,31 @@ test("markRow: the row's PR and each PR of its sequence are marked by their own 
   assert.equal(marked.sequence.views[3].blocks, null, "so the row's own mark never shows for a PR not split off");
   assert.equal(marked.sequence.current, 2);
   assert.deepEqual(markRow({ pr: PR }, blocking).blocks, [{ what: "nightly", reason: "r" }]);
+});
+
+test("readBlockers: the blockers of one thing, from GET /api/blocking?what=, once for each card", async () => {
+  const { fetchFn, calls } = answering(200, [
+    { card: "BL-1", workItem: 1, prUrl: PR, reason: "r", what: "nightly" },
+    { card: "bl-1", workItem: 1, prUrl: PR, reason: "r", what: "nightly" },
+    { card: "BL-2", workItem: 2, prUrl: null, reason: "", what: "nightly" },
+  ]);
+  const blockers = await readBlockers("nightly", { url, fetchFn });
+  assert.deepEqual(calls, ["https://greenhouse.example/api/blocking?what=nightly"]);
+  assert.deepEqual(blockers, [
+    { card: "BL-1", label: "", workItem: 1, prUrl: PR, reason: "r", fixState: null, since: null },
+    { card: "BL-2", label: "", workItem: 2, prUrl: null, reason: "", fixState: null, since: null },
+  ]);
+});
+
+test("blockerOf: a blocker with no card is named by its label, or else its reason; the coming fields pass through", () => {
+  assert.deepEqual(blockerOf({ card: null, label: "The runner image has no unzip", reason: "r", fixState: "none", since: "2026-12-08" }),
+    { card: null, label: "The runner image has no unzip", workItem: null, prUrl: null, reason: "r", fixState: "none", since: "2026-12-08" });
+  assert.equal(blockerOf({ card: null, reason: "four shards never ran a test" }).label, "four shards never ran a test");
+});
+
+test("readBlockers: none while the call is not deployed (404); an error or no address throws, so the tab can say so", async () => {
+  assert.deepEqual(await readBlockers("nightly", { url, fetchFn: answering(404, {}).fetchFn }), []);
+  await assert.rejects(readBlockers("nightly", { url, fetchFn: answering(500, []).fetchFn }), /500/);
+  await assert.rejects(readBlockers("nightly", { url: async () => null, fetchFn: answering(200, []).fetchFn }));
+  assert.deepEqual(await readBlockers("nightly", { url, fetchFn: answering(200, [{ card: null, label: "", reason: "" }]).fetchFn }), [], "a blocker with nothing to name it by");
 });

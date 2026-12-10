@@ -510,6 +510,9 @@ body.with-rail { display: flex; flex-direction: column; height: 100dvh; overflow
 /* PRs, while a PR waits on the developer's review: bold, with its pill in the "needs you" color. */
 .rail-group:not(.rail-bottom) .rail-item.wanted { color: var(--fg); font-weight: 600; }
 .rail-group:not(.rail-bottom) .rail-item.wanted .rail-count { color: var(--you-bg); background: var(--you); }
+/* The Nightly item while the newest finished nightly failed: red, its pill counting the cards nobody is on. */
+.rail-group:not(.rail-bottom) .rail-item.failing { color: var(--removed); font-weight: 600; }
+.rail-group:not(.rail-bottom) .rail-item.failing .rail-count { color: var(--bg); background: var(--removed); }
 .main { min-width: 0; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
 .main > .wrap { width: 100%; box-sizing: border-box; margin-inline: 0; padding-left: 24px; }
 .wrap.page-note { padding-bottom: 0; }
@@ -565,3 +568,6 @@ section.chart > h2 { margin: 0 0 2px; }
 /* Under the open-PR chart: how many PRs are open now at each place their card is. */
 .chart-more:empty { display: none; }
 .open-now { margin: 10px 0 0; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+/* The Nightly tab's lines: a card that nobody is on says so in the "needs you" colour. */
+ul.lines li.nightly-line { flex-wrap: wrap; row-gap: 2px; }
+ul.lines li.nightly-line .rr-who a { color: inherit; }

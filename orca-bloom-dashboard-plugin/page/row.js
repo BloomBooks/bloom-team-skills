@@ -405,6 +405,11 @@ function reviewableLink(url, tone) {
   rv.innerHTML = REVIEWABLE_ICON;
   return rv;
 }
+// The Reviewable page of a Nightly tab line's fix PR (nightly.mjs, nightlyLines) while that PR still
+// needs merging, a draft or not; null for a line whose PR is merged, closed or not known, or that has none.
+function nightlyReviewableUrl(line) {
+  return ["pr-open", "pr-draft"].includes(line?.fix?.kind) ? reviewableUrl(line.fix.pr) : null;
+}
 function prLinks(url, tone) {
   const pr = toned(url, "PR " + url.split("/").pop(), tone);
   if (tone === PR_TONE.merged) markMerged(pr, "merged");

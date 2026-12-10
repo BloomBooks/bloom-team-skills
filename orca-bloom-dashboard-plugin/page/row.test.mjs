@@ -7,7 +7,7 @@ import vm from "node:vm";
 
 const context = vm.createContext({});
 vm.runInContext(fs.readFileSync(new URL("./row.js", import.meta.url), "utf8"), context);
-const { daysAgo, historyVerb } = context;
+const { daysAgo, historyVerb, nightlyReviewableUrl } = context;
 
 test("daysAgo counts calendar days in the viewer's time zone, not 24-hour spans", () => {
   const now = new Date(2026, 11, 3, 9, 0);
@@ -51,4 +51,14 @@ test("blockingMark: 🚧 with what the PR blocks and why in its tooltip, nothing
   assert.equal(ctx.blockingMark([{ what: "nightly", reason: "" }]).attrs.title, "Blocks the nightly: it cannot pass without this", "no reason given");
   assert.equal(ctx.blockingMark([{ what: "release", reason: "r" }, { what: "", reason: "" }]).attrs.title,
     "Blocks release: it cannot pass without this. r\nBlocks something: it cannot pass without this", "another kind, and one that does not say what");
+});
+
+test("nightlyReviewableUrl: a Nightly line links to Reviewable only while its fix PR still needs merging", () => {
+  const pr = "https://github.com/BloomBooks/BloomDesktop/pull/9152";
+  const line = kind => ({ fix: { kind, pr } });
+  assert.equal(nightlyReviewableUrl(line("pr-open")), "https://reviewable.io/reviews/BloomBooks/BloomDesktop/9152");
+  assert.equal(nightlyReviewableUrl(line("pr-draft")), "https://reviewable.io/reviews/BloomBooks/BloomDesktop/9152", "a draft too");
+  for (const kind of ["pr-merged", "pr-closed", "pr-unknown", "none", "ready", "working", "no-pr"]) assert.equal(nightlyReviewableUrl(line(kind)), null, kind);
+  assert.equal(nightlyReviewableUrl({ fix: { kind: "none", pr: null } }), null, "no PR");
+  assert.equal(nightlyReviewableUrl({ fix: { kind: "pr-open", pr: "https://example.com/x" } }), null, "not a GitHub PR");
 });
