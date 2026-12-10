@@ -63,6 +63,7 @@ flowchart TB
 | `page/row.js`, `page/dashboard.css` | drawing a row. The page and the panel both load them, and they hold no rule |
 | `worker.ts`, `panel-facts.mjs`, `panel.js` | Orca's side: the worker relays, `panel-facts.mjs` reads what only Orca knows, `panel.js` draws |
 | `server/greenhouse-needs.mjs` | the count of work items that wait for a person's help on the Greenhouse, the work items its workers hold now, and which changes a Greenhouse frame may have the service send (`helpPath`) |
+| `server/blocking.mjs` | which PRs block something, such as the nightly (it cannot pass without them), from the Greenhouse's `GET /api/blocking` with no filter, read with each full gather: each PR line and each row's PR among them shows 🚧, with a tooltip line for each thing it blocks, such as "Blocks the nightly: it cannot pass without this" and the Greenhouse's reason, and "Review up for grabs" puts them first among the workers' PRs, after the PRs that people opened. When the Greenhouse cannot be read, or answers 404, no PR is marked |
 | `server/greenhouse-worker-plan.mjs` | how much of the developer's Claude plan the Greenhouse worker may use (`plan`), and which settings are valid (`cleanSettings`) |
 
 `rows.mjs` and `runs.mjs` are plain functions of their arguments, tested in `server/*.test.mjs`.

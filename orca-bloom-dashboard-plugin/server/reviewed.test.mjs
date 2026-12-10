@@ -216,6 +216,21 @@ test("grabOrder: a person's PRs come before a worker's, and within each the long
   assert.deepEqual(grabOrder(lines).map(l => l.pr), ["human-old", "human-new", "worker-old", "worker-new"]);
 });
 
+test("grabOrder: the workers' PRs that block something come first among the workers', each part by priority; a person's PRs stay ahead", () => {
+  const blocks = [{ what: "nightly", reason: "r" }];
+  const lines = [
+    { pr: "moon", byWorker: true, workstream: "🌙", readyAt: "2026-11-01T00:00:00.000Z", blocks: null },
+    { pr: "tractor-blocks", byWorker: true, workstream: "🚜", readyAt: "2026-11-10T00:00:00.000Z", blocks: blocks },
+    { pr: "human", byWorker: false, workstream: "", readyAt: "2026-11-20T00:00:00.000Z", blocks: null },
+    { pr: "moon-blocks", byWorker: true, workstream: "🌙", readyAt: "2026-11-12T00:00:00.000Z", blocks: blocks },
+    { pr: "other-blocks", byWorker: true, workstream: "", readyAt: "2026-10-01T00:00:00.000Z", blocks: blocks },
+    { pr: "tractor", byWorker: true, workstream: "🚜", readyAt: "2026-11-02T00:00:00.000Z", blocks: null },
+  ];
+  const emojis = emojisByPriority([{ emoji: "🌙" }, { emoji: "🚜" }]);
+  assert.deepEqual(grabOrder(lines, emojis).map(l => l.pr), ["human", "moon-blocks", "tractor-blocks", "other-blocks", "moon", "tractor"]);
+  assert.deepEqual(grabOrder(lines, []).map(l => l.pr).slice(0, 4), ["human", "other-blocks", "tractor-blocks", "moon-blocks"], "without the orders, blocking first, longest-waiting first");
+});
+
 test("graphqlBatches asks again in halves when GitHub times out, and gives up on any other error", async () => {
   const parts = Array.from({ length: 30 }, (_, k) => `a${k}: x`);
   const sizes = [];

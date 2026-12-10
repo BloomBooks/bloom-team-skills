@@ -17,6 +17,7 @@ import { execFileSync } from "node:child_process";
 import { cardFacts, cardPrs, cardReviewers, isAssignee } from "./reviewed.mjs";
 import { greenhouseUrl } from "./greenhouse-worker.mjs";
 import { bareTitle } from "./row-facts.mjs";
+import { markLines, readBlocking } from "./blocking.mjs";
 import { isMain } from "../../is-main.mjs";
 
 /**
@@ -55,26 +56,28 @@ export async function readOrderEmojis() {
 
 /**
  * Sorts the lines of "Review up for grabs" in place and returns them: the PRs a person opened,
- * then the Greenhouse workers' PRs (byWorker) by their workstream's emoji in the order of `emojis`
- * (emojisByPriority), then the workers' PRs whose emoji `emojis` lacks; within each, the card that
- * has waited longest in Ready For Code Review first.
+ * then the Greenhouse workers' PRs (byWorker): first those that block something, such as the
+ * nightly (blocks, from blocking.mjs), then the rest. Within each of those two, the workers' PRs go by their
+ * workstream's emoji in the order of `emojis` (emojisByPriority), then the ones whose emoji `emojis`
+ * lacks; and last, the card that has waited longest in Ready For Code Review first.
  */
 export function grabOrder(lines, emojis = []) {
   const rank = l => {
     if (!l.byWorker) return 0;
     const k = l.workstream ? emojis.indexOf(l.workstream) : -1;
-    return k < 0 ? emojis.length + 1 : k + 1;
+    return (l.blocks ? 0 : emojis.length + 2) + (k < 0 ? emojis.length + 1 : k + 1);
   };
   return lines.sort((a, b) => (rank(a) - rank(b)) || a.readyAt.localeCompare(b.readyAt));
 }
 
 /**
  * yt(path, params) calls the YouTrack REST API; board is a Kanban Board value ("Bloom 6.6"), or
- * null for every board; githubLogin and youtrackLogin are the developer's. Returns
- * [{ id, url, summary, state, pr, author, byWorker, workstream, additions, deletions, readyAt }], one
- * line per PR, in grabOrder by the priority of the Greenhouse's orders.
+ * null for every board; githubLogin and youtrackLogin are the developer's; blocking is the
+ * Greenhouse's PRs that block something (blockingByPr in blocking.mjs). Returns
+ * [{ id, url, summary, state, pr, author, byWorker, workstream, additions, deletions, readyAt,
+ * blocks }], one line per PR, in grabOrder by the priority of the Greenhouse's orders.
  */
-export async function upForGrabs(yt, board, githubLogin, youtrackLogin) {
+export async function upForGrabs(yt, board, githubLogin, youtrackLogin, blocking = {}) {
   const me = githubLogin.toLowerCase();
   const known = { [me]: youtrackLogin };
   const query = "project: BL State: {Ready For Code Review}" + (board ? ` {Kanban Board}: {${board}}` : "");
@@ -91,7 +94,7 @@ export async function upForGrabs(yt, board, githubLogin, youtrackLogin) {
       out.push({ id, url: "https://issues.bloomlibrary.org/youtrack/issue/" + id, summary: bareTitle(p.title), state: f.state, pr: p.url, author: p.author, byWorker: p.byWorker, workstream: p.workstream, additions: p.additions, deletions: p.deletions, readyAt: f.readyAt || p.openedAt });
     }
   }
-  return grabOrder(out, await readOrderEmojis());
+  return grabOrder(markLines(out, blocking), await readOrderEmojis());
 }
 
 if (isMain(import.meta.url)) {
@@ -105,7 +108,7 @@ if (isMain(import.meta.url)) {
     return r.json();
   };
   const dev = await developer();
-  for (const l of await upForGrabs(yt, process.argv[2] || null, dev.github, dev.youtrack.login)) {
-    console.log(`${l.readyAt.slice(0, 10)}  ${l.id.padEnd(9)} ${l.author.padEnd(16)} ${l.pr.split("/").slice(-3).join("/")}  ${l.summary}`);
+  for (const l of await upForGrabs(yt, process.argv[2] || null, dev.github, dev.youtrack.login, await readBlocking())) {
+    console.log(`${l.readyAt.slice(0, 10)}  ${l.blocks ? "🚧" : "  "} ${l.id.padEnd(9)} ${l.author.padEnd(16)} ${l.pr.split("/").slice(-3).join("/")}  ${l.summary}`);
   }
 }

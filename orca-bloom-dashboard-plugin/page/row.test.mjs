@@ -37,3 +37,18 @@ test("historyVerb says what the developer did on a History line", () => {
   assert.equal(historyVerb("finished", did({})), "Your PR went to review");
   assert.equal(historyVerb("worked", did({})), "You worked on");
 });
+
+test("blockingMark: 🚧 with what the PR blocks and why in its tooltip, nothing on a PR that blocks nothing", () => {
+  // A stand-in for the few DOM calls that el() makes.
+  const fakeDocument = { createElement: tag => ({ tag, attrs: {}, kids: [], setAttribute(k, v) { this.attrs[k] = v; }, append(k) { this.kids.push(k); } }) };
+  const ctx = vm.createContext({ document: fakeDocument });
+  vm.runInContext(fs.readFileSync(new URL("./row.js", import.meta.url), "utf8"), ctx);
+  assert.equal(ctx.blockingMark(null), null);
+  assert.equal(ctx.blockingMark([]), null);
+  const mark = ctx.blockingMark([{ what: "nightly", reason: "the e2e suite fails on master without it" }]);
+  assert.deepEqual(mark.kids, ["🚧"]);
+  assert.equal(mark.attrs.title, "Blocks the nightly: it cannot pass without this. the e2e suite fails on master without it");
+  assert.equal(ctx.blockingMark([{ what: "nightly", reason: "" }]).attrs.title, "Blocks the nightly: it cannot pass without this", "no reason given");
+  assert.equal(ctx.blockingMark([{ what: "release", reason: "r" }, { what: "", reason: "" }]).attrs.title,
+    "Blocks release: it cannot pass without this. r\nBlocks something: it cannot pass without this", "another kind, and one that does not say what");
+});

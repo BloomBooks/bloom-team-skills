@@ -450,8 +450,18 @@ function prLine(d, showStackAt = true) {
   const links = prLinks(d.pr, PR_TONE[d.prState]);
   const size = prSize(d);
   const where = d.stack && showStackAt ? el("span", { class: "stack-at", title: `PR ${d.stack.at} of the ${d.stack.of} PRs in this stack, each one built on the one before` }, `${d.stack.at} of ${d.stack.of} in stack`) : null;
-  if (!size && !where) return links;
-  return el("span", { class: "pr-line" }, links, size, where);
+  const blocks = blockingMark(d.blocks);
+  if (!size && !where && !blocks) return links;
+  return el("span", { class: "pr-line" }, blocks, links, size, where);
+}
+// 🚧 on a PR line whose PR blocks something (the service's blocking.mjs marks it with
+// blocks: [{ what, reason }]). Its tooltip has a line for each thing it blocks, such as "Blocks the
+// nightly: it cannot pass without this. <reason>". Null for any other PR.
+const BLOCKED_NAME = { nightly: "the nightly" };
+function blockingMark(blocks) {
+  if (!blocks?.length) return null;
+  const tip = blocks.map(b => `Blocks ${BLOCKED_NAME[b.what] ?? (b.what || "something")}: it cannot pass without this` + (b.reason ? ". " + b.reason : "")).join("\n");
+  return el("span", { class: "blocks", title: tip, "aria-label": tip, role: "img" }, "🚧");
 }
 // A one-at-a-time PR sequence (the service's sequenceOf): "Sequence" over a numbered box for each
 // PR of the sequence. A merged PR's box is blue with a tick, an open PR's is filled in its PR's

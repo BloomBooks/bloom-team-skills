@@ -79,6 +79,7 @@ import { developer } from "../../developer.mjs";
 import { openChange, openCommit } from "./open-change.mjs";
 import { workerState, workerGateNow, saveSettings, saveDeveloperSettings, recordHook, startRecording, workerLeftNow } from "./greenhouse-worker.mjs";
 import { readNeeds, passChange } from "./greenhouse-needs.mjs";
+import { markLines, markRow } from "./blocking.mjs";
 import { CHARTS } from "./charts.mjs";
 import { READINESS_TARGETS, readinessTarget, mergeOffer, followOffer, followEntryOf, isMergeConflict, conflictOf, conflictStill, conflictRunName, conflictWorktree, conflictOffer, conflictBrief, CONFLICT_MODEL, CONFLICT_DONE_FILE } from "./readiness.mjs";
 import { HARVESTER_REPO, HARVESTER_TARGETS, harvesterTarget, lastSource, harvesterMergeOffer } from "./harvester.mjs";
@@ -118,7 +119,7 @@ const SKILL_ACTIONS = SKILLS;
 const cache = readJsonFile(dataFile("cache.json"), {}) || {};
 const runs = readJsonFile(dataFile("runs.json"), null) || emptyState();
 let remote = cache.remote || null;                 // gather.mjs's last good answer
-let extras = cache.extras || {};                   // { standup, backForReview, upForGrabs, staleWorktrees, unavailable, at } of the last full one
+let extras = cache.extras || {};                   // { standup, backForReview, upForGrabs, blocking, staleWorktrees, unavailable, at } of the last full one
 let ps = [];                                       // `orca worktree ps`, the worktrees with their agents
 const gits = new Map(Object.entries(cache.gits || {}));          // norm(worktree) -> { value, at, error }
 const reviews = new Map(Object.entries(cache.reviews || {}));    // PR URL -> { value, at, error }
@@ -372,7 +373,7 @@ function gather(full, after = false) {
       for (const p of new Map(next.prs.map(p => [p.url, p])).values()) { const was = remote?.prs.find(x => x.url === p.url); if (was && (was.isDraft !== p.isDraft || was.checks !== p.checks || was.mergeable !== p.mergeable)) note(null, `${p.card || "PR " + p.number}: PR ${p.number} is ${p.isDraft ? "draft" : "ready"}, ${p.mergeable}, CI ${p.checks || "none"}`); }
       remote = next;
       boards = next.boards || boards;
-      if (full) { extras = { standup: next.standup, backForReview: next.backForReview, upForGrabs: next.upForGrabs, staleWorktrees: next.staleWorktrees, unavailable: next.unavailable, at: now }; removedWorktrees.clear(); }
+      if (full) { extras = { standup: next.standup, backForReview: next.backForReview, upForGrabs: next.upForGrabs, blocking: next.blocking, staleWorktrees: next.staleWorktrees, unavailable: next.unavailable, at: now }; removedWorktrees.clear(); }
       for (const c of claims.values()) if (claimShown({ reviewRequests: remote.reviewRequests, upForGrabs: extras.upForGrabs }, c) || now - c.at > CLAIM_MS) claims.delete(c.pr);
       if (board === null && next.board) writeJsonFile(dataFile("board.json"), { board: next.board });
       sources.github = { at: now, error: "" }; sources.youtrack = { at: now, error: "" };
@@ -717,10 +718,15 @@ let version = 0, stateJson = "", stateNow = null;
 const waitingForState = new Set();   // functions to call when the state changes
 function buildState() {
   const { rows, inReview, deciders } = buildRows();
+  // Each PR line, and each row's PR, that blocks something, such as the nightly, is marked
+  // (blocking.mjs), with what the last full gather read from the Greenhouse.
+  const blocking = extras.blocking || {};
+  const { reviewRequests, upForGrabs } = reviewLists();
   return {
     service: status(), board: remote?.board ?? boardWanted() ?? "", boards, developer: (dev.name || "").split(" ")[0],
-    rows, inReview, deciders, ...reviewLists(), ...workLists(), testBuilds: testBuilds(),
-    backForReview: extras.backForReview ?? null, standup: extras.standup ?? null, standupAt: STANDUP,
+    rows: rows.map(r => markRow(r, blocking)), inReview: inReview.map(r => markRow(r, blocking)), deciders,
+    reviewRequests: markLines(reviewRequests, blocking), upForGrabs: markLines(upForGrabs, blocking), ...workLists(), testBuilds: testBuilds(),
+    backForReview: markLines(extras.backForReview, blocking), standup: extras.standup ?? null, standupAt: STANDUP,
     staleWorktrees: extras.staleWorktrees?.filter(w => !removedWorktrees.has(norm(w.path))) ?? null,
     tasks: readTasks(dataFile("tasks.json")), checkedAt: sources.gather.at, gathering: sources.gather.running,
     // Why a list could not be read in full (gather.mjs); the review requests and the Ready For

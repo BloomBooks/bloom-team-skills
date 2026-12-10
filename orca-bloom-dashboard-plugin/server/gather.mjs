@@ -16,6 +16,7 @@ import { ghText } from "./gh.mjs";
 import { reviewedCards, backForReview as cardsBackForReview } from "./reviewed.mjs";
 import { reviewRequests as requestsFor } from "./review-requests.mjs";
 import { upForGrabs as grabsOnBoard } from "./up-for-grabs.mjs";
+import { readBlocking } from "./blocking.mjs";
 import { standupDays, teamRepos } from "./standup.mjs";
 import { cardOf, cardsOf, checksState, reportDecisions, reportOf } from "./row-facts.mjs";
 import { READY_FOR_WORK } from "./rows.mjs";
@@ -196,7 +197,7 @@ export async function gatherCard(id, repos) {
 
 /**
  * Gathers the facts and returns them: { gatheredAt, core, board, boardActivity, boards, cards, worktrees,
- * prs, mergedPrs (mergedSequencePrs), reviewRequests, readyColumn, standup, backForReview, upForGrabs, staleWorktrees, unavailable }. `board` as on the command line;
+ * prs, mergedPrs (mergedSequencePrs), reviewRequests, readyColumn, standup, backForReview, upForGrabs, blocking, staleWorktrees, unavailable }. `board` as on the command line;
  * `core` leaves out the last four and each worktree's git state, which makes it one YouTrack
  * query, one read of the agile board's sprints and one of each board's columns (readyColumns), one `orca worktree list`, two `gh pr list` per repo (open, and merged) and one GitHub search. Throws when Orca, YouTrack or GitHub cannot
  * be read: a failed read is an error, never an empty list.
@@ -337,8 +338,13 @@ export async function gather({ board: boardArg = null, core = false } = {}) {
   // The PRs of cards in Ready For Code Review on the board that nobody reviews yet (up-for-grabs.mjs);
   // null in the same way.
   let upForGrabs = null;
+  // The PRs that block something, such as the nightly, from the Greenhouse (blocking.mjs): {} when it
+  // cannot be read, so that nothing is marked. "Review up for grabs" sorts by them, and the service
+  // marks the other lists' PR lines with them.
+  let blocking = {};
   const readUpForGrabs = async () => {
-    try { upForGrabs = await grabsOnBoard(yt, board, dev.github, dev.youtrack.login); }
+    blocking = await readBlocking();
+    try { upForGrabs = await grabsOnBoard(yt, board, dev.github, dev.youtrack.login, blocking); }
     catch (e) { cannot("upForGrabs", "list the cards up for grabs", e); }
   };
 
@@ -390,7 +396,7 @@ export async function gather({ board: boardArg = null, core = false } = {}) {
     return list.sort((a, b) => a.warnings.length - b.warnings.length || a.card.localeCompare(b.card, undefined, { numeric: true }));
   }
 
-return { gatheredAt: new Date().toISOString(), core, board, boardActivity, boards, cards: kept, reviewRequests, readyColumn, standup, backForReview, upForGrabs, staleWorktrees, unavailable, worktrees: worktrees.filter(w => onBoard(w.card)), prs: prs.filter(p => onBoard(p.card)), mergedPrs: mergedPrs.filter(p => onBoard(p.card)) };
+return { gatheredAt: new Date().toISOString(), core, board, boardActivity, boards, cards: kept, reviewRequests, readyColumn, standup, backForReview, upForGrabs, blocking, staleWorktrees, unavailable, worktrees: worktrees.filter(w => onBoard(w.card)), prs: prs.filter(p => onBoard(p.card)), mergedPrs: mergedPrs.filter(p => onBoard(p.card)) };
 }
 
 if (isMain(import.meta.url)) {
