@@ -60,6 +60,12 @@
 //   mixpanel <project id> <api path>                     a GET on Mixpanel's Query API for one project
 //   parse <api path>                                     a GET on Bloom Library's Parse server with its
 //                                                        public application id (/classes/books?...)
+//   parse-admin [--env prod|dev|unittest] <api path> [<name>=<value>...]
+//                                                        a GET on one of Bloom Library's Parse servers
+//                                                        (production unless --env says otherwise) with
+//                                                        its read-only master key: every class and
+//                                                        field, past ACLs (/classes/apiAccount, /schemas);
+//                                                        each name=value is a query parameter
 //   contentful <api path>                                a GET on Contentful's Delivery API (published
 //                                                        content) in Bloom Library's space, master
 //   contentful-preview <api path>                        the same on the Preview API: drafts as well
@@ -93,6 +99,8 @@ const PARSE = "https://server.bloomlibrary.org/parse";
 // Bloom Library's public Parse application id, the one its website sends (BloomLibrary2's
 // ParseConnectionConfig.ts). It reads only what anyone may read.
 const PARSE_APP_ID = "R6qNTeumQXjJCMutAJYAwPtip1qBulkFyLefkCE5";
+// The tool server's services that reach each Parse server with its read-only master key.
+const PARSE_ADMIN_SERVICES = { prod: "parse", dev: "parse-dev", unittest: "parse-unittest", "unit-test": "parse-unittest" };
 const TEAMCITY_URL = "https://build.palaso.org";
 // Bloom Library's Contentful space and the two read-only keys that its website sends
 // (BloomLibrary2's src/ContentfulContext.tsx): one reads published content, the other drafts too.
@@ -160,7 +168,7 @@ async function fetchWithTimeout(url, init = {}, timeoutMs = 120_000) {
 }
 
 /** Sends a request to one of the tool server's services ("youtrack", "sentry", "slack", "notion",
- * "cloudflare", "contentful", "mixpanel") and returns the checked Response. Scripts in the team skills and the
+ * "cloudflare", "contentful", "mixpanel", "parse") and returns the checked Response. Scripts in the team skills and the
  * bot's jobs call it too, for the services they use themselves. */
 export async function callService(service, apiPath, { method = "GET", body, bodyBytes, contentType } = {}) {
     // The tool server passes the request on as it is, so the body goes as text or as bytes, such as
@@ -808,6 +816,10 @@ export const sourceCommands = {
     async parse(args) {
         return json(await publicJson(`${PARSE}${apiPath(args[0])}`, { "X-Parse-Application-Id": PARSE_APP_ID }));
     },
+    async "parse-admin"(args) {
+        const { service, path: p } = parseAdminTarget(args);
+        return json(await serviceJson(service, p));
+    },
     async contentful(args) {
         return json(await contentfulPublic("cdn.contentful.com", CONTENTFUL_DELIVERY_KEY, args[0]));
     },
@@ -821,6 +833,20 @@ export const sourceCommands = {
         return contentfulModel(args[0]);
     },
 };
+
+/** The tool server's service and the API path that `parse-admin`'s arguments ask for. */
+export function parseAdminTarget(args) {
+    const rest = [...args];
+    let environment = "prod";
+    if (rest[0] === "--env") {
+        environment = rest[1];
+        rest.splice(0, 2);
+    }
+    if (!Object.hasOwn(PARSE_ADMIN_SERVICES, environment ?? "") || rest.length === 0) {
+        throw new Error("usage: parse-admin [--env prod|dev|unittest] <api path> [<name>=<value>...]");
+    }
+    return { service: PARSE_ADMIN_SERVICES[environment], path: withQueryParameters(apiPath(rest[0]), rest.slice(1)) };
+}
 
 /** A GET on one of Contentful's read-only APIs (Delivery or Preview) in Bloom Library's space and
  * its master environment. */
