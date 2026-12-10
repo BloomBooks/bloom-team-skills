@@ -836,16 +836,11 @@ export const sourceCommands = {
 
 /** The tool server's service and the API path that `parse-admin`'s arguments ask for. */
 export function parseAdminTarget(args) {
-    const rest = [...args];
-    let environment = "prod";
-    if (rest[0] === "--env") {
-        environment = rest[1];
-        rest.splice(0, 2);
-    }
-    if (!Object.hasOwn(PARSE_ADMIN_SERVICES, environment ?? "") || rest.length === 0) {
+    const [environment, p, ...parameters] = args[0] === "--env" ? args.slice(1) : ["prod", ...args];
+    if (!Object.hasOwn(PARSE_ADMIN_SERVICES, environment ?? "") || p === undefined) {
         throw new Error("usage: parse-admin [--env prod|dev|unittest] <api path> [<name>=<value>...]");
     }
-    return { service: PARSE_ADMIN_SERVICES[environment], path: withQueryParameters(apiPath(rest[0]), rest.slice(1)) };
+    return { service: PARSE_ADMIN_SERVICES[environment], path: withQueryParameters(apiPath(p), parameters) };
 }
 
 /** A GET on one of Contentful's read-only APIs (Delivery or Preview) in Bloom Library's space and
