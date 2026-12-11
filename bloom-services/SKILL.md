@@ -66,6 +66,15 @@ you ask for, so the rules below are yours to keep.
 - **Contentful** changes are made in Contentful's own web app. Through here every Contentful command
   only reads: `contentful-model` and `contentful-management` use a token of a user whose role in
   the space only reads, and `contentful` and `contentful-preview` use Contentful's public APIs.
+- **Bloom Library's Parse servers**: `parse-public <api path>` reads production with the public
+  application id, so it sees only what Bloom Library's website may see (`parse` is the same
+  command under its old name, kept for now). `parse-readonly [--env
+  prod|dev|unittest] <api path> [<name>=<value>...]` reads production, dev or unit-test with that
+  server's read-only master key, past ACLs and class permissions: every class, users' email
+  addresses included. The tool server passes only GETs to Parse, and Parse refuses that key for any
+  write, so a change to Parse data can't go through here. Give each query parameter as its own
+  `name=value` argument, as for `youtrack`: `parse-readonly --env dev /classes/apiAccount
+  limit=1 keys=objectId`.
 - **Crowdin** reads go through here (`crowdin /projects/261564/...`); the token is read-only. A write
   goes in as SILCrowdinBot, never as you: the `crowdin-api` skill.
 

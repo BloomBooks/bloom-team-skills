@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
-import { bookFolderName, s3Listing, unzip, withQueryParameters } from "./sources.mjs";
+import { bookFolderName, configure, parseReadonlyTarget, s3Listing, sourceCommands, unzip, withQueryParameters } from "./sources.mjs";
 
 test("s3Listing reads each file's key and size whatever other elements S3 puts between them", () => {
     const xml = `<?xml version="1.0" encoding="UTF-8"?><ListBucketResult><KeyCount>2</KeyCount><IsTruncated>true</IsTruncated>`
@@ -127,3 +127,65 @@ test("withQueryParameters encodes each name=value argument and joins them to the
     assert.throws(() => withQueryParameters("/issues", ["=x"]), /name=value/);
     assert.throws(() => withQueryParameters("/issues", ["fields"]), /name=value/);
 });
+
+test("parse-readonly reads production unless --env names dev or unittest", () => {
+    assert.deepEqual(parseReadonlyTarget(["/schemas"]), { service: "parse", path: "/schemas" });
+    for (const [environment, service] of [["prod", "parse"], ["dev", "parse-dev"], ["unittest", "parse-unittest"]]) {
+        assert.deepEqual(parseReadonlyTarget(["--env", environment, "/schemas"]), { service, path: "/schemas" });
+    }
+    assert.equal(parseReadonlyTarget(["/classes/books", "limit=1"]).path, "/classes/books?limit=1");
+    assert.throws(() => parseReadonlyTarget(["--env", "staging", "/schemas"]), /usage: parse-readonly/);
+    assert.throws(() => parseReadonlyTarget(["--env", "dev"]), /usage: parse-readonly/);
+    assert.throws(() => parseReadonlyTarget([]), /usage: parse-readonly/);
+    assert.throws(() => parseReadonlyTarget(["--env", "toString", "/schemas"]), /usage: parse-readonly/);
+    assert.throws(() => parseReadonlyTarget(["https://evil.example/x"]), /API path starting with \//);
+});
+
+/** Runs `work` with the tool server at http://tools.test answered by `answer`, and returns the
+ * requests that reached it. */
+async function withToolServer(answer, work) {
+    const original = globalThis.fetch;
+    const sent = [];
+    globalThis.fetch = async (url, init) => {
+        sent.push({ url, init });
+        return answer(url, init);
+    };
+    configure({ workerUrl: "http://tools.test", token: "caller-token" });
+    try {
+        await work();
+    } finally {
+        globalThis.fetch = original;
+        configure();
+    }
+    return sent;
+}
+
+test("parse-readonly sends a GET to the tool server's service for that Parse server", async () => {
+    const sent = await withToolServer(() => new Response('{"results":[{"objectId":"a1"}]}', { headers: { "Bloom-Bot-Forwarded": "yes" } }), async () => {
+        const printed = await sourceCommands["parse-readonly"](["--env", "dev", "/classes/apiAccount", "limit=1", "keys=objectId"]);
+        assert.match(printed, /"objectId": "a1"/);
+    });
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].url, "http://tools.test/parse-dev/classes/apiAccount?limit=1&keys=objectId");
+    assert.equal(sent[0].init.method, "GET");
+    assert.equal(sent[0].init.headers.Authorization, "Bearer caller-token");
+});
+
+test("parse-readonly passes on the tool server's word when it lacks that server's key", async () => {
+    const error = "PARSE_READ_ONLY_MASTER_KEY_UNITTEST is not among the bot's service tokens yet, so the bot has no parse-unittest access. The maintainer adds it.";
+    await withToolServer(() => Response.json({ error }, { status: 400 }), async () => {
+        await assert.rejects(sourceCommands["parse-readonly"](["--env", "unittest", "/schemas"]), { message: error });
+    });
+});
+
+for (const command of ["parse-public", "parse"]) {
+    test(`${command} reads production directly with the public application id and no sign-in`, async () => {
+        const sent = await withToolServer(() => new Response('{"results":[]}'), async () => {
+            await sourceCommands[command](["/classes/books?limit=1"]);
+        });
+        assert.equal(sent.length, 1);
+        assert.equal(sent[0].url, "https://server.bloomlibrary.org/parse/classes/books?limit=1");
+        assert.equal(sent[0].init.headers["X-Parse-Application-Id"], "R6qNTeumQXjJCMutAJYAwPtip1qBulkFyLefkCE5");
+        assert.equal(sent[0].init.headers.Authorization, undefined);
+    });
+}
