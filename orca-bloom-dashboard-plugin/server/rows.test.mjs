@@ -570,6 +570,14 @@ test("withClaims: a claim or unclaim shows in the review lists before a gather r
   assert.deepEqual(withClaims({ reviewRequests: null, upForGrabs: null }, [{ pr: pr(2), claimed: true, line: grab }]), { reviewRequests: null, upForGrabs: null }, "lists not read yet");
 });
 
+test("withClaims: a Take over of a stale claim becomes the developer's own claim, made when they clicked", () => {
+  const pr = "https://github.com/BloomBooks/BloomDesktop/pull/2";
+  const grab = { id: "BL-2", pr, claims: [{ by: "hatton", at: "2026-12-01T09:00:00.000Z", hours: 30, stale: true }] };
+  const at = Date.parse("2026-12-08T10:00:00.000Z");
+  const [line] = withClaims({ reviewRequests: [], upForGrabs: [grab] }, [{ pr, claimed: true, line: grab, at }]).reviewRequests;
+  assert.deepEqual(line, { id: "BL-2", pr, claimed: true, claimedAt: "2026-12-08T10:00:00.000Z" });
+});
+
 test("claimShown: whether the gathered lists show a claim or unclaim yet", () => {
   const pr = "https://github.com/BloomBooks/BloomDesktop/pull/2";
   const claim = { pr, claimed: true }, unclaim = { pr, claimed: false };

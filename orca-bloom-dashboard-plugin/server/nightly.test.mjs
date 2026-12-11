@@ -151,6 +151,14 @@ test("nightlyLines: which fix states count as nobody on it", () => {
   assert.deepEqual([withPr("OPEN"), withPr("MERGED"), withPr("CLOSED")], [false, false, true]);
 });
 
+test("nightlyLines: a line says who claimed its fix's PR, while the PR is open", () => {
+  const claims = [{ by: "hatton", at: "2026-12-07T09:00:00.000Z" }];
+  const line = state => nightlyLines({ tagged: ["BL-1"], cards: { "BL-1": card("x") }, items: [{ id: 1, card: "BL-1", status: "succeeded", pr_url: pr(1) }], prs: { [pr(1).toLowerCase()]: { state, claims } } })[0].claims;
+  assert.deepEqual(line("OPEN"), claims);
+  assert.deepEqual(line("MERGED"), [], "a merged PR's leftover request is no claim that waits");
+  assert.deepEqual(nightlyLines({ tagged: ["BL-1"], cards: { "BL-1": card("x") } })[0].claims, [], "no PR");
+});
+
 test("nightlySummary: the rail's tone and the count of lines with nobody on them", () => {
   const lines = [{ nobody: true }, { nobody: false }, { nobody: true }];
   assert.deepEqual(nightlySummary({ lastFinished: { conclusion: "failure" }, streak: { count: 4 }, lines }), { tone: "failing", nobody: 2, streak: 4 });

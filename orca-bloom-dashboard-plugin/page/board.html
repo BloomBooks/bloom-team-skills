@@ -61,6 +61,11 @@
     <ul class="lines" id="decider-list"></ul>
   </section>
 
+  <section class="group" id="claimed" hidden>
+    <h2>Reviews you claimed <span class="info" tabindex="0" role="button" aria-label="About this list" aria-describedby="claimed-tip"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg><span class="tip" role="tooltip" id="claimed-tip">Reviews that you claimed from "Review up for grabs" more than 18 weekday hours ago (Saturday and Sunday do not count) and have not reviewed since. Each one also shows at the top of "Yours to review" on the PRs tab. Because nobody has reviewed it, the PR is back on everyone else's "Review up for grabs", where a teammate can take it over; your request stays on the PR until you submit a review or Unclaim it.</span></span></h2>
+    <ul class="lines" id="claimed-list"></ul>
+  </section>
+
   <div id="groups"></div>
 
   <section class="group" id="ready" hidden>
@@ -100,12 +105,12 @@
   </section>
 
   <section class="group" id="requests" hidden>
-    <h2>Yours to review <span class="info" tabindex="0" role="button" aria-label="About this list" aria-describedby="requests-tip"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg><span class="tip" role="tooltip" id="requests-tip">Open PRs in BloomBooks and sillsdev that ask you, by name, for a review, and the ones you claimed from "Review up for grabs", the one that has waited longest first. Drafts are left out. A PR leaves the list when you submit a review, and comes back when its author asks again. A request that you added yourself has an Unclaim button, which takes it back. Read every minute while this window shows.</span></span></h2>
+    <h2>Yours to review <span class="info" tabindex="0" role="button" aria-label="About this list" aria-describedby="requests-tip"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg><span class="tip" role="tooltip" id="requests-tip">Open PRs in BloomBooks and sillsdev that ask you, by name, for a review, and the ones you claimed from "Review up for grabs", the one that has waited longest first. Drafts are left out. A PR leaves the list when you submit a review, and comes back when its author asks again. A request that you added yourself has an Unclaim button, which takes it back. A review that you claimed and have not reviewed in more than 18 weekday hours (Saturday and Sunday do not count) goes to the top of the list in orange, saying how long ago you claimed it, and shows on My Work under "Reviews you claimed"; from then on it is back on everyone else's "Review up for grabs" too. Read every minute while this window shows.</span></span></h2>
     <ul class="lines" id="requests-list"></ul>
   </section>
 
   <section class="group" id="grabs" hidden>
-    <h2>Review up for grabs <span class="info" tabindex="0" role="button" aria-label="About this list" aria-describedby="grabs-tip"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg><span class="tip" role="tooltip" id="grabs-tip">PRs of cards in Ready For Code Review on this board that nobody reviews yet: the PRs that people opened first, then the Greenhouse workers' PRs: first the ones that block something, such as the nightly (🚧, it cannot pass without them), then the rest, each by the priority of their workstream or project on the Greenhouse, and within each, the card that has waited longest first. Nobody reviews a PR when no one but the card's assignees, bots and agents has commented or reviewed on the PR. The first comment or review makes that person the PR's reviewer, and the card moves to their "Back with you for review"; the card's other PRs stay here until someone reviews them too. A PR that asks anyone, by name, for a review is on that person's "Yours to review" instead. Claim adds you as the PR's reviewer on GitHub, so the PR moves to your "Yours to review" and leaves everyone else's list at their next read. Read every 15 minutes while this window shows.</span></span></h2>
+    <h2>Review up for grabs <span class="info" tabindex="0" role="button" aria-label="About this list" aria-describedby="grabs-tip"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg><span class="tip" role="tooltip" id="grabs-tip">PRs of cards in Ready For Code Review on this board that nobody reviews yet: the PRs that people opened first, then the Greenhouse workers' PRs: first the ones that block something, such as the nightly (🚧, it cannot pass without them), then the rest, each by the priority of their workstream or project on the Greenhouse, and within each, the card that has waited longest first. Nobody reviews a PR when no one but the card's assignees, bots and agents has commented or reviewed on the PR. The first comment or review makes that person the PR's reviewer, and the card moves to their "Back with you for review"; the card's other PRs stay here until someone reviews them too. A PR that asks anyone, by name, for a review is on that person's "Yours to review" instead. Claim adds you as the PR's reviewer on GitHub, so the PR moves to your "Yours to review" and leaves everyone else's list at their next read. A claimed PR whose claimer has submitted no review in more than 18 weekday hours (Saturday and Sunday do not count) comes back to this list in its usual place, marked "⏳ claimed by" its claimer and how long ago. Its Take over button adds you as a reviewer, as Claim does; the first claimer's request stays on the PR. A request that a PR's author made for a named person is not a claim, so that PR does not come back. Read every 15 minutes while this window shows.</span></span></h2>
     <ul class="lines" id="grabs-list"></ul>
   </section>
 
@@ -142,7 +147,7 @@
     <div class="tool-rows" id="nightly-runs"></div>
   </section>
   <section class="group" id="nightly-holds">
-    <h2>What holds it up <span class="info" tabindex="0" role="button" aria-label="About this list" aria-describedby="nightly-holds-tip"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg><span class="tip" role="tooltip" id="nightly-holds-tip">One line per card: the unresolved cards that the newest triage names, the unresolved YouTrack cards tagged "Nightly Failure", and every blocker of the nightly that the Greenhouse lists (🚧, its reason in the tooltip). Each line says where the card's fix stands in the Greenhouse's fix order: no work item, waiting for a worker to claim it, a worker on it, needs help, its PR waiting on review and for how long, or its PR merged and not yet proven by a nightly. A card that is In Progress shows its assignee. Nobody is on a card when no person has it In Progress and its fix waits on nobody: no work item, a work item that needs help, failed or was cancelled, a worker that finished with no PR, or a PR closed without merging. The 🚧 lines come first, then the rest; within each, the cards nobody is on come first, then the cards that have failed the most nights in a row (how many of the newest triages in a row name the card), then by card id. The rail's Nightly item is red while the newest finished run failed, and counts the cards nobody is on.</span></span></h2>
+    <h2>What holds it up <span class="info" tabindex="0" role="button" aria-label="About this list" aria-describedby="nightly-holds-tip"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg><span class="tip" role="tooltip" id="nightly-holds-tip">One line per card: the unresolved cards that the newest triage names, the unresolved YouTrack cards tagged "Nightly Failure", and every blocker of the nightly that the Greenhouse lists (🚧, its reason in the tooltip). Each line says where the card's fix stands in the Greenhouse's fix order: no work item, waiting for a worker to claim it, a worker on it, needs help, its PR waiting on review and for how long, or its PR merged and not yet proven by a nightly. A card that is In Progress shows its assignee. A fix whose open PR someone claimed for review from "Review up for grabs" says who claimed it and how long ago, in weekday hours, in orange once the claim is more than 18 weekday hours old with no review. Nobody is on a card when no person has it In Progress and its fix waits on nobody: no work item, a work item that needs help, failed or was cancelled, a worker that finished with no PR, or a PR closed without merging. The 🚧 lines come first, then the rest; within each, the cards nobody is on come first, then the cards that have failed the most nights in a row (how many of the newest triages in a row name the card), then by card id. The rail's Nightly item is red while the newest finished run failed, and counts the cards nobody is on.</span></span></h2>
     <ul class="lines" id="nightly-lines"></ul>
     <p class="view-empty" id="nightly-empty" hidden>Nothing holds the nightly up.</p>
   </section>
@@ -580,15 +585,24 @@ const FOLLOW_UP = {
   new: { text: "New PR to review", title: "A PR on a card you reviewed before, with no comment from you yet" },
   forgot: { text: "Move to Has Comments?", title: "In Ready For Code Review, but the author hasn't responded since your last comment on this PR" },
   merged: { text: "Move to Ready For Testing?", title: "You merged the card's last PR and it has no open one, but the card is still in Ready For Code Review" },
+  // A claim of the developer's own that has waited too long (claims.mjs), under "Yours to review" and "Reviews you claimed".
+  "stale-claim": { text: f => `Claimed ${claimAgo(f.claim.hours)}, no review yet`,
+    title: f => `You claimed this PR's review on ${new Date(f.claim.at).toLocaleString()} and have submitted no review since. Its age counts weekday hours only, and after 18 of them the PR is back on everyone else's Review up for grabs, where they can take it over.` },
+  // Under "Review up for grabs": a PR that someone else claimed and has not reviewed for too long.
+  "grab-claimed": { text: f => `⏳ ${claimedBy(f.claims)}, no review yet`,
+    title: f => `${f.claims.map(c => `${c.by} claimed this PR's review on ${new Date(c.at).toLocaleString()}`).join("; ")}, and has submitted no review in more than 18 weekday hours. Take over adds you as a reviewer too; their request stays on the PR.` },
 };
 // The follow-ups whose next step is reviewing the PR, rather than moving the card.
-const REVIEW_NEXT = new Set(["responded", "new", "requested", "grab"]);
+const REVIEW_NEXT = new Set(["responded", "new", "requested", "stale-claim", "grab", "grab-claimed"]);
 // Claim or Unclaim, at the end of a line under "Review up for grabs" or "Yours to review":
-// GitHub's request for the developer's own review of the PR, added or taken back.
-function claimButton(pr, claim) {
-  const [title, text] = claim
-    ? ["Add yourself as a reviewer of this PR on GitHub, so it leaves everyone else's Review up for grabs", "Claim"]
-    : ["Take back the review request you added for yourself on GitHub, so the PR is up for grabs again", "Unclaim"];
+// GitHub's request for the developer's own review of the PR, added or taken back. A PR that someone
+// else claimed and left unreviewed (takeOver) says Take over, and is claimed the same way.
+function claimButton(pr, claim, takeOver = false) {
+  const [title, text] = !claim
+    ? ["Take back the review request you added for yourself on GitHub, so the PR is up for grabs again", "Unclaim"]
+    : takeOver
+      ? ["Add yourself as a reviewer of this PR on GitHub, as Claim does. The first claimer's request stays on the PR.", "Take over"]
+      : ["Add yourself as a reviewer of this PR on GitHub, so it leaves everyone else's Review up for grabs", "Claim"];
   return action("orca claim", title, text, () => act({ action: claim ? "claim" : "unclaim", pr }, `Couldn't ${text.toLowerCase()} the review`), "claim:" + pr);
 }
 // The Orca button at the end of a line that offers the developer a review: opens the PR in an Orca
@@ -652,11 +666,13 @@ function lineItem(f, time, timeTitle, end = null) {
   const isPr = f.pr && f.pr === f.url;
   // History's lines say prState; reviewed.mjs's lines for "Back with you for review" say merged.
   const prState = f.prState || (f.merged ? "merged" : "");
+  // A follow-up's text and title are words, or a function of the line that gives them.
+  const said = v => (typeof v === "function" ? v(f) : v);
   return el("li", f.followUp ? { class: "fu-" + f.followUp } : f.kind ? { class: "k-" + f.kind } : {},
     f.kind ? el("span", { class: "did" }, historyVerb(f.kind, f.did)) : null,
     // A line under "Yours to review" carries no label, the heading already says it, unless the
     // developer asked for the review themselves.
-    FOLLOW_UP[f.followUp] ? el("span", { class: "fu", title: FOLLOW_UP[f.followUp].title }, FOLLOW_UP[f.followUp].text) : null,
+    FOLLOW_UP[f.followUp] ? el("span", { class: "fu", title: said(FOLLOW_UP[f.followUp].title) }, said(FOLLOW_UP[f.followUp].text)) : null,
     // A PR that blocks something, such as the nightly, shows 🚧 first (blockingMark in row.js).
     blockingMark(f.blocks),
     // A PR's workstream's emoji goes before the title (workstreamOf in row-facts.mjs).
@@ -684,13 +700,19 @@ function showUnreadable(list, reason) {
 }
 // The PRs that ask for the developer's review (review-requests.mjs). A PR that names no card shows
 // its repo and number as plain text, so that its PR link carries Reviewable's rabbit like the rest.
+// A review that the developer claimed and has left too long (claims.mjs) is on top, in the "needs
+// you" colour, and shows on My Work too, under "Reviews you claimed".
 let requestedPrs = new Set();
+const requestLine = f => lineItem({ ...f, url: f.url === f.pr ? null : f.url, followUp: f.claim?.stale ? "stale-claim" : "requested" },
+  f.openedAt, `Opened by ${f.author}`, [f.claimed ? claimButton(f.pr, false) : null, bloomButton(f.pr), reviewOrcaButton(f.pr)]);
 function renderRequests(items) {
   requestedPrs = new Set((items || []).map(f => f.pr));
   const ul = document.getElementById("requests-list");
-  ul.replaceChildren(...(items || []).map(f => lineItem({ ...f, url: f.url === f.pr ? null : f.url, followUp: "requested" },
-    f.openedAt, `Opened by ${f.author}`, [f.claimed ? claimButton(f.pr, false) : null, bloomButton(f.pr), reviewOrcaButton(f.pr)])));
+  ul.replaceChildren(...(items || []).map(requestLine));
   document.getElementById("requests").hidden = !showUnreadable(ul, unavailable.reviewRequests) && !ul.childNodes.length;
+  const stale = (items || []).filter(f => f.claim?.stale);
+  document.getElementById("claimed-list").replaceChildren(...stale.map(requestLine));
+  document.getElementById("claimed").hidden = !stale.length;
 }
 // A PR that asks for the developer's review is listed only under "Yours to review".
 function renderBack(items) {
@@ -702,7 +724,7 @@ function renderBack(items) {
 // listed only under "Yours to review".
 function renderGrabs(items) {
   const ul = document.getElementById("grabs-list");
-  ul.replaceChildren(...(items || []).filter(f => !requestedPrs.has(f.pr)).map(f => lineItem({ ...f, followUp: "grab" }, f.readyAt, `By ${f.author}; in Ready For Code Review since`, [claimButton(f.pr, true), reviewOrcaButton(f.pr)])));
+  ul.replaceChildren(...(items || []).filter(f => !requestedPrs.has(f.pr)).map(f => lineItem({ ...f, followUp: f.claims?.length ? "grab-claimed" : "grab" }, f.readyAt, `By ${f.author}; in Ready For Code Review since`, [claimButton(f.pr, true, !!f.claims?.length), reviewOrcaButton(f.pr)])));
   document.getElementById("grabs").hidden = !showUnreadable(ul, unavailable.upForGrabs) && !ul.childNodes.length;
 }
 // The "Work on it" button of a line under "Yours to start" or "Work up for grabs": runs
@@ -1084,6 +1106,10 @@ function renderNightly(n) {
       el("span", { class: "title", title: [l.label, why && "On this list because " + why].filter(Boolean).join("\n") }, l.label || l.card),
       l.person ? el("span", { class: "rr-who", title: l.person + " has it In Progress" }, l.person) : null,
       el("span", { class: "rr-who" + (l.nobody ? " warn" : "") }, l.fix.pr ? link(l.fix.pr, fix) : fix),
+      // Who claimed the fix's PR for review, in weekday hours; orange once every claim is stale (claims.mjs).
+      l.claims?.length ? el("span", { class: "rr-who" + (l.claims.every(c => c.stale) ? " warn" : ""),
+        title: l.claims.map(c => `${c.by} claimed the review of this PR on ${new Date(c.at).toLocaleString()} and has submitted none since`).join("\n") + ". The hours count weekdays only; after 18 a claim is stale, and the PR is up for grabs again." },
+        claimedBy(l.claims) + ", no review yet") : null,
       // A fix PR that still needs merging carries Reviewable's rabbit, as on the PRs tab.
       nightlyReviewableUrl(l) ? reviewableLink(l.fix.pr, l.fix.kind === "pr-draft" ? PR_TONE.draft : PR_TONE.open) : null,
       l.nights ? el("span", { class: "when", title: `The triages of the newest ${l.nights} ${l.nights === 1 ? "run name" : "runs in a row name"} this card` }, `${l.nights} ${l.nights === 1 ? "night" : "nights in a row"}`) : null,
@@ -1171,7 +1197,8 @@ function showCount(id, n, what) {
   pill.textContent = n > 0 ? String(n) : "";
   pill.title = n + " " + what;
 }
-// The PRs item's count. While a PR waits on the developer's review (one under "Yours to review",
+// The PRs item's count. While a PR waits on the developer's review (one under "Yours to review", a
+// stale claim of theirs included,
 // or one under "Back with you for review" whose author responded or that is new to them), the
 // item is marked `wanted` and its pill counts only those PRs, in the "needs you" color; otherwise
 // it counts every PR the tab lists, as the other items' pills do.

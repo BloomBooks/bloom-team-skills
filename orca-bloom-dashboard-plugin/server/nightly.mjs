@@ -16,6 +16,7 @@ import { ghJson } from "./gh.mjs";
 import { readBlockers, prKey } from "./blocking.mjs";
 import { greenhouseUrl } from "./greenhouse-worker.mjs";
 import { callService } from "../../bloom-services/sources.mjs";
+import { CLAIM_FIELDS, claimsOf } from "./claims.mjs";
 
 export const NIGHTLY_REPO = "BloomBooks/BloomDesktop";
 export const NIGHTLY_WORKFLOW = "Nightly Build and Test";
@@ -86,6 +87,9 @@ export function fixStateOf(item, pr) {
 /** The fix states with nobody on them: nothing will happen to the card until a person acts. */
 const NOBODY = new Set(["none", "needs-help", "failed", "cancelled", "no-pr", "pr-closed"]);
 
+/** The fix states whose PR is open, so that a claim on it still waits for its review. */
+const OPEN_PR = new Set(["pr-open", "pr-draft"]);
+
 /** The person who works on a card: its assignee, while the card is In Progress; null otherwise. */
 export const personOf = card => (card?.state === "In Progress" && card.assignee ? card.assignee : null);
 
@@ -94,11 +98,14 @@ export const personOf = card => (card?.state === "In Progress" && card.assignee 
  * card that has failed the most nights in a row, then by card id.
  *   named     the cards that the newest triage names        tagged   the cards tagged Nightly Failure
  *   blockers  readBlockers("nightly")                        cards    { id: { summary, state, assignee, resolved } } from YouTrack
- *   items     the fix order's work items                     prs      { prKey: PR state } from GitHub
+ *   items     the fix order's work items                     prs      { prKey: PR state } from GitHub, with
+ *                                                                     the PR's open claims (claims.mjs)
  *   triages   the streak's triages, oldest first, each with its note; a card's `nights` is how many
  *             of the newest ones in a row name it
  * A card that the triage names and YouTrack says is resolved holds nothing up, so it is left out; a
- * blocker stays whatever its card says. A blocker with no card is a line of its own, by its label. */
+ * blocker stays whatever its card says. A blocker with no card is a line of its own, by its label.
+ * A line's `claims` is who claimed its fix's PR for review and when ([{ by, at }]), while the PR is
+ * open; [] for none. */
 export function nightlyLines({ named = [], tagged = [], blockers = [], cards = {}, items = [], prs = {}, triages = [] }) {
   const blockerOf = new Map(blockers.filter(b => b.card).map(b => [b.card, b]));
   const ids = [...new Set([...blockers.filter(b => b.card).map(b => b.card), ...tagged, ...named.filter(id => cards[id] && !cards[id].resolved)])];
@@ -117,6 +124,7 @@ export function nightlyLines({ named = [], tagged = [], blockers = [], cards = {
       blocks: blocker ? { reason: blocker.reason } : null,
       named: id ? named.includes(id) : false, tagged: id ? tagged.includes(id) : false,
       nights: id ? inARow(id) : 0,
+      claims: OPEN_PR.has(fix.kind) ? prs[prKey(fix.pr)]?.claims ?? [] : [],
       nobody: !person && NOBODY.has(fix.kind),
     };
   };
@@ -166,14 +174,16 @@ async function ytCards(query) {
   }));
 }
 
-/** { prKey: { state, isDraft, createdAt, mergedAt, closedAt } } for each of `urls`, in one GraphQL request. */
+/** { prKey: { state, isDraft, createdAt, mergedAt, closedAt, claims } } for each of `urls`, in one
+ * GraphQL request; claims is the PR's open claims (claims.mjs, claimsOf). */
 async function prStates(urls) {
   // GitHub finds a resource only by its URL as GitHub spells it, so each is asked for as given.
   const unique = [...new Map(urls.filter(Boolean).map(u => [prKey(u), u.trim().replace(/[?#].*$/, "").replace(/\/+$/, "")])).entries()];
   if (!unique.length) return {};
-  const query = `query { ${unique.map(([, u], k) => `p${k}: resource(url: ${JSON.stringify(u)}) { ... on PullRequest { state isDraft createdAt mergedAt closedAt } }`).join(" ")} }`;
+  const query = `query { ${unique.map(([, u], k) => `p${k}: resource(url: ${JSON.stringify(u)}) { ... on PullRequest { state isDraft createdAt mergedAt closedAt ${CLAIM_FIELDS} } }`).join(" ")} }`;
   const data = (await ghJson(["api", "graphql", "-f", "query=" + query])).data || {};
-  return Object.fromEntries(unique.map(([key], k) => [key, data[`p${k}`]]).filter(([, v]) => v?.state));
+  return Object.fromEntries(unique.map(([key], k) => [key, data[`p${k}`]]).filter(([, v]) => v?.state)
+    .map(([key, v]) => [key, { state: v.state, isDraft: v.isDraft, createdAt: v.createdAt, mergedAt: v.mergedAt, closedAt: v.closedAt, claims: claimsOf(v) }]));
 }
 
 /** Reads everything the Nightly tab shows. Each source that cannot be read is named in `errors`, and

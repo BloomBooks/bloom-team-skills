@@ -594,9 +594,12 @@ export function reviewLine(lists, pr) {
  * the old request for a minute or more after the change, and "Review up for grabs" is read only by
  * the full gather. A claim takes the PR's line out of "Review up for grabs" and puts it under
  * "Yours to review" as claimed; an unclaim takes it out of "Yours to review", and the full gather
- * puts it back under "Review up for grabs" when the card still belongs there.
+ * puts it back under "Review up for grabs" when the card still belongs there. A claimed line drops
+ * the claims of other people that it carried under "Review up for grabs" (a "Take over"), and is
+ * the developer's own claim, made at the claim's time.
  *   lists   { reviewRequests, upForGrabs }, each a list of lines or null
- *   claims  [{ pr, claimed, line }], one per PR; line is the PR's line when it was claimed
+ *   claims  [{ pr, claimed, line, at }], one per PR; line is the PR's line when it was claimed, at
+ *           the time of the claim (ms)
  */
 export function withClaims(lists, claims) {
   let { reviewRequests, upForGrabs } = lists;
@@ -604,7 +607,10 @@ export function withClaims(lists, claims) {
   for (const c of claims) {
     if (c.claimed) {
       upForGrabs = without(upForGrabs, c.pr);
-      if (reviewRequests && !reviewRequests.some(f => f.pr === c.pr && f.claimed)) reviewRequests = [...without(reviewRequests, c.pr), { ...c.line, claimed: true }];
+      if (reviewRequests && !reviewRequests.some(f => f.pr === c.pr && f.claimed)) {
+        const { claims: _others, ...line } = c.line;
+        reviewRequests = [...without(reviewRequests, c.pr), { ...line, claimed: true, claimedAt: c.at ? new Date(c.at).toISOString() : null }];
+      }
     } else reviewRequests = without(reviewRequests, c.pr);
   }
   return { ...lists, reviewRequests, upForGrabs };

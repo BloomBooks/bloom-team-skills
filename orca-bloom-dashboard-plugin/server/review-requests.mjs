@@ -8,26 +8,30 @@
 import { ghJson } from "./gh.mjs";
 import { bareTitle, cardOf, orgsQuery, workstreamOf } from "./row-facts.mjs";
 import { byGreenhouseWorker, graphqlBatches } from "./reviewed.mjs";
+import { CLAIM_FIELDS, openClaims } from "./claims.mjs";
 import { isMain } from "../../is-main.mjs";
 
 /**
  * Asks GitHub for the open PRs in the team's organizations that request a review from
  * `githubLogin`, and returns requestLines of them, each with the lines its PR adds and removes
- * (additions and deletions, null when GitHub did not give them) and whether the developer added
- * the request themselves (claimed). Throws when gh cannot search.
+ * (additions and deletions, null when GitHub did not give them), whether the developer added
+ * the request themselves (claimed), and, while that claim waits for the developer's review, when
+ * they made it (claimedAt, ISO; null otherwise; see claims.mjs). Throws when gh cannot search.
  */
 export async function reviewRequests(githubLogin) {
   const q = `is:pr is:open ${orgsQuery} user-review-requested:${githubLogin}`;
   const lines = requestLines((await ghJson(["api", "-X", "GET", "search/issues", "-f", "q=" + q, "-f", "per_page=100"])).items);
-  // GitHub's search gives neither the line counts nor who asked, so they come from GraphQL.
+  // GitHub's search gives neither the line counts nor who asked and when, so they come from GraphQL.
   const more = await graphqlBatches(lines.map((l, k) => {
     const [, owner, repo, number] = l.pr.match(/github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)/) || [];
     return `p${k}: repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(repo)}) { pullRequest(number: ${number}) { additions deletions
-      timelineItems(itemTypes: [REVIEW_REQUESTED_EVENT], last: 50) { nodes { ... on ReviewRequestedEvent { actor { login } requestedReviewer { ... on User { login } } } } } } }`;
+      ${CLAIM_FIELDS} } }`;
   }));
   return lines.map((l, k) => {
     const pr = more[`p${k}`]?.pullRequest;
-    return { ...l, additions: pr?.additions ?? null, deletions: pr?.deletions ?? null, claimed: selfRequested(pr?.timelineItems?.nodes || [], githubLogin) };
+    const events = pr?.timelineItems?.nodes || [];
+    const claim = openClaims({ requested: [githubLogin], events, reviews: pr?.reviews?.nodes || [] })[0];
+    return { ...l, additions: pr?.additions ?? null, deletions: pr?.deletions ?? null, claimed: selfRequested(events, githubLogin), claimedAt: claim?.at ?? null };
   });
 }
 

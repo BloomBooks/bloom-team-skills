@@ -82,6 +82,7 @@ import { readNeeds, passChange } from "./greenhouse-needs.mjs";
 import { markLines, markRow } from "./blocking.mjs";
 import { CHARTS } from "./charts.mjs";
 import { readNightly, nightlySummary } from "./nightly.mjs";
+import { claimAges, nightlyClaimAges } from "./claims.mjs";
 import { READINESS_TARGETS, readinessTarget, mergeOffer, followOffer, followEntryOf, isMergeConflict, conflictOf, conflictStill, conflictRunName, conflictWorktree, conflictOffer, conflictBrief, CONFLICT_MODEL, CONFLICT_DONE_FILE } from "./readiness.mjs";
 import { HARVESTER_REPO, HARVESTER_TARGETS, harvesterTarget, lastSource, harvesterMergeOffer } from "./harvester.mjs";
 import { CROWDIN_NAME, DONE_FILE, CROWDIN_MODEL, CROWDIN_SYNC_PAGE, crowdinWorktree, languagesOf, strayFiles, strayCommits, crowdinStartOffer, crowdinBrief } from "./crowdin.mjs";
@@ -347,7 +348,10 @@ let gatheringFor = null, gatherAgain = null;
 // pr -> { pr, claimed, line, at }. Each is dropped once a gather shows it, or after CLAIM_MS.
 const claims = new Map();
 const CLAIM_MS = 10 * 60_000;
-const reviewLists = () => withClaims({ reviewRequests: remote?.reviewRequests ?? null, upForGrabs: extras.upForGrabs ?? null }, [...claims.values()]);
+// The review lists as the page shows them now: with those claims, and with each claim's age, so that
+// a stale claim of the developer's goes to the top of "Yours to review" and a PR that others claimed
+// shows under "Review up for grabs" only once their claims are stale (claims.mjs, claimAges).
+const reviewLists = () => claimAges(withClaims({ reviewRequests: remote?.reviewRequests ?? null, upForGrabs: extras.upForGrabs ?? null }, [...claims.values()]), Date.now());
 function gather(full, after = false) {
   if (gathering) {
     if (after || (full && !gatheringFor.full) || boardWanted() !== gatheringFor.board) gatherAgain = { full: !!full || !!gatherAgain?.full };
@@ -741,7 +745,7 @@ function buildState() {
     harvesters: HARVESTER_TARGETS.map(t => ({ ...t, ...harvesters.get(t.key), merge: harvesterMergeOffer(t, harvesters.get(t.key)) })),
     crowdin: crowdinState(),
     chain: chainState(),
-    nightly: nightly.read ? { ...nightly.read, summary: nightlySummary(nightly.read), reading: nightly.reading } : { reading: nightly.reading },
+    nightly: nightly.read ? { ...nightly.read, lines: nightlyClaimAges(nightly.read.lines, Date.now()), summary: nightlySummary(nightly.read), reading: nightly.reading } : { reading: nightly.reading },
   };
 }
 let recomputeTimer = null;

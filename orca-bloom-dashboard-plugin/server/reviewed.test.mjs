@@ -334,3 +334,43 @@ test("foundByBranch: a card's PRs that the search by title missed, unless the de
   const reviewed = [line("BL-1", "a", true), line("BL-1", "b", false), line("BL-1", "c", true), line("BL-2", "d", true)];
   assert.deepEqual(foundByBranch(reviewed, "BL-1", new Set(["a"])).map(r => r.pr), ["c"]);
 });
+
+// Claimed reviews (claims.mjs): a PR whose every request is an unanswered claim may come back.
+const claim = (by, at = "2026-12-07T09:00:00.000Z") => ({ by, at });
+
+test("grabbable: a PR whose every requested reviewer claimed it, unreviewed since, may come back; the service shows it once the claims are stale", () => {
+  assert.deepEqual(grabs([pr(1, { people: {}, requested: ["hatton"], claims: [claim("Hatton")] })]), [1]);
+  // The claimer's earlier comments do not make them its reviewer; anyone else's still do.
+  assert.deepEqual(grabs([pr(1, { people: said("hatton"), requested: ["hatton"], claims: [claim("hatton")] })]), [1]);
+  assert.deepEqual(grabs([pr(1, { people: said("stephenmcconnel"), requested: ["hatton"], claims: [claim("hatton")] })]), []);
+  // A request that the author made for a named person is not a claim, so the PR stays theirs.
+  assert.deepEqual(grabs([pr(1, { people: {}, requested: ["hatton", "stephenmcconnel"], claims: [claim("hatton")] })]), []);
+  // A claim of the developer's own keeps the PR on their Yours to review.
+  assert.deepEqual(grabs([pr(1, { people: {}, requested: [ME], claims: [claim("JohnThomson")] })]), []);
+});
+
+test("prFacts: claims lists who requested their own review and has not reviewed since", () => {
+  const f = prFacts({
+    url: "u", number: 7, title: "BL-1 fix", headRefName: "b", author: { login: "hatton" }, repository: { name: "BloomDesktop" },
+    reviewRequests: { nodes: [{ requestedReviewer: { login: "StephenMcConnel" } }, { requestedReviewer: { login: "andrew-polk" } }] },
+    timelineItems: { nodes: [
+      { createdAt: "2026-12-07T09:00:00Z", actor: { login: "StephenMcConnel" }, requestedReviewer: { login: "StephenMcConnel" } },
+      { createdAt: "2026-12-07T09:00:00Z", actor: { login: "hatton" }, requestedReviewer: { login: "andrew-polk" } },
+    ] },
+    comments: { nodes: [] }, reviews: { nodes: [] }, commits: { nodes: [] },
+  }, ME);
+  assert.deepEqual(f.claims, [{ by: "StephenMcConnel", at: "2026-12-07T09:00:00.000Z" }]);
+  assert.deepEqual(f.requested, ["stephenmcconnel", "andrew-polk"]);
+});
+
+test("grabOrder then claimAges: a stale claimed PR comes back in its normal priority place", async () => {
+  const { claimAges } = await import("./claims.mjs");
+  const lines = [
+    { pr: "worker", byWorker: true, workstream: "", readyAt: "2026-11-01T00:00:00.000Z" },
+    { pr: "worker-blocker-claimed", byWorker: true, workstream: "", blocks: [{ what: "nightly" }], readyAt: "2026-11-05T00:00:00.000Z", claims: [claim("hatton", "2026-11-30T09:00:00.000Z")] },
+    { pr: "human", byWorker: false, workstream: "", readyAt: "2026-11-20T00:00:00.000Z" },
+  ];
+  const shown = claimAges({ upForGrabs: grabOrder(lines, []) }, Date.parse("2026-12-02T09:00:00.000Z")).upForGrabs;
+  assert.deepEqual(shown.map(l => l.pr), ["human", "worker-blocker-claimed", "worker"]);
+  assert.equal(shown[1].claims[0].stale, true);
+});

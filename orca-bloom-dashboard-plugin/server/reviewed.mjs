@@ -26,6 +26,7 @@ import { execFileSync } from "node:child_process";
 import { ghJson as gh } from "./gh.mjs";
 import { ORGS, bareTitle, orgsQuery, workstreamOf } from "./row-facts.mjs";
 import { historyStart } from "./history-days.mjs";
+import { openClaims } from "./claims.mjs";
 import { isMain } from "../../is-main.mjs";
 
 const DAYS = 14;
@@ -50,6 +51,7 @@ const WHO = "author { login __typename ... on User { name } }";
 const prFields = (reviewComments = "") => `url number title headRefName isDraft merged closed mergedAt createdAt additions deletions mergedBy { login ... on User { name } } author { login }
   repository { name }
   reviewRequests(first: 20) { nodes { requestedReviewer { ... on User { login } } } }
+  timelineItems(itemTypes: [REVIEW_REQUESTED_EVENT], last: 50) { nodes { ... on ReviewRequestedEvent { createdAt actor { login } requestedReviewer { ... on User { login } } } } }
   comments(last: 100) { nodes { ${WHO} createdAt body } }
   reviews(last: 100) { nodes { ${WHO} submittedAt body state ${reviewComments} } }
   commits(last: 1) { nodes { commit { committedDate } } }`;
@@ -75,8 +77,8 @@ export function workerOwner(comments) {
  * and reviews (mine), what the developer did (myActs: their acts, plus "merged" when they merged
  * someone else's PR), the time of the author's latest comment, review or commit (authorAt), the
  * logins asked to review it, the lines it adds and removes (null when GitHub did not give them),
- * the person whose Greenhouse worker opened it (owner, or ""), and its workstream's emoji
- * (workstreamOf).
+ * the person whose Greenhouse worker opened it (owner, or ""), its workstream's emoji
+ * (workstreamOf), and the open claims on it (claims: openClaims in claims.mjs, [{ by, at }]).
  */
 export function prFacts(pr, me) {
   const author = login(pr.author);
@@ -115,6 +117,7 @@ export function prFacts(pr, me) {
     owner: byWorker ? workerOwner(pr.comments.nodes) : "",
     mergedAt: pr.mergedAt || "", mergedBy: login(pr.mergedBy), mergedByName: pr.mergedBy?.name || login(pr.mergedBy), openedAt: pr.createdAt || "",
     requested: (pr.reviewRequests?.nodes || []).map(n => login(n.requestedReviewer)).filter(Boolean),
+    claims: openClaims({ requested: (pr.reviewRequests?.nodes || []).map(n => n.requestedReviewer?.login).filter(Boolean), events: pr.timelineItems?.nodes || [], reviews: pr.reviews.nodes }),
     people, mine, myActs, authorAt: theirs.at(-1) || "",
     additions: pr.additions ?? null, deletions: pr.deletions ?? null,
   };
