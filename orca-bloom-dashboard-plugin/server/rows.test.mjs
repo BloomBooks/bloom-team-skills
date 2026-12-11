@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { allowAction, cardRows, codeSince, computeRow, groupOf, originalBranch, originalPrNote, prRowTitle, parseSequencePlan, reviewLine, withClaims, claimShown, leftReviewRequests, prSets, sequenceOf, sequencePosition, sequenceViews, splitOffBrief, splitOffCheck, splittingWorktree, stateOf, wantsRow, readyForWork, workUpForGrabs } from "./rows.mjs";
+import { allowAction, cardRows, codeSince, computeRow, groupOf, originalBranch, originalPrNote, prRowTitle, parseSequencePlan, reviewLine, testLine, withClaims, claimShown, leftReviewRequests, prSets, sequenceOf, sequencePosition, sequenceViews, splitOffBrief, splitOffCheck, splittingWorktree, stateOf, wantsRow, readyForWork, workUpForGrabs } from "./rows.mjs";
 
 const card = { id: "BL-1", url: "u", summary: "A card", state: "In Progress", approvedPlan: false, updated: "2026-11-01" };
 const pr = { url: "https://github.com/BloomBooks/BloomDesktop/pull/9", isDraft: true, mergeable: "MERGEABLE", checks: "SUCCESS", changedFiles: 3, additions: 10, deletions: 2, report: "https://bloombooks.github.io/dev-process-artifacts/r.html", reportDecisions: 0 };
@@ -551,6 +551,21 @@ test("reviewLine: a PR that a review list offers, and only a Back line whose nex
   assert.equal(reviewLine(lists, pr(7)), null, "not listed");
   assert.equal(reviewLine(lists, ""), null);
   assert.equal(reviewLine({ reviewRequests: null, upForGrabs: null, backForReview: null }, pr(1)), null, "lists not read yet");
+});
+
+test("testLine: any PR under Yours to review, and every Back line whose PR is still open", () => {
+  const pr = n => "https://github.com/BloomBooks/BloomDesktop/pull/" + n;
+  const lists = {
+    reviewRequests: [{ id: "BloomBooks/BloomDesktop#1", pr: pr(1) }],
+    upForGrabs: [{ id: "BL-2", pr: pr(2) }],
+    backForReview: [{ id: "BL-3", pr: pr(3), followUp: "responded" }, { id: "BL-4", pr: pr(4), followUp: "approved" },
+      { id: "BL-5", pr: pr(5), followUp: "forgot" }, { id: "BL-6", pr: pr(6), followUp: "merged", merged: true }],
+  };
+  assert.deepEqual([1, 3, 4, 5].map(n => testLine(lists, pr(n))?.pr), [1, 3, 4, 5].map(pr));
+  assert.equal(testLine(lists, pr(2)), null, "up for grabs until claimed");
+  assert.equal(testLine(lists, pr(6)), null, "already merged");
+  assert.equal(testLine(lists, pr(7)), null, "not listed");
+  assert.equal(testLine(lists, ""), null);
 });
 
 test("withClaims: a claim or unclaim shows in the review lists before a gather reads it", () => {

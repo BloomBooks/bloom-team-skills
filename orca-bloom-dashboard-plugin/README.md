@@ -254,8 +254,9 @@ worktree with changed tracked files, or with commits that the PR lacks, stays as
 Claude's first message tells the developer why. A PR from a fork is refused, as for a card's PR.
 
 A reviewer can also run a PR. The service lists, in the state's `testBuilds`, each BloomDesktop PR
-that a line under "Yours to review" offers, or a line under "Back with you for review" that has an
-Orca button, and the page draws a Bloom button on those lines. A PR under "Review up for grabs" gets
+that a line under "Yours to review" offers, or a line under "Back with you for review" whose PR is
+still open (`runnableLines` in `server/rows.mjs`), whatever its next step, so a PR that the developer
+approved or is waiting on can still be run. The page draws a Bloom button on those lines. A PR under "Review up for grabs" gets
 the button once the developer claims it, because the claim moves its line to "Yours to review". The
 Bloom button posts `test-pr`, and the service decides what the click does (`testPr` in
 `server/service.mjs`). While the PR's test build runs, it shows the build's terminal tab with

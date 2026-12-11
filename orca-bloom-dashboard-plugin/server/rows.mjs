@@ -587,6 +587,20 @@ export function reviewLine(lists, pr) {
     ?? (lists.backForReview || []).find(f => f.pr === pr && REVIEW_FOLLOW_UPS.includes(f.followUp))
     ?? null;
 }
+/**
+ * The lines whose PR the developer can run (the Bloom button): every line under "Yours to review",
+ * and every line under "Back with you for review" whose PR is still open, whatever its next step,
+ * since a reviewer may want to run a PR they approved or are waiting on. A PR under "Review up for
+ * grabs" gets the button once the developer claims it, which moves it to "Yours to review".
+ *   lists  as for reviewLine
+ */
+export function runnableLines(lists) {
+  return [...(lists.reviewRequests || []), ...(lists.backForReview || []).filter(f => !f.merged)];
+}
+/** The line of runnableLines whose PR is `pr`, or null. */
+export function testLine(lists, pr) {
+  return runnableLines(lists).find(f => f.pr === pr) ?? null;
+}
 
 /**
  * The review lists with the claims and unclaims that GitHub has taken, ahead of the gathers that
