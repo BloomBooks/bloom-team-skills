@@ -93,11 +93,27 @@ const OPEN_PR = new Set(["pr-open", "pr-draft"]);
 /** The person who works on a card: its assignee, while the card is In Progress; null otherwise. */
 export const personOf = card => (card?.state === "In Progress" && card.assignee ? card.assignee : null);
 
+/** The YouTrack login of the Greenhouse's worker account. A card assigned to it waits on no person. */
+export const WORKER_LOGIN = "Greenhouse_Worker";
+
+/** The person whose answer a card waits on: its assignee, while the card is in Has Comments and
+ * assigned to someone other than the Greenhouse's worker account; null otherwise. The Greenhouse
+ * Supervisor puts a card there when it moves a worker's question onto the card. */
+export const waitsOnOf = card => (card?.state === "Has Comments" && card.assignee && card.assigneeLogin !== WORKER_LOGIN ? card.assignee : null);
+
+/** When a card was last assigned to `login`, as an ISO time, from YouTrack's activities on the card
+ * (oldest first, each { timestamp, field: { name }, added: [{ login }] }); null when none says. */
+export function assignedAt(activities, login) {
+  const last = (activities || []).filter(a => a.field?.name === "Assignee" && (a.added || []).some(u => u.login === login)).at(-1);
+  return last ? new Date(last.timestamp).toISOString() : null;
+}
+
 /** The Nightly tab's lines, one per card, in the order they show: first the lines that block the
  * nightly (🚧), then the rest; within each, first the lines with nobody on them (no person on the card and a fix state in NOBODY), then the
  * card that has failed the most nights in a row, then by card id.
  *   named     the cards that the newest triage names        tagged   the cards tagged Nightly Failure
- *   blockers  readBlockers("nightly")                        cards    { id: { summary, state, assignee, resolved } } from YouTrack
+ *   blockers  readBlockers("nightly")                        cards    { id: { summary, state, assignee, assigneeLogin,
+ *                                                                     resolved, assignedAt } } from YouTrack
  *   items     the fix order's work items                     prs      { prKey: PR state } from GitHub, with
  *                                                                     the PR's open claims (claims.mjs)
  *   triages   the streak's triages, oldest first, each with its note; a card's `nights` is how many
@@ -105,7 +121,9 @@ export const personOf = card => (card?.state === "In Progress" && card.assignee 
  * A card that the triage names and YouTrack says is resolved holds nothing up, so it is left out; a
  * blocker stays whatever its card says. A blocker with no card is a line of its own, by its label.
  * A line's `claims` is who claimed its fix's PR for review and when ([{ by, at }]), while the PR is
- * open; [] for none. */
+ * open; [] for none. A line's `waitsOn` is { person, since } while the card waits on that person's
+ * answer (waitsOnOf), `since` being when the card was last assigned to them (null when not known);
+ * null otherwise. Someone is on a card that waits on a person, so it is not `nobody`. */
 export function nightlyLines({ named = [], tagged = [], blockers = [], cards = {}, items = [], prs = {}, triages = [] }) {
   const blockerOf = new Map(blockers.filter(b => b.card).map(b => [b.card, b]));
   const ids = [...new Set([...blockers.filter(b => b.card).map(b => b.card), ...tagged, ...named.filter(id => cards[id] && !cards[id].resolved)])];
@@ -118,6 +136,7 @@ export function nightlyLines({ named = [], tagged = [], blockers = [], cards = {
     const prUrl = item?.pr_url || blocker?.prUrl || null;
     const fix = item ? fixStateOf(item, prs[prKey(prUrl)]) : prUrl ? fixStateOf({ status: "succeeded", pr_url: prUrl }, prs[prKey(prUrl)]) : fixStateOf(undefined);
     const person = personOf(card);
+    const waiter = waitsOnOf(card);
     return {
       card: id, label: id ? card?.summary ?? "" : blocker.label, url: id ? `https://issues.bloomlibrary.org/youtrack/issue/${id}` : null,
       state: card?.state ?? null, person, fix, workItem: item?.id ?? blocker?.workItem ?? null,
@@ -125,7 +144,8 @@ export function nightlyLines({ named = [], tagged = [], blockers = [], cards = {
       named: id ? named.includes(id) : false, tagged: id ? tagged.includes(id) : false,
       nights: id ? inARow(id) : 0,
       claims: OPEN_PR.has(fix.kind) ? prs[prKey(fix.pr)]?.claims ?? [] : [],
-      nobody: !person && NOBODY.has(fix.kind),
+      waitsOn: waiter ? { person: waiter, since: card.assignedAt ?? null } : null,
+      nobody: !person && !waiter && NOBODY.has(fix.kind),
     };
   };
   const lines = [...ids.map(id => line(id, blockerOf.get(id))), ...blockers.filter(b => !b.card).map(b => line(null, b))];
@@ -164,14 +184,22 @@ async function greenhouse(base, path) {
 
 const YT_FIELDS = "idReadable,summary,resolved,customFields(name,value(name,login,fullName))";
 const fieldOf = (issue, name) => issue.customFields?.find(c => c.name === name)?.value ?? null;
-/** { id: { summary, state, assignee, resolved } } for each card that `query` finds. */
+/** { id: { summary, state, assignee, assigneeLogin, resolved } } for each card that `query` finds. */
 async function ytCards(query) {
   const page = await (await callService("youtrack", `/issues?${new URLSearchParams({ query, fields: YT_FIELDS, $top: "200" })}`)).json();
   if (!Array.isArray(page)) throw new Error(page?.error_description || page?.error || "YouTrack did not answer with a list");
   return Object.fromEntries(page.map(i => {
     const assignee = fieldOf(i, "Assignee");
-    return [i.idReadable, { summary: i.summary, state: fieldOf(i, "State")?.name ?? null, assignee: assignee ? assignee.fullName || assignee.name || assignee.login : null, resolved: !!i.resolved }];
+    return [i.idReadable, { summary: i.summary, state: fieldOf(i, "State")?.name ?? null, assignee: assignee ? assignee.fullName || assignee.name || assignee.login : null, assigneeLogin: assignee?.login ?? null, resolved: !!i.resolved }];
   }));
+}
+
+/** When the card `id` was last assigned to `login` (assignedAt), from its YouTrack activities. */
+async function ytAssignedAt(id, login) {
+  const query = new URLSearchParams({ categories: "CustomFieldCategory", fields: "timestamp,field(name),added(login)", $top: "500" });
+  const page = await (await callService("youtrack", `/issues/${id}/activities?${query}`)).json();
+  if (!Array.isArray(page)) throw new Error(page?.error_description || page?.error || "YouTrack did not answer with a list");
+  return assignedAt(page, login);
 }
 
 /** { prKey: { state, isDraft, createdAt, mergedAt, closedAt, claims } } for each of `urls`, in one
@@ -213,6 +241,9 @@ export async function readNightly() {
   const named = cardsIn(triage?.note);
   const others = [...new Set([...named, ...blockers.map(b => b.card).filter(Boolean)])].filter(id => !tagged[id]);
   const cards = { ...tagged, ...(others.length ? await attempt("the triage's cards in YouTrack", () => ytCards(`issue id: ${others.join(", ")}`), {}) : {}) };
+  // A card that waits on a person's answer says since when: one read of its activities each.
+  await Promise.all(Object.entries(cards).filter(([, c]) => waitsOnOf(c)).map(([id, c]) =>
+    attempt(`when ${id} was assigned to ${c.assignee}`, async () => { c.assignedAt = await ytAssignedAt(id, c.assigneeLogin); })));
   const wanted = new Set([...Object.keys(cards), ...blockers.map(b => b.card).filter(Boolean)]);
   const itemList = Array.isArray(items) ? items : [];
   const prUrls = [...itemList.filter(i => wanted.has(String(i.card).toUpperCase())).map(i => i.pr_url), ...blockers.map(b => b.prUrl)];

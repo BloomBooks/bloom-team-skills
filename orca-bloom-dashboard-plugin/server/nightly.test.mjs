@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cardsIn, e2eRan, fixStateOf, jobsWithoutTests, nightlyLines, nightlySummary, personOf, streakOf } from "./nightly.mjs";
+import { assignedAt, cardsIn, e2eRan, fixStateOf, jobsWithoutTests, nightlyLines, nightlySummary, personOf, streakOf, waitsOnOf } from "./nightly.mjs";
 
 const shard = (n, conclusion, step) => ({ name: `BloomE2E shard ${n}`, conclusion, steps: step ? [{ name: "Set up toolchains and dependencies", conclusion: "success" }, { name: "Run BloomE2E tests", conclusion: step }] : [] });
 const allJobs = [shard(1, "success", "success"), shard(2, "failure", "failure"), { name: "report", conclusion: "failure", steps: [] }];
@@ -165,4 +165,49 @@ test("nightlySummary: the rail's tone and the count of lines with nobody on them
   assert.equal(nightlySummary({ lastFinished: { conclusion: "success" }, lines: [] }).tone, "green");
   assert.equal(nightlySummary({ lastFinished: null, lines: [] }).tone, "unknown");
   assert.equal(nightlySummary(null).nobody, 0);
+});
+
+const john = { assignee: "John Thomson", assigneeLogin: "john_thomson" };
+const worker = { assignee: "Greenhouse Worker", assigneeLogin: "Greenhouse_Worker" };
+
+test("waitsOnOf: a card in Has Comments waits on its assignee's answer, unless the Greenhouse's worker account has it", () => {
+  assert.equal(waitsOnOf({ state: "Has Comments", ...john }), "John Thomson");
+  assert.equal(waitsOnOf({ state: "Has Comments", ...worker }), null);
+  assert.equal(waitsOnOf({ state: "Has Comments", assignee: null, assigneeLogin: null }), null);
+  assert.equal(waitsOnOf({ state: "In Progress", ...john }), null, "In Progress is personOf's");
+});
+
+test("assignedAt: the last time the activities assigned the card to that login", () => {
+  const a = (field, at, ...logins) => ({ field: { name: field }, timestamp: Date.parse(at), added: logins.map(login => ({ login })) });
+  const activities = [a("Assignee", "2026-12-01T00:00:00Z", "john_thomson"), a("Assignee", "2026-12-05T00:00:00Z", "Greenhouse_Worker"),
+    a("Assignee", "2026-12-11T20:11:14.494Z", "john_thomson"), a("State", "2026-12-11T21:00:00Z")];
+  assert.equal(assignedAt(activities, "john_thomson"), "2026-12-11T20:11:14.494Z");
+  assert.equal(assignedAt(activities, "someone_else"), null);
+  assert.equal(assignedAt(null, "john_thomson"), null);
+});
+
+test("nightlyLines: a card that waits on a person's answer has someone on it; one the worker account has, with a cancelled work item, has nobody", () => {
+  const lines = nightlyLines({
+    tagged: ["BL-1", "BL-2", "BL-3", "BL-4"],
+    cards: {
+      "BL-1": card("asks John", { state: "Has Comments", ...john, assignedAt: "2026-12-11T20:11:14.494Z" }),
+      "BL-2": card("back with the worker", { state: "Has Comments", ...worker }),
+      "BL-3": card("John has it", { state: "In Progress", ...john }),
+      "BL-4": card("asks John, time unknown", { state: "Has Comments", ...john }),
+    },
+    items: [1, 2, 3, 4].map(n => ({ id: n, card: `BL-${n}`, status: "cancelled", pr_url: pr(n) })),
+  });
+  const of = id => lines.find(l => l.card === id);
+  assert.deepEqual(of("BL-1").waitsOn, { person: "John Thomson", since: "2026-12-11T20:11:14.494Z" });
+  assert.equal(of("BL-1").nobody, false, "it waits on John's answer, so it does not count toward the rail's number");
+  assert.equal(of("BL-1").person, null);
+  assert.equal(of("BL-1").fix.pr, pr(1), "it still shows its PR");
+  assert.deepEqual(of("BL-4").waitsOn, { person: "John Thomson", since: null });
+  assert.equal(of("BL-2").waitsOn, null);
+  assert.equal(of("BL-2").nobody, true, "the worker account is no person, and its work item was cancelled");
+  assert.equal(of("BL-3").person, "John Thomson");
+  assert.equal(of("BL-3").waitsOn, null);
+  assert.equal(of("BL-3").nobody, false);
+  assert.deepEqual(lines.map(l => l.card), ["BL-2", "BL-1", "BL-3", "BL-4"], "the waiting cards sort with the cards someone is on");
+  assert.equal(nightlySummary({ lines }).nobody, 1);
 });
