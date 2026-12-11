@@ -579,6 +579,7 @@ const FOLLOW_UP = {
   responded: { text: "Author responded", title: "The author has commented or pushed since your last comment: the PR is back with you" },
   new: { text: "New PR to review", title: "A PR on a card you reviewed before, with no comment from you yet" },
   forgot: { text: "Move to Has Comments?", title: "In Ready For Code Review, but the author hasn't responded since your last comment on this PR" },
+  approved: { text: "You approved", title: "Your latest review approved this PR, and it waits to be merged. Approving takes the PR out of Yours to review, because GitHub drops your review request." },
   merged: { text: "Move to Ready For Testing?", title: "You merged the card's last PR and it has no open one, but the card is still in Ready For Code Review" },
 };
 // The follow-ups whose next step is reviewing the PR, rather than moving the card.
@@ -601,8 +602,8 @@ function reviewOrcaButton(pr) {
   return b;
 }
 // The test builds, from the service (server/service.mjs, testBuilds): PR -> { state: "none" |
-// "building" | "ready" | "failed", step, reason, commit, startedAt, endedAt }, for each PR that has
-// a build and each PR whose line gets a Bloom button.
+// "building" | "ready" | "failed", step, reason, commit, startedAt, endedAt }, as rows.mjs's
+// shownBuilds gives it: each PR whose line gets a Bloom button, and each build still running.
 let testBuilds = {};
 const clock = at => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 // Bloom's icon (BloomIcon.svg in BloomDesktop's src/BloomBrowserUI), drawn in the button's colour.
@@ -692,10 +693,12 @@ function renderRequests(items) {
     f.openedAt, `Opened by ${f.author}`, [f.claimed ? claimButton(f.pr, false) : null, bloomButton(f.pr), reviewOrcaButton(f.pr)])));
   document.getElementById("requests").hidden = !showUnreadable(ul, unavailable.reviewRequests) && !ul.childNodes.length;
 }
-// A PR that asks for the developer's review is listed only under "Yours to review".
+// A PR that asks for the developer's review is listed only under "Yours to review". Every line
+// whose PR the service lets the developer run has a Bloom button (bloomButton gives null for the
+// rest); only the lines whose next step is the review have the Orca button.
 function renderBack(items) {
   const ul = document.getElementById("back-list");
-  ul.replaceChildren(...(items || []).filter(f => !requestedPrs.has(f.pr)).map(f => lineItem(f, f.commentedAt, "You last commented", REVIEW_NEXT.has(f.followUp) ? [bloomButton(f.pr), reviewOrcaButton(f.pr)] : null)));
+  ul.replaceChildren(...(items || []).filter(f => !requestedPrs.has(f.pr)).map(f => lineItem(f, f.commentedAt, "You last commented", [bloomButton(f.pr), REVIEW_NEXT.has(f.followUp) ? reviewOrcaButton(f.pr) : null])));
   document.getElementById("back").hidden = !showUnreadable(ul, unavailable.backForReview) && !ul.childNodes.length;
 }
 // The PRs nobody reviews yet (up-for-grabs.mjs); one that asks for the developer's review is

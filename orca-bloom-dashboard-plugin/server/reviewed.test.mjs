@@ -8,7 +8,7 @@ const ME = "johnthomson";
 // A prFacts record with the given differences: an open PR by hatton that nobody has commented on.
 const pr = (number, more = {}) => ({
   url: "https://github.com/BloomBooks/BloomDesktop/pull/" + number, number, cards: ["BL-1"], author: "hatton",
-  draft: false, merged: false, closed: false, mergedAt: "", mergedBy: "", requested: [], mine: [], authorAt: "", ...more,
+  draft: false, merged: false, closed: false, mergedAt: "", mergedBy: "", requested: [], people: {}, mine: [], authorAt: "", ...more,
 });
 const merged = (number, by, at, more = {}) => pr(number, { merged: true, closed: true, mergedBy: by, mergedAt: at, ...more });
 const verdicts = prs => cardFollowUps(prs, ME).map(f => `${f.pr.number} ${f.followUp}`);
@@ -29,6 +29,14 @@ test("an open PR you commented on: responded when the author answered since, oth
   const mine = ["2026-11-09T10:00:00.000Z"];
   assert.deepEqual(verdicts([pr(1, { mine, authorAt: "2026-11-09T11:00:00.000Z" })]), ["1 responded"]);
   assert.deepEqual(verdicts([pr(1, { mine, authorAt: "2026-11-09T09:00:00.000Z" })]), ["1 forgot"]);
+});
+
+test("an open PR whose latest review from you approved it waits for its merge, not for Has Comments", () => {
+  const acts = (...a) => ({ [ME]: { name: "", acts: a.map((act, k) => ({ at: `2026-11-09T1${k}:00:00.000Z`, act, comments: 0 })) } });
+  const mine = ["2026-11-09T10:00:00.000Z", "2026-11-09T11:00:00.000Z"];
+  assert.deepEqual(verdicts([pr(1, { mine, people: acts("changes", "approved") })]), ["1 approved"]);
+  assert.deepEqual(verdicts([pr(1, { mine, people: acts("approved", "commented") })]), ["1 forgot"], "a comment after the approval");
+  assert.deepEqual(verdicts([pr(1, { mine, people: acts("changes", "approved"), authorAt: "2026-11-09T12:00:00.000Z" })]), ["1 responded"]);
 });
 
 test("a new PR that asks someone else for review is theirs; one that asks you is yours", () => {

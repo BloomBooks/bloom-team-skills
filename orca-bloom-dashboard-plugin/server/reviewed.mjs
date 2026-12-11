@@ -352,8 +352,10 @@ export async function backForReview(reviewed, githubLogin) {
  *
  * The card waits for its open PRs (drafts aside, since nobody reviews those yet). For each:
  * "responded" when the developer has commented on it and the author has commented, reviewed or
- * committed since, so it is back with the reviewer; "forgot" when the author hasn't, which usually
- * means the developer asked for changes but did not move the card to Has Comments; "new" when the
+ * committed since, so it is back with the reviewer; "approved" when the author hasn't and the
+ * developer's latest review approved the PR, so it waits for its merge; "forgot" when the author
+ * hasn't and the developer's latest act was not an approval, which usually means the developer
+ * asked for changes but did not move the card to Has Comments; "new" when the
  * developer has not commented on it, unless it asks others, and not the developer, to review it.
  *
  * With no open PR (draft or not), the card waits for nobody's review. "merged" when its PRs are
@@ -365,7 +367,8 @@ export function cardFollowUps(prs, me) {
   if (open.length) {
     return open.filter(p => !p.draft).flatMap(p => {
       if (!p.mine.length) return p.requested.length && !p.requested.includes(me) ? [] : [{ pr: p, followUp: "new" }];
-      return [{ pr: p, followUp: p.authorAt > p.mine.at(-1) ? "responded" : "forgot" }];
+      if (p.authorAt > p.mine.at(-1)) return [{ pr: p, followUp: "responded" }];
+      return [{ pr: p, followUp: p.people[me]?.acts.at(-1).act === REVIEW_ACT.APPROVED ? "approved" : "forgot" }];
     });
   }
   const last = prs.filter(p => p.merged).sort((a, b) => a.mergedAt.localeCompare(b.mergedAt)).at(-1);
