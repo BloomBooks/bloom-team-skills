@@ -602,8 +602,8 @@ function reviewOrcaButton(pr) {
   return b;
 }
 // The test builds, from the service (server/service.mjs, testBuilds): PR -> { state: "none" |
-// "building" | "ready" | "failed", step, reason, commit, startedAt, endedAt }, for each PR that has
-// a build and each PR whose line gets a Bloom button.
+// "building" | "ready" | "failed", step, reason, commit, startedAt, endedAt }, as rows.mjs's
+// shownBuilds gives it: each PR whose line gets a Bloom button, and each build still running.
 let testBuilds = {};
 const clock = at => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 // Bloom's icon (BloomIcon.svg in BloomDesktop's src/BloomBrowserUI), drawn in the button's colour.

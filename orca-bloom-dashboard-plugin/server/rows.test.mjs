@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { allowAction, cardRows, codeSince, computeRow, groupOf, originalBranch, originalPrNote, prRowTitle, parseSequencePlan, reviewLine, testLine, withClaims, claimShown, leftReviewRequests, prSets, sequenceOf, sequencePosition, sequenceViews, splitOffBrief, splitOffCheck, splittingWorktree, stateOf, wantsRow, readyForWork, workUpForGrabs } from "./rows.mjs";
+import { allowAction, cardRows, codeSince, computeRow, groupOf, originalBranch, originalPrNote, prRowTitle, parseSequencePlan, reviewLine, testLine, shownBuilds, withClaims, claimShown, leftReviewRequests, prSets, sequenceOf, sequencePosition, sequenceViews, splitOffBrief, splitOffCheck, splittingWorktree, stateOf, wantsRow, readyForWork, workUpForGrabs } from "./rows.mjs";
 
 const card = { id: "BL-1", url: "u", summary: "A card", state: "In Progress", approvedPlan: false, updated: "2026-11-01" };
 const pr = { url: "https://github.com/BloomBooks/BloomDesktop/pull/9", isDraft: true, mergeable: "MERGEABLE", checks: "SUCCESS", changedFiles: 3, additions: 10, deletions: 2, report: "https://bloombooks.github.io/dev-process-artifacts/r.html", reportDecisions: 0 };
@@ -566,6 +566,12 @@ test("testLine: any PR under Yours to review, and every Back line whose PR is st
   assert.equal(testLine(lists, pr(6)), null, "already merged");
   assert.equal(testLine(lists, pr(7)), null, "not listed");
   assert.equal(testLine(lists, ""), null);
+});
+
+test("shownBuilds: a runnable PR's build or none, a running build always, a finished build of a PR no longer runnable never", () => {
+  const ready = { state: "ready" }, building = { state: "building" }, failed = { state: "failed" };
+  const shown = shownBuilds(["a", "b"], { a: ready, merged: failed, gone: building });
+  assert.deepEqual(shown, { a: ready, b: { state: "none" }, gone: building });
 });
 
 test("withClaims: a claim or unclaim shows in the review lists before a gather reads it", () => {

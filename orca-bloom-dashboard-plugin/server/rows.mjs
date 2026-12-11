@@ -601,6 +601,20 @@ export function runnableLines(lists) {
 export function testLine(lists, pr) {
   return runnableLines(lists).find(f => f.pr === pr) ?? null;
 }
+/**
+ * What the page shows of test builds: PR -> the build's view for each PR in `runnable` that has a
+ * build, { state: "none" } for the rest of `runnable`, and the view of a build that is still
+ * running whatever its PR, so that its button can show the build's output. A finished build of a
+ * PR that the developer can no longer run (merged, say) is left out, since its button's click
+ * would be refused.
+ *   runnable  the PRs of runnableLines that can be built
+ *   saved     { pr: view }, each build's status as test-build.mjs's buildView gives it
+ */
+export function shownBuilds(runnable, saved) {
+  const out = Object.fromEntries(runnable.map(pr => [pr, { state: "none" }]));
+  for (const [pr, view] of Object.entries(saved)) if (pr in out || view.state === "building") out[pr] = view;
+  return out;
+}
 
 /**
  * The review lists with the claims and unclaims that GitHub has taken, ahead of the gathers that

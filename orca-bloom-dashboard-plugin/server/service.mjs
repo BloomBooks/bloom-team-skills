@@ -61,7 +61,7 @@ import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { PORT, ORIGIN, serviceDir, dashboardDir, repoDir, dataDir, dataFile, serviceKey, readJsonFile, writeJsonFile, ownEnvironment, orcaRunning, log, TRIAL, trialRefusal } from "./env.mjs";
 import { emptyState, applyHook, applyProgress, applyInterrupt, checkLiveness, openRun, latestRun, sessionsIn, prune, isOpen, SKILLS } from "./runs.mjs";
-import { computeRow, allowAction, orderOf, wantsRow, prSets, prRowTitle, sequenceOf, sequencePosition, sequenceViews, originalBranch, splittingWorktree, cardRows, splitOffCheck, splitOffBrief, originalPrNote, reviewLine, testLine, runnableLines, withClaims, claimShown, leftReviewRequests, readyForWork, workUpForGrabs, GROUPS, ROW_STATES, IN_REVIEW } from "./rows.mjs";
+import { computeRow, allowAction, orderOf, wantsRow, prSets, prRowTitle, sequenceOf, sequencePosition, sequenceViews, originalBranch, splittingWorktree, cardRows, splitOffCheck, splitOffBrief, originalPrNote, reviewLine, testLine, runnableLines, shownBuilds, withClaims, claimShown, leftReviewRequests, readyForWork, workUpForGrabs, GROUPS, ROW_STATES, IN_REVIEW } from "./rows.mjs";
 import { readGit, gitWatcher, checkoutNow, unchanged } from "./git.mjs";
 import { commentRunSteps, WORKING } from "./comment-runs.mjs";
 import { callService } from "../../bloom-services/sources.mjs";
@@ -1707,14 +1707,14 @@ async function claimReview(action, pr) {
 // Release build of Bloom, in a terminal tab of the PR's Orca worktree. Each build keeps a status
 // file in the data folder's test-builds, which the build's script writes as it goes.
 const testBuildDir = dataFile("test-builds");
-const testBuildOf = pr => buildView(readJsonFile(statusFile(testBuildDir, pr), null), { now: Date.now(), alive });
-// What the page shows of test builds: PR -> buildView for each build, and { state: "none" } for
-// each PR that can have one and that a line offers (rows.mjs, runnableLines). The page draws a
-// Bloom button on a line whose PR is here. The status file of a worktree that is gone is deleted.
+const viewOf = s => buildView(s, { now: Date.now(), alive });
+const testBuildOf = pr => viewOf(readJsonFile(statusFile(testBuildDir, pr), null));
+// The page's test builds (rows.mjs, shownBuilds), from runnableLines and the builds' status files.
+// The status file of a worktree that is gone is deleted.
 let buildingNow = false;
 function testBuilds() {
-  const out = {};
-  for (const f of runnableLines(prLists())) if (canTest(f.pr)) out[f.pr] = { state: "none" };
+  const runnable = runnableLines(prLists()).map(f => f.pr).filter(canTest);
+  const saved = {};
   let names = [];
   try { names = fs.readdirSync(testBuildDir); } catch {}
   for (const name of names.filter(n => n.endsWith(".json"))) {
@@ -1722,8 +1722,9 @@ function testBuilds() {
     const s = readJsonFile(file, null);
     if (!s?.pr || !s.worktree) continue;
     if (!fs.existsSync(s.worktree)) { try { fs.rmSync(file); } catch {} continue; }
-    out[s.pr] = buildView(s, { now: Date.now(), alive });
+    saved[s.pr] = viewOf(s);
   }
+  const out = shownBuilds(runnable, saved);
   buildingNow = Object.values(out).some(b => b.state === "building");
   return out;
 }
