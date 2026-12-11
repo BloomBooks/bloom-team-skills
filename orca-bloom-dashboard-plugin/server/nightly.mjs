@@ -90,11 +90,13 @@ const NOBODY = new Set(["none", "needs-help", "failed", "cancelled", "no-pr", "p
 /** The fix states whose PR is open, so that a claim on it still waits for its review. */
 const OPEN_PR = new Set(["pr-open", "pr-draft"]);
 
-/** The person who works on a card: its assignee, while the card is In Progress; null otherwise. */
-export const personOf = card => (card?.state === "In Progress" && card.assignee ? card.assignee : null);
-
-/** The YouTrack login of the Greenhouse's worker account. A card assigned to it waits on no person. */
+/** The YouTrack login of the Greenhouse's worker account, which is no person: a card assigned to it
+ * has someone on it only when its work item says so. */
 export const WORKER_LOGIN = "Greenhouse_Worker";
+
+/** The person who works on a card: its assignee, while the card is In Progress and assigned to
+ * someone other than the Greenhouse's worker account; null otherwise. */
+export const personOf = card => (card?.state === "In Progress" && card.assignee && card.assigneeLogin !== WORKER_LOGIN ? card.assignee : null);
 
 /** The person whose answer a card waits on: its assignee, while the card is in Has Comments and
  * assigned to someone other than the Greenhouse's worker account; null otherwise. The Greenhouse

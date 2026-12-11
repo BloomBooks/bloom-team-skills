@@ -80,6 +80,18 @@ test("personOf: the assignee only while the card is In Progress", () => {
   assert.equal(personOf({ state: "In Progress", assignee: "John Thomson" }), "John Thomson");
   assert.equal(personOf({ state: "Open", assignee: "John Thomson" }), null);
   assert.equal(personOf({ state: "In Progress", assignee: null }), null);
+  assert.equal(personOf({ state: "In Progress", assignee: "Greenhouse Worker", assigneeLogin: "Greenhouse_Worker" }), null, "the worker account is no person");
+});
+
+test("nightlyLines: an In Progress card assigned to the worker account is nobody's when its work item needs help, failed or was cancelled", () => {
+  const states = ["needs_help", "failed", "cancelled", "working"];
+  const cards = Object.fromEntries(states.map((_, i) => [`BL-${i + 1}`, card("x", { state: "In Progress", assignee: "Greenhouse Worker", assigneeLogin: "Greenhouse_Worker" })]));
+  const items = states.map((status, i) => ({ id: i, card: `BL-${i + 1}`, status, pr_url: pr(i + 1) }));
+  const lines = nightlyLines({ tagged: Object.keys(cards), cards, items });
+  assert.deepEqual(Object.fromEntries(lines.map(l => [l.fix.kind, [l.person, l.nobody]])),
+    { "needs-help": [null, true], failed: [null, true], cancelled: [null, true], working: [null, false] });
+  const person = nightlyLines({ tagged: ["BL-1"], cards: { "BL-1": card("x", { state: "In Progress", assignee: "John Thomson", assigneeLogin: "john_thomson" }) }, items: [{ id: 1, card: "BL-1", status: "needs_help" }] })[0];
+  assert.deepEqual([person.person, person.nobody], ["John Thomson", false], "a person's In Progress card is as before");
 });
 
 const card = (summary, more = {}) => ({ summary, state: "Open", assignee: null, resolved: false, ...more });
