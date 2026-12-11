@@ -57,8 +57,9 @@ You will be given a card id starting with `BL-`, or its URL
    carrying them over.
 5. **Implement** the plan, following the repo's `AGENTS.md`, its skills, and its testing rules.
    Keep the change to this card only; other agents may be working in parallel.
-6. **Hand off to `preflight`** to commit, push, open the draft PR, run the bots and link the card.
-   Do not commit or push outside it unless the user asks.
+6. **Run `preflight`** as soon as the implementation is done, without asking first (see "Finished
+   changes go straight to preflight" in `TEAM-AGENTS.md`). It commits, pushes, opens the draft
+   PR, runs the bots and links the card. Do not commit or push outside it unless the user asks.
 
 Never run destructive git operations (`git reset --hard`, `git checkout`/`git restore` to an
 older commit, deleting files you did not author) without an explicit written instruction in this

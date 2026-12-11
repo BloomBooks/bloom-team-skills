@@ -137,6 +137,20 @@ later, rename it (`git branch -m <old> <new>`) while that's still free — befor
 before a PR or an Orca worktree is pointing at the old name. The 1–3 words are for humans; don't
 paste the card's whole summary in.
 
+## Finished changes go straight to preflight
+
+When a task leaves changes that are ready to commit (a card fixed, a PR's review comments
+answered, or any other piece of work done), run `preflight` at once, without asking the
+developer whether to. Preflight is cheap, but waiting for a "yes, go ahead" costs the developer an
+extra trip back to the workspace. This standing permission covers what preflight does: commit,
+push, and open or update the draft PR. It never covers a merge, which still follows "A PR that
+changes production code merges only after the developer's review" below.
+
+Hold back only when the developer asked to see the work, approve a plan or keep it uncommitted
+first, or when a question whose answer would change the code is still open; ask that question
+first. On the base branch, make a branch first (see "Branch and worktree names start with the
+ticket id").
+
 ## A skipped preflight is recorded for the dashboard
 
 The developer's dashboard moves a card past Preflight only when a preflight run covers the code

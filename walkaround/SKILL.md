@@ -111,7 +111,7 @@ catches these, so the walkaround always covers the whole PR, never the latest fi
    against a proposal are that it adds failure modes, is harder to test, harder to understand. For an efficiency
    proposal, make clear what improvement is expected for people on old slow computers, and if you didn't test, offer to test and find out.
 
-   Inside `preflight`, proposals go to its decision report. Run on its own, if there are 2 or less proposals, use `AskUserQuestion`. Otherwise ask with the `decider` skill, one question per proposal. Afterward offer to commit; this skill never commits.
+   Inside `preflight`, proposals go to its decision report. Run on its own, if there are 2 or less proposals, use `AskUserQuestion`. Otherwise ask with the `decider` skill, one question per proposal. This skill never commits; once the proposals are settled, run `preflight` without asking (see "Finished changes go straight to preflight" in `TEAM-AGENTS.md`).
 
 8. **Record the walkaround**, in the checkout of the PR you walked around, after the fast checks:
    `node ~/.claude/skills/walkaround/record.mjs --simplify ran "<n> changes, <n> proposals"` (or
