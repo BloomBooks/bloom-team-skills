@@ -150,8 +150,9 @@ watcher that the form is settled: `node <this folder>/claude-decider.mjs --settl
 id that the script printed when it showed the form.
 
 Run the same command when the developer says that they sent the answers and none arrived. When
-no watcher was listening, it says how the watcher stopped, from the watcher's log, and that the
-answers block is on the developer's clipboard: ask them to paste it into the chat.
+no watcher was listening, it says how the watcher stopped, from the watcher's log. Then ask the
+developer to press Copy answers on the form and paste the answers into the chat: their clipboard
+may hold something that they copied since they pressed Send.
 
 When an answer contradicts something that you learned after you built the form, say so before
 you act on it.
