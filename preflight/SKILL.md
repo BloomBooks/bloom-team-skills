@@ -721,7 +721,8 @@ anything else:
 - **Link the PR on the tracker card (once).** If a ticket id was found in Phase 0, use the
 project's **tracker skill**: list the card's comments, check whether **this PR's own URL** is
 already there (a link to any other PR does not count; the tracker skill gives the match), and
-only if it is not, post a comment `PR: <PR URL>`
+only if it is not, link it: edit an editable `PR:` comment that links a closed or superseded PR
+of the ticket to link this PR instead, or, when there is none, post a comment `PR: <PR URL>`
 (prefixed with an identifier of which model you are). This is idempotent — never post a second
 PR link. If the branch carries no ticket id, or the tracker isn't reachable, skip the step and
 note it in the report. (`request-peer-review` and `merge-without-peer-review` perform the same dedup-checked step later, so a link
