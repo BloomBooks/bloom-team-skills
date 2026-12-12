@@ -377,7 +377,7 @@ button.refresh:focus-visible { outline: 2px solid var(--accent); outline-offset:
 /* Reviewed cards back in Ready For Code Review: orange when the author has answered since your
    last comment; amber when the card is probably in the wrong State (the author hasn't answered,
    so it belongs in Has Comments, or the PR is merged, so it belongs in Ready For Testing). */
-ul.lines li.fu-responded, ul.lines li.fu-new { box-shadow: inset 3px 0 0 var(--you); background: var(--you-bg); }
+ul.lines li.fu-responded, ul.lines li.fu-new, ul.lines li.fu-stale-claim { box-shadow: inset 3px 0 0 var(--you); background: var(--you-bg); }
 ul.lines li.fu-forgot, ul.lines li.fu-merged { box-shadow: inset 3px 0 0 var(--you); background: var(--you-bg); }
 /* A History line starts with what the developer did, in words, over a bar in the same colour:
    blue for their own PR, purple for a review of someone else's, grey for other work. */
@@ -393,7 +393,7 @@ ul.lines .merged-by { flex: none; font-size: 12px; color: var(--muted); white-sp
 .standup-line::before, .standup-line::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
 .day ul.lines.tasks + ul.lines { margin-top: 8px; }
 ul.lines .fu { font-size: 12px; font-weight: 600; flex: none; white-space: nowrap; }
-ul.lines li.fu-responded .fu, ul.lines li.fu-new .fu { color: var(--you); }
+ul.lines li.fu-responded .fu, ul.lines li.fu-new .fu, ul.lines li.fu-stale-claim .fu { color: var(--you); }
 ul.lines li.fu-forgot .fu, ul.lines li.fu-merged .fu { color: var(--you); }
 @media (max-width: 640px) { ul.lines li { flex-wrap: wrap; } ul.lines .title { flex-basis: 100%; white-space: normal; } }
 /* Worktrees of resolved cards: each line is the card, its folder and a Remove button, with the

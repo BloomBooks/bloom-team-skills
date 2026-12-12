@@ -7,7 +7,7 @@ import vm from "node:vm";
 
 const context = vm.createContext({});
 vm.runInContext(fs.readFileSync(new URL("./row.js", import.meta.url), "utf8"), context);
-const { daysAgo, historyVerb, nightlyReviewableUrl } = context;
+const { claimAgo, claimedBy, daysAgo, historyVerb, nightlyReviewableUrl } = context;
 
 test("daysAgo counts calendar days in the viewer's time zone, not 24-hour spans", () => {
   const now = new Date(2026, 11, 3, 9, 0);
@@ -61,4 +61,15 @@ test("nightlyReviewableUrl: a Nightly line links to Reviewable only while its fi
   for (const kind of ["pr-merged", "pr-closed", "pr-unknown", "none", "ready", "working", "no-pr"]) assert.equal(nightlyReviewableUrl(line(kind)), null, kind);
   assert.equal(nightlyReviewableUrl({ fix: { kind: "none", pr: null } }), null, "no PR");
   assert.equal(nightlyReviewableUrl({ fix: { kind: "pr-open", pr: "https://example.com/x" } }), null, "not a GitHub PR");
+});
+
+test("claimAgo and claimedBy say how long ago a review was claimed, in weekday hours", () => {
+  assert.equal(claimAgo(20), "20 h ago");
+  assert.equal(claimAgo(1), "1 h ago");
+  assert.equal(claimAgo(0), "less than an hour ago");
+  assert.equal(claimedBy([{ by: "hatton", hours: 20 }]), "claimed by hatton 20 h ago");
+  assert.equal(claimedBy([{ by: "hatton", hours: 30 }, { by: "JohnThomson", hours: 0 }]), "claimed by hatton 30 h ago and JohnThomson less than an hour ago");
+  assert.equal(claimedBy([{ by: "a", hours: 3 }, { by: "b", hours: 2 }, { by: "c", hours: 1 }]), "claimed by a 3 h ago, b 2 h ago and c 1 h ago");
+  assert.equal(claimedBy([]), "");
+  assert.equal(claimedBy(undefined), "");
 });

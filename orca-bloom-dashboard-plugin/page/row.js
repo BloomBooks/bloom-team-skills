@@ -310,6 +310,18 @@ function daysAgo(iso, now = new Date()) {
   const days = Math.round((midnight(now) - midnight(t)) / 86_400_000);
   return days <= 0 ? "Today" : days === 1 ? "Yesterday" : `${days} days ago`;
 }
+// How long ago a review was claimed, from its age in weekday hours (claims.mjs, claimAge: Saturday
+// and Sunday do not count): "20 h ago", or "less than an hour ago".
+function claimAgo(hours) {
+  return hours >= 1 ? `${hours} h ago` : "less than an hour ago";
+}
+// Who claimed a PR's review and when, from its claims ([{ by, hours }], oldest first):
+// "claimed by hatton 20 h ago", "claimed by hatton 30 h ago and JohnThomson 20 h ago".
+function claimedBy(claims) {
+  const each = (claims || []).map(c => `${c.by} ${claimAgo(c.hours)}`);
+  if (!each.length) return "";
+  return "claimed by " + (each.length < 3 ? each.join(" and ") : each.slice(0, -1).join(", ") + " and " + each.at(-1));
+}
 // What the developer did on a History line, in words: `kind` is "finished" (their own PR),
 // "worked" or "reviewed" (someone else's PR), and `d` is standup.mjs's didOf summary of the
 // line's actions that day, absent from an older service. "You approved and merged",

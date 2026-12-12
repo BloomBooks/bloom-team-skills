@@ -11,6 +11,12 @@
 // shows must never be held, unseen, by the other: it would appear here as soon as it left "Yours to
 // review", such as when the developer merges a PR they claimed.
 //
+// The exception is a PR whose every request is a claim (claims.mjs): someone took it from this list
+// themselves and has not reviewed it yet. Its line carries those claims, and the service shows it
+// only once every claim is stale (claimAges), marked with who claimed it, with "Take over" in place
+// of Claim. Such a PR never asks the developer: a claim of their own keeps it on their "Yours to
+// review" instead.
+//
 // Run on its own to see the list: node up-for-grabs.mjs [board]
 
 import { execFileSync } from "node:child_process";
@@ -21,15 +27,22 @@ import { markLines, readBlocking } from "./blocking.mjs";
 import { isMain } from "../../is-main.mjs";
 
 /**
- * The open, ready PRs of a card that "Review up for grabs" shows ([] for none), from the card's PRs
- * (prFacts records) and its assignees, for the developer me (a lower-case GitHub login; known maps
- * it to their YouTrack login): each PR that has no reviewer of its own. [] when the card is the
- * developer's own.
+ * The open, ready PRs of a card that "Review up for grabs" may show ([] for none), from the card's
+ * PRs (prFacts records) and its assignees, for the developer me (a lower-case GitHub login; known
+ * maps it to their YouTrack login): each PR that has no reviewer of its own, and each PR whose every
+ * requested reviewer claimed it and has not reviewed it since (its claims; the claimers' earlier
+ * comments and reviews do not count). [] when the card is the developer's own; a PR that asks the
+ * developer is never grabbable.
  */
 export function grabbable(prs, assignees, me, known) {
   if (isAssignee(me, "", assignees, known)) return [];
-  return prs.filter(p => !p.merged && !p.closed && !p.draft && p.author !== me && !p.requested.length
-    && !cardReviewers([p], assignees, known).length);
+  return prs.filter(p => {
+    if (p.merged || p.closed || p.draft || p.author === me || p.requested.includes(me)) return false;
+    const claimers = new Set((p.claims || []).map(c => c.by.toLowerCase()));
+    if (!p.requested.every(r => claimers.has(r))) return false;
+    const people = Object.fromEntries(Object.entries(p.people || {}).filter(([who]) => !claimers.has(who)));
+    return !cardReviewers([{ ...p, people }], assignees, known).length;
+  });
 }
 
 /** The emojis of the Greenhouse's orders in the order of the orders that it lists, from
@@ -75,7 +88,8 @@ export function grabOrder(lines, emojis = []) {
  * null for every board; githubLogin and youtrackLogin are the developer's; blocking is the
  * Greenhouse's PRs that block something (blockingByPr in blocking.mjs). Returns
  * [{ id, url, summary, state, pr, author, byWorker, workstream, additions, deletions, readyAt,
- * blocks }], one line per PR, in grabOrder by the priority of the Greenhouse's orders.
+ * blocks, claims }], one line per PR, in grabOrder by the priority of the Greenhouse's orders.
+ * claims is the PR's open claims ([{ by, at }]), only on a PR that someone claimed.
  */
 export async function upForGrabs(yt, board, githubLogin, youtrackLogin, blocking = {}) {
   const me = githubLogin.toLowerCase();
@@ -91,7 +105,7 @@ export async function upForGrabs(yt, board, githubLogin, youtrackLogin, blocking
     for (const p of grabbable(byCard.get(id), f.assignees, me, known)) {
       // The PR's own title, not the card's, so that a card with several PRs gets a different line
       // for each; a worker's title loses its bee, and its workstream's emoji shows before it.
-      out.push({ id, url: "https://issues.bloomlibrary.org/youtrack/issue/" + id, summary: bareTitle(p.title), state: f.state, pr: p.url, author: p.author, byWorker: p.byWorker, workstream: p.workstream, additions: p.additions, deletions: p.deletions, readyAt: f.readyAt || p.openedAt });
+      out.push({ id, url: "https://issues.bloomlibrary.org/youtrack/issue/" + id, summary: bareTitle(p.title), state: f.state, pr: p.url, author: p.author, byWorker: p.byWorker, workstream: p.workstream, additions: p.additions, deletions: p.deletions, readyAt: f.readyAt || p.openedAt, ...(p.requested.length ? { claims: p.claims } : {}) });
     }
   }
   return grabOrder(markLines(out, blocking), await readOrderEmojis());
@@ -109,6 +123,7 @@ if (isMain(import.meta.url)) {
   };
   const dev = await developer();
   for (const l of await upForGrabs(yt, process.argv[2] || null, dev.github, dev.youtrack.login, await readBlocking())) {
-    console.log(`${l.readyAt.slice(0, 10)}  ${l.blocks ? "🚧" : "  "} ${l.id.padEnd(9)} ${l.author.padEnd(16)} ${l.pr.split("/").slice(-3).join("/")}  ${l.summary}`);
+    const claimed = l.claims ? `  (claimed by ${l.claims.map(c => `${c.by} at ${c.at}`).join(", ")})` : "";
+    console.log(`${l.readyAt.slice(0, 10)}  ${l.blocks ? "🚧" : "  "} ${l.id.padEnd(9)} ${l.author.padEnd(16)} ${l.pr.split("/").slice(-3).join("/")}  ${l.summary}${claimed}`);
   }
 }
