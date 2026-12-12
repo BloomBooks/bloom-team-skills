@@ -5,8 +5,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 import { parseArgs, inChat, pageFileName, visualTitle, showInChat, servedPage, settle, spawnOrca, openUrl } from "./claude-decider.mjs";
-import { watcherFiles, takeSettled, TICK_MS, END_TRIES } from "./watcher.mjs";
+import { watcherFiles, takeSettled, TICK_MS, processRunning, SENDING, END_TRIES } from "./watcher.mjs";
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "claude-decider-test-"));
 test.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
@@ -60,57 +61,134 @@ test("settling one form stops only that form's watcher, and leaves no file behin
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
-test("settling a form that no watcher takes within one and a half ticks says nothing was listening, and removes the file", async () => {
+// The line that --settled adds when the answers that the developer sent reached nobody.
+const copyAgain = "\nIf the developer pressed Send on the form, its answers reached nobody: ask them to press Copy answers on the form and paste the answers into this chat.";
+
+test("settling a form that no watcher takes within one and a half ticks says that no watcher answered, and removes the file", async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "settle-test-"));
   try {
     let waited = 0;
     const said = await settle("form-c3", { tmp, pause: async ms => { waited += ms; } });
-    assert.equal(said, "DECIDER_SETTLED form-c3: nothing was listening for this form");
+    assert.equal(said, "DECIDER_SETTLED form-c3: no watcher answered for this form, because its watcher left no log, so it never started." + copyAgain);
     assert.equal(waited, TICK_MS * 1.5);
     assert.equal(fs.existsSync(watcherFiles("form-c3", tmp).settled), false);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
-// Settles the form `id` with no watcher listening, after a watcher that is gone left the service's
-// record `sid`; `answer` answers each POST to the service.
-async function settleLeftRecord(id, sid, answer, key = "k") {
+// Settles form `id` with no watcher listening. When `lines` is given, its watcher's log holds them
+// as the watcher's process 4242 wrote them, one a minute from 21:00; `running` says whether a
+// process with that id runs, and `now` is the time of the settling. When `sid` is given, the
+// watcher left that record for the dashboard service, whose key is `key` (null: no service runs),
+// and `answer` answers each POST to the service.
+async function settleWith(id, { lines, running = false, now = "2026-12-09T22:00:00.000Z", sid, key = "k", answer = () => ({ status: 200 }) } = {}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "settle-test-"));
-  const files = watcherFiles(id, tmp);
-  fs.mkdirSync(path.dirname(files.service), { recursive: true });
-  fs.writeFileSync(files.service, sid);
-  const posts = [];
-  const fetch = async (url, opts) => { posts.push(new URL(url).pathname + " " + opts.headers["x-bloom-key"]); return answer(posts.length); };
   try {
-    const said = await settle(id, { tmp, pause: async () => {}, service: { origin: "http://127.0.0.1:1", key }, fetch });
+    const files = watcherFiles(id, tmp);
+    fs.mkdirSync(path.dirname(files.log), { recursive: true });
+    if (lines) fs.writeFileSync(files.log, lines.map((l, i) => `2026-12-09T21:0${i}:00.000Z [4242] ${l}\n`).join(""));
+    if (sid) fs.writeFileSync(files.service, sid);
+    const posts = [];
+    const fetch = async (url, opts) => { posts.push(new URL(url).pathname + " " + opts.headers["x-bloom-key"]); return answer(posts.length); };
+    const said = await settle(id, { tmp, pause: async () => {}, service: { origin: "http://127.0.0.1:1", key }, fetch,
+      isRunning: pid => pid === 4242 && running, now: () => Date.parse(now) });
     return { said, posts, kept: fs.existsSync(files.service) };
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 }
 
+const silentLog = [
+  'started for the form form-d4 ("preflight-9129")',
+  "clipboard.ps1 is watching the clipboard",
+  "the dashboard service does not answer (fetch failed); carrying on without it, and trying again every minute",
+];
+
+test("settling a form whose watcher was killed without a word says so, gives its last log line, and says to copy the answers again; a process that has its id changes nothing, since a live watcher would have taken the file", async () => {
+  for (const running of [false, true]) {
+    const { said } = await settleWith("form-d4", { lines: silentLog, running });
+    assert.match(said, /^DECIDER_SETTLED form-d4: no watcher answered for this form, because its watcher was killed from outside without a word .*at 2026-12-09T21:02:00\.000Z: "the dashboard service does not answer \(fetch failed\)/);
+    assert.ok(said.endsWith(copyAgain), said);
+  }
+});
+
+const sendingLog = [...silentLog, SENDING];
+
+test("settling a form whose watcher is still sending the answers says to wait for them and not to paste, and leaves its record to the watcher, which ends it once Orca answers", async () => {
+  const { said, posts, kept } = await settleWith("form-d4", { lines: sendingLog, running: true, now: "2026-12-09T21:04:00.000Z", sid: "e".repeat(24) });
+  assert.deepEqual(posts, []);
+  assert.equal(kept, true);
+  assert.equal(said, "DECIDER_SETTLED form-d4: no watcher answered for this form, because its watcher (process 4242) is still sending the answers to the chat, which it began at 2026-12-09T21:03:00.000Z.\n" +
+    "Wait a few minutes for the answers to arrive in this chat; if none do, run this command again.");
+});
+
+test("a line that another part of the watcher logs during the send leaves it still sending, and a send that failed does not", async () => {
+  const registered = "registered with the dashboard service as " + "f".repeat(24);
+  const { said } = await settleWith("form-d4", { lines: [...sendingLog, registered], running: true, now: "2026-12-09T21:04:30.000Z" });
+  assert.ok(said.includes("is still sending the answers to the chat, which it began at 2026-12-09T21:03:00.000Z"), said);
+  const failed = await settleWith("form-d4", { lines: [...sendingLog, registered, "could not send the answers to the chat: HTTP 500"], running: true, now: "2026-12-09T21:05:30.000Z" });
+  assert.ok(failed.said.includes("was killed from outside without a word") && failed.said.endsWith(copyAgain), failed.said);
+});
+
+test("a watcher whose send began longer ago than Orca allows, or whose process is gone, counts as killed, though a process with its id runs", async () => {
+  for (const o of [{ running: true, now: "2026-12-09T21:06:00.000Z" }, { running: false, now: "2026-12-09T21:04:00.000Z" }]) {
+    const { said } = await settleWith("form-d4", { lines: sendingLog, ...o });
+    assert.ok(said.startsWith('DECIDER_SETTLED form-d4: no watcher answered for this form, because its watcher was killed from outside without a word'), said);
+    assert.ok(said.endsWith(copyAgain), said);
+  }
+});
+
+test("processRunning finds this process and not one that has exited", () => {
+  assert.equal(processRunning(process.pid), true);
+  const child = spawnSync(process.execPath, ["-e", "0"]);
+  assert.equal(processRunning(child.pid), false);
+});
+
+for (const [how, reason, lines] of [
+  ["crashed", "the crash", ['started for the form form-e5 ("plan")', "crashed on an uncaught error: TypeError: boom", "the process exited with code 1"]],
+  ["gave up", "its reason", ['started for the form form-e5 ("plan")', "ended: its Orca session is gone (exit 3)", "the process exited with code 3"]],
+  ["could not run", "the reason it logged before it exited", ["cannot run: it needs Windows and the Orca session's environment", "the process exited with code 2"]],
+]) {
+  test(`settling a form whose watcher ${how} gives ${reason}, and says to copy the answers again`, async () => {
+    const { said } = await settleWith("form-e5", { lines });
+    const end = lines.at(-2);
+    assert.equal(said, `DECIDER_SETTLED form-e5: no watcher answered for this form, because its watcher had ended at 2026-12-09T21:0${lines.length - 2}:00.000Z: "${end}".` + copyAgain);
+  });
+}
+
+test("settling a form whose watcher already delivered the answers says only how it ended", async () => {
+  const { said } = await settleWith("form-g7", { lines: [
+    'started for the form form-g7 ("plan")',
+    "delivered the answers to the chat (Orca message m1)",
+    "ended: the answers were delivered (exit 0)",
+    "the process exited with code 0",
+  ] });
+  assert.equal(said, 'DECIDER_SETTLED form-g7: no watcher answered for this form, because its watcher had ended at 2026-12-09T21:02:00.000Z: "ended: the answers were delivered (exit 0)".');
+});
+
 test("settling a form whose gone watcher left a record on the dashboard service ends that record", async () => {
   const sid = "a".repeat(24);
-  const r = await settleLeftRecord("form-d4", sid, () => ({ status: 200 }));
+  const r = await settleWith("form-d4", { sid, answer: () => ({ status: 200 }) });
   assert.deepEqual(r.posts, [`/decider/${sid}/done k`]);
-  assert.equal(r.said, `DECIDER_SETTLED form-d4: nothing was listening for this form; ended the record (${sid}) that its watcher left on the dashboard service, so the dashboard no longer shows it`);
+  assert.equal(r.said, "DECIDER_SETTLED form-d4: no watcher answered for this form, because its watcher left no log, so it never started.\n" +
+    `Ended the record (${sid}) that its watcher left on the dashboard service, so the dashboard no longer shows it.` + copyAgain);
   assert.equal(r.kept, false);
 });
 
 test("settling a form whose left record the service no longer has says so and forgets it", async () => {
-  const r = await settleLeftRecord("form-e5", "b".repeat(24), () => ({ status: 404 }));
-  assert.match(r.said, /the dashboard service no longer had the record/);
+  const r = await settleWith("form-e5", { sid: "b".repeat(24), answer: () => ({ status: 404 }) });
+  assert.match(r.said, /\nThe dashboard service no longer had the record/);
   assert.equal(r.kept, false);
 });
 
 test("settling a form whose left record the service will not end says why and keeps the record's id for another try", async () => {
-  const r = await settleLeftRecord("form-f6", "c".repeat(24), () => ({ status: 500 }));
+  const r = await settleWith("form-f6", { sid: "c".repeat(24), answer: () => ({ status: 500 }) });
   assert.equal(r.posts.length, END_TRIES);
-  assert.match(r.said, /could not end the record \(c+\) that its watcher left on the dashboard service: HTTP 500$/);
+  assert.match(r.said, /\nCould not end the record \(c+\) that its watcher left on the dashboard service: HTTP 500\.\n/);
   assert.equal(r.kept, true);
 });
 
 test("settling a form whose left record has no dashboard service to end it says so and sends nothing", async () => {
-  const r = await settleLeftRecord("form-g7", "d".repeat(24), () => ({ status: 200 }), null);
+  const r = await settleWith("form-g7", { sid: "d".repeat(24), key: null });
   assert.deepEqual(r.posts, []);
-  assert.match(r.said, /no dashboard service runs on this machine$/);
+  assert.match(r.said, /\nIts watcher left a record \(d+\) for the dashboard service, but no dashboard service runs on this machine\.\n/);
 });
 
 test("a form's own id, of any length, names the page and the watcher's log as it is", () => {
