@@ -110,9 +110,11 @@ const SENDING_MS = ORCA_TIMEOUT_MS + 30_000;
  * What the session is told about a watcher that did not take its form's settled file in time,
  * from the watcher's log (`logText`, or null when there is none): `how`, a sentence about the
  * watcher, `then`, what to do about the answers, or "" when the watcher delivered them, and
- * `sending`, whether the watcher is still sending them. It counts as still sending only while its
- * last line is SENDING, less than SENDING_MS old, and its process runs, so that another process
- * that Windows gave the same id later is not taken for it.
+ * `sending`, whether the watcher is still sending them. It counts as still sending only while no
+ * line after its last SENDING line says how the send or the watcher ended (other parts of the
+ * watcher, such as its dashboard client, may log meanwhile), that SENDING line is less than
+ * SENDING_MS old, and its process runs, so that another process that Windows gave the same id
+ * later is not taken for it.
  */
 export function describeWatcherLog(logText, { isRunning = processRunning, now = Date.now } = {}) {
   const lines = (logText ?? "").split(/\r?\n/).filter(Boolean).map(l => {
@@ -120,11 +122,14 @@ export function describeWatcherLog(logText, { isRunning = processRunning, now = 
     return m ? { at: m[1], pid: Number(m[2]), text: m[3] } : { at: "an unknown time", pid: null, text: l };
   });
   const last = lines.at(-1);
-  if (last?.text === SENDING && now() - Date.parse(last.at) < SENDING_MS && isRunning(last.pid)) {
-    return { sending: true, how: `its watcher (process ${last.pid}) is still sending the answers to the chat, which it began at ${last.at}`,
+  const isEnd = l => /^(ended: |crashed on |stopped by )/.test(l.text);
+  const sendAt = lines.findLastIndex(l => l.text === SENDING);
+  const send = lines[sendAt];
+  const sendEnded = lines.slice(sendAt + 1).some(l => isEnd(l) || /^(delivered the answers to the chat|could not send the answers to the chat|the process exited with code )/.test(l.text));
+  if (send && !sendEnded && now() - Date.parse(send.at) < SENDING_MS && isRunning(send.pid)) {
+    return { sending: true, how: `its watcher (process ${send.pid}) is still sending the answers to the chat, which it began at ${send.at}`,
       then: "Wait a few minutes for the answers to arrive in this chat; if none do, run this command again." };
   }
-  const isEnd = l => /^(ended: |crashed on |stopped by )/.test(l.text);
   const exited = last?.text.startsWith(EXITED);
   const then = lines.some(l => l.text.startsWith("delivered the answers to the chat")) ? ""
     : "If the developer pressed Send on the form, its answers reached nobody: ask them to press Copy answers on the form and paste the answers into this chat.";

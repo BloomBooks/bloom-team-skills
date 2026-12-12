@@ -119,6 +119,14 @@ test("settling a form whose watcher is still sending the answers says to wait fo
     "Wait a few minutes for the answers to arrive in this chat; if none do, run this command again.");
 });
 
+test("a line that another part of the watcher logs during the send leaves it still sending, and a send that failed does not", async () => {
+  const registered = "registered with the dashboard service as " + "f".repeat(24);
+  const { said } = await settleWith("form-d4", { lines: [...sendingLog, registered], running: true, now: "2026-12-09T21:04:30.000Z" });
+  assert.ok(said.includes("is still sending the answers to the chat, which it began at 2026-12-09T21:03:00.000Z"), said);
+  const failed = await settleWith("form-d4", { lines: [...sendingLog, registered, "could not send the answers to the chat: HTTP 500"], running: true, now: "2026-12-09T21:05:30.000Z" });
+  assert.ok(failed.said.includes("was killed from outside without a word") && failed.said.endsWith(copyAgain), failed.said);
+});
+
 test("a watcher whose send began longer ago than Orca allows, or whose process is gone, counts as killed, though a process with its id runs", async () => {
   for (const o of [{ running: true, now: "2026-12-09T21:06:00.000Z" }, { running: false, now: "2026-12-09T21:04:00.000Z" }]) {
     const { said } = await settleWith("form-d4", { lines: sendingLog, ...o });
