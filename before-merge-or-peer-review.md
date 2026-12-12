@@ -234,7 +234,7 @@ under any case (see the Naming section of `dev-process-artifacts.md`).
 DPA=<any working dir>/dev-process-artifacts
 git clone --depth 1 https://github.com/BloomBooks/dev-process-artifacts "$DPA" 2>/dev/null \
   || git -C "$DPA" pull --ff-only
-F=$(git -C "$DPA" -c core.quotePath=false ls-files deciders | awk -v p="deciders/<sourceRepo>-<branch>.html" 'tolower($0)==tolower(p)')
+F=$(git -C "$DPA" -c core.quotePath=false ls-files deciders | LC_ALL=C awk -v p="deciders/<sourceRepo>-<branch>.html" 'tolower($0)==tolower(p)')
 node <bloom-team-skills clone>/patch-report-chip.mjs "$DPA/$F" <state>
 git -C "$DPA" commit -am "PR <n> (<sourceRepo> <branch>) is <ready for review|merged>" && git -C "$DPA" push
 ```
