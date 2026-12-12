@@ -228,13 +228,13 @@ opening it later — and its header chip still says "Draft PR". Patch that one c
 not re-render the report (its decisions, gate results, and reviewer outcomes must stay exactly
 as preflight left them). `<state>` is `ready` or `merged`, as the skill says. The report's file
 name is lower-cased, except for a report published before that rule, so the script finds it
-under any case (see the Naming section of `dev-process-artifacts.md`).
+under any case (see the Naming section of `dev-process-artifacts.md`): write `p` lower-cased.
 
 ```bash
 DPA=<any working dir>/dev-process-artifacts
 git clone --depth 1 https://github.com/BloomBooks/dev-process-artifacts "$DPA" 2>/dev/null \
   || git -C "$DPA" pull --ff-only
-F=$(git -C "$DPA" ls-files ":(icase,literal)deciders/<sourceRepo>-<branch>.html")
+F=$(git -C "$DPA" ls-files deciders | awk -v p="deciders/<sourceRepo>-<branch>.html" 'tolower($0)==p')
 node <bloom-team-skills clone>/patch-report-chip.mjs "$DPA/$F" <state>
 git -C "$DPA" commit -am "PR <n> (<sourceRepo> <branch>) is <ready for review|merged>" && git -C "$DPA" push
 ```
