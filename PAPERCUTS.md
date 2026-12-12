@@ -2,12 +2,6 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
 
 ---
 
-## 2026-12-10 — Answered decider forms stayed "Needs your decision" on the dashboard
-
-- **Cut:** Two decider forms for BL-17430 (preflight-9165, watcher 8269036b; picture-copy, watcher 3cdb0e6c) were answered and delivered hours earlier. Each watcher's log ended "told the dashboard service that the decider was answered", but `~/.claude/bloom-dashboard/deciders/` still held both with `answeredAt: null`, so the card read "Needs your decision". `claude-decider.mjs --settled <id>` said only "nothing was listening" and changed nothing; a hand-made `POST /decider/<id>/done` with the service key cleared them. The watcher logs "told" without checking the response, and the ids in the dashboard's files differ from the watcher ids, so a developer cannot tell which file is which.
-- **Idea:** Have the watcher log the status of its `/done` call and retry a non-200; have `--settled <id>` also end the dashboard's form for that watcher.
-- **Context:** BloomDesktop BL-17430, PR 9165; Claude Opus 5.5 following a prompt from John Thomson.
-
 ## 2026-12-09 — A decider watcher died silently, so the answers never reached the chat
 
 - **Cut:** The watcher for decider form 336ec39e (preflight-9129) logged "the dashboard service does not answer (fetch failed); carrying on without it" at 21:09 UTC and then nothing more. Its process was gone by the time John pressed Send. The answers sat on the clipboard and never reached the session, and John had to ask where they went. `--settled` then said only "nothing was listening". The session's conversation had been compacted in between, which may or may not be related.

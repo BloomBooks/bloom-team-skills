@@ -14,7 +14,9 @@
 //
 // While it runs, it tells the dashboard service that its chat waits for answers, so the card's row
 // says "Needs your decision" (orca-bloom-dashboard-plugin/server/deciders.mjs). A machine with no
-// service running is normal, and the watcher carries on without it.
+// service running is normal, and the watcher carries on without it. When it ends, it asks the
+// service to end that record, and logs the answer. A record that it could not end stays on the
+// dashboard until `claude-decider.mjs --settled <id>` ends it.
 //
 // clipboard.ps1 leaves the block on the clipboard until the watcher answers it: "restore" after a
 // send that worked, so that the clipboard holds again what it held before; "keep" after one that
@@ -59,12 +61,15 @@ const CLIPBOARD_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)),
 const deciderTemp = (tmp = os.tmpdir()) => path.join(tmp, "bloom-decider");
 
 /**
- * The files of the watcher of the form `id`, in the OS temp folder: its log, and the file by which
- * the session settles the form (see the top of this file).
+ * The files of the watcher of the form `id`, in the OS temp folder: its log, the file by which the
+ * session settles the form (see the top of this file), and the file that holds the dashboard
+ * service's id for the form while the service has a record of it that the watcher has not ended.
+ * The service's id differs from the form's id, and `claude-decider.mjs --settled` reads it from
+ * that file to end a record that the watcher left behind.
  */
 export function watcherFiles(id, tmp = os.tmpdir()) {
   const base = path.join(deciderTemp(tmp), "watcher-" + id);
-  return { log: base + ".log", settled: base + ".settled" };
+  return { log: base + ".log", settled: base + ".settled", service: base + ".service" };
 }
 
 /** Whether the session settled the form: the file `settledFile` is there. It takes the file away. */
@@ -175,17 +180,54 @@ export function serviceAddress(env = process.env) {
   return { origin: `http://127.0.0.1:${Number(env.BLOOM_DASHBOARD_PORT || 47600)}`, key };
 }
 
+/** The headers of a request from a local program to the dashboard service. */
+export const serviceHeaders = key => ({ "content-type": "application/json", "x-bloom-key": key || "" });
+
+/** How many times a watcher asks the dashboard service to end its record before it gives up. */
+export const END_TRIES = 3;
+
+/**
+ * Asks the dashboard service to end its record `sid` of a decider shown in a chat (POST
+ * /decider/<sid>/done). It asks up to END_TRIES times, a few seconds apart, while the service
+ * answers with an error or does not answer in time; a refused connection means that no service
+ * runs, so it stops there. Resolves with `{ status, error }` and never throws: `status` 200 means
+ * that the service ended the record, 404 that it had no such record, and anything else (`error`
+ * says what) that the record may still show "Needs your decision".
+ */
+export async function endServiceRecord({ origin, key, sid, delivered, fetch = globalThis.fetch, pause }) {
+  let last;
+  for (let i = 1; i <= END_TRIES; i++) {
+    try {
+      const r = await fetch(`${origin}/decider/${sid}/done`, { method: "POST", headers: serviceHeaders(key), body: JSON.stringify({ delivered }), signal: AbortSignal.timeout(4000) });
+      if (r.status === 200 || r.status === 404) return { status: r.status };
+      last = { status: r.status, error: "HTTP " + r.status };
+    } catch (e) {
+      last = { status: null, error: e.message };
+      if (e.cause?.code === "ECONNREFUSED") break;
+    }
+    if (i < END_TRIES) await pause(2000);
+  }
+  return last;
+}
+
+/** Whether endServiceRecord's result means that the service shows the record no more. */
+export const recordGone = r => r.status === 200 || r.status === 404;
+
 /**
  * The dashboard service, for a decider shown in a chat: `start` registers it (POST /decider with
  * no page) and keeps the record alive by long-polling GET /decider/<id>/wait, as claude-decider.mjs
  * does for a served form, registering again when the service no longer has it. `end` tells the
- * service that the watcher is done, so that the record goes at once. When no service answers, or
- * it refuses the decider, it tries again every minute and says so in the log once. A wait that
- * comes back within a few seconds with anything but a 404 (an error, an answered record) is
- * followed by a pause of a few seconds, so that the loop never runs flat out.
+ * service that the watcher is done, so that the record goes at once, and logs the service's answer;
+ * it asks again when the service does not answer or answers with an error (endServiceRecord). When
+ * no service answers, or it refuses the decider, it tries again every minute and says so in the log
+ * once. A wait that comes back within a few seconds with anything but a 404 (an error, an answered
+ * record) is followed by a pause of a few seconds, so that the loop never runs flat out.
+ * `remember` is called with the service's id for the record each time the decider is registered,
+ * and with null once the service has ended it, so that a record that the watcher could not end can
+ * be ended later (watcherFiles, `service`).
  */
-export function serviceClient({ origin, key, decider, fetch = globalThis.fetch, log = () => {}, pause = ms => new Promise(r => setTimeout(r, ms).unref?.()), now = Date.now }) {
-  const headers = { "content-type": "application/json", "x-bloom-key": key || "" };
+export function serviceClient({ origin, key, decider, fetch = globalThis.fetch, log = () => {}, pause = ms => new Promise(r => setTimeout(r, ms).unref?.()), now = Date.now, remember = () => {} }) {
+  const headers = serviceHeaders(key);
   let sid = null, stopped = false, said = "";
   // The registration in flight, which `end` waits for, so that the record it makes is ended too.
   let registering = null;
@@ -195,6 +237,7 @@ export function serviceClient({ origin, key, decider, fetch = globalThis.fetch, 
     const j = r.ok ? await r.json().catch(() => null) : null;
     if (!j?.ok || !j.id) return say("refused " + r.status, `the dashboard service refused the decider (HTTP ${r.status}); carrying on without it, and trying again every minute`);
     sid = j.id;
+    remember(sid);
     say("registered " + sid, "registered with the dashboard service as " + sid);
   }
   async function keepAlive() {
@@ -228,8 +271,11 @@ export function serviceClient({ origin, key, decider, fetch = globalThis.fetch, 
       stopped = true;
       await registering?.catch(() => {});
       if (!sid) return;
-      await fetch(`${origin}/decider/${sid}/done`, { method: "POST", headers, body: JSON.stringify({ delivered }), signal: AbortSignal.timeout(4000) });
-      log("told the dashboard service that the decider " + (delivered ? "was answered" : "no longer waits"));
+      const r = await endServiceRecord({ origin, key, sid, delivered, fetch, pause });
+      if (!recordGone(r)) return log(`could not end the dashboard service's record ${sid} (${r.error}), so the dashboard may still show this decider as needing a decision; claude-decider.mjs --settled ends it`);
+      log(`told the dashboard service that the decider ${delivered ? "was answered" : "no longer waits"}; ` +
+        (r.status === 200 ? `it ended its record ${sid}` : `it had no record ${sid} (HTTP 404)`));
+      remember(null);
     },
   };
 }
@@ -360,7 +406,15 @@ if (isMain(import.meta.url)) {
     .then(r => { chat.title = r.places?.[0]?.title || null; })
     .catch(e => log("could not read the chat's title from Orca: " + e.message));
   const { origin, key } = serviceAddress();
-  const client = serviceClient({ origin, key, log, decider: { name: o.name, topic: o.topic || "", cwd: process.cwd(), chat } });
+  const remember = sid => {
+    try {
+      if (!sid) return fs.rmSync(files.service, { force: true });
+      fs.mkdirSync(path.dirname(files.service), { recursive: true });
+      fs.writeFileSync(files.service, sid);
+    }
+    catch (e) { log("could not write the file that holds the dashboard service's id for the form: " + e.message); }
+  };
+  const client = serviceClient({ origin, key, log, remember, decider: { name: o.name, topic: o.topic || "", cwd: process.cwd(), chat } });
   const service = { start: () => { titled.then(() => client.start()); }, end: delivered => client.end(delivered) };
 
   const { code, replied } = await watch({
