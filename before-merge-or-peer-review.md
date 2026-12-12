@@ -222,7 +222,7 @@ lowest-stakes step.
 ## Correcting the published preflight report's PR-state chip
 
 Both skills end with the PR out of draft, so both correct this chip. Preflight's report page
-lives at a stable public URL (`deciders/<sourceRepo>-<branch>.html` in
+lives at a stable public URL (`deciders/<sourceRepo>-<branch>.html`, lower-cased in full, in
 `BloomBooks/dev-process-artifacts`) and is linked from the PR description, so people keep
 opening it later — and its header chip still says "Draft PR". Patch that one chip in place; do
 not re-render the report (its decisions, gate results, and reviewer outcomes must stay exactly

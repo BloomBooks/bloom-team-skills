@@ -175,7 +175,7 @@ any earlier card that has only one of the two — backfill the missing link).
 1. Publish the preflight report to **`dev-process-artifacts`** and link it on the card, as on
    the clean path (the pairing rule above).
 2. When preflight saved a decider form, turn it into a public page, as the `decider` skill's "For a link
-   that leaves the session" says, at `deciders/<sourceRepo>-<branch>-decisions.html` in
+   that leaves the session" says, at `deciders/<sourceRepo>-<branch>-decisions.html` (lower-cased in full) in
    **`dev-process-artifacts`** (see `../dev-process-artifacts.md`), because the link goes on a
    YouTrack card for a human or another agent to open. The answers that the page's Copy answers
    button gives must be **fully self-contained for a zero-context agent in a fresh session**.
