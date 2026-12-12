@@ -32,14 +32,6 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
 - **Idea:** Have youtrack-upload check each file's size first, upload the ones that fit and name the ones that don't; and say in `youtrack-api` what the limit is and where a big trace should go instead.
 - **Context:** BloomDesktop BL-17175 (PR 8936), filing the e2e hang as BL-17296; Claude Opus 5.5 from Steve McConnel's machine during youtrack-create-issue.
 
-## 2026-12-02 — BloomLibrary2's install fails in a git worktree, and then every commit fails
-
-- **Cut:** BloomLibrary2's `postinstall` (`husky install && shx rm -rf .git/hooks && shx ln -s ../.husky .git/hooks`) fails in an Orca worktree, where `.git` is a file, not a folder (`ln: ENOENT ... .git/hooks`). pnpm then sees the install as unfinished, so `pnpm build`, `vp run build` and the lint-staged pre-commit hook each re-run the install and die the same way; no commit can be made. Workaround: `pnpm install --frozen-lockfile --ignore-scripts` (husky has already set `core.hooksPath=.husky`).
-- **Idea:** Drop the `.git/hooks` symlink from `postinstall` in BloomLibrary2 (husky's `core.hooksPath` already does the job), or make it skip when `.git` is not a directory.
-- **Context:** BloomLibrary2 PR #634 (branch sentry-release); Claude Opus 5.5 from Andrew Polk's machine during preflight.
-- seen again 2026-10-08: BL-17000-relogin worktree, PR BloomBooks/BloomLibrary2#625. The re-run comes from pnpm's verify-deps-before-run, and `husky install` also rewrites `.husky/.gitignore` each time. Another workaround: `export npm_config_verify_deps_before_run=false pnpm_config_verify_deps_before_run=false` (pnpm 11 needs both), and call `node_modules/.bin/*` directly.
-
-
 ## 2026-12-02 — Preflight's PR-link dedup check matches any PR link on the card
 
 - **Cut:** Phase 3 says to check `grep -i "github.com.*pull"` against the card's comments before posting `PR: <url>`. On BL-17169 an earlier comment mentioned a different PR (#8637) in passing, so the check said "already linked" and the new PR would never have been linked on the card. Posting it by hand then put the link on twice: a comment POST without `fields=` returns no `text`, so a `grep -c text` on the response looked like a failure and was retried.
