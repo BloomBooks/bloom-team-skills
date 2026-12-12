@@ -141,9 +141,11 @@ Write the JSON to a file, then post it:
 yt POST "/issues/<issue-id>/comments" fields=id @comment.json
 ```
 Judge a write by `yt`'s exit status: it exits 0 when the write landed, and prints the error and
-exits 1 when it did not. The reply holds only `id`, `$type` and the fields that `fields=` names
-(see §2), so it has no `text`: a check such as `grep text` on it reads a posted comment as a
-failure, and a retry posts it a second time. Never retry a write that exited 0.
+exits 1 when YouTrack refused it. The reply holds only `id`, `$type` and the fields that
+`fields=` names (see §2), so it has no `text`: a check such as `grep text` on it reads a posted
+comment as a failure, and a retry posts it a second time. Never retry a write that exited 0. An
+exit 1 for a timeout or a lost connection leaves the result unknown, since YouTrack may have
+saved the write before the reply was lost: read the card before you retry.
 
 Before posting, list existing comments and check you are not creating a duplicate. For a PR
 link, look for that PR's own URL, never for any PR link, since comments often mention other PRs
