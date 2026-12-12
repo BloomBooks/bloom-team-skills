@@ -407,7 +407,11 @@ if (isMain(import.meta.url)) {
     .catch(e => log("could not read the chat's title from Orca: " + e.message));
   const { origin, key } = serviceAddress();
   const remember = sid => {
-    try { if (sid) fs.writeFileSync(files.service, sid); else fs.rmSync(files.service, { force: true }); }
+    try {
+      if (!sid) return fs.rmSync(files.service, { force: true });
+      fs.mkdirSync(path.dirname(files.service), { recursive: true });
+      fs.writeFileSync(files.service, sid);
+    }
     catch (e) { log("could not write the file that holds the dashboard service's id for the form: " + e.message); }
   };
   const client = serviceClient({ origin, key, log, remember, decider: { name: o.name, topic: o.topic || "", cwd: process.cwd(), chat } });
