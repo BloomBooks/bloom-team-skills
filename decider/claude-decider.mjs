@@ -41,7 +41,7 @@ import crypto from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import * as forms from "./build-form.mjs";
-import { describeWatcherLog, serviceAddress, watcherFiles, TICK_MS } from "./watcher.mjs";
+import { describeWatcherLog, processRunning, serviceAddress, watcherFiles, TICK_MS } from "./watcher.mjs";
 import { FORM_ID } from "./decider-format.mjs";
 import { escapeHtml } from "./decider-view.mjs";
 import { isMain } from "../is-main.mjs";
@@ -123,11 +123,10 @@ export function showInChat({ form, name, topic, scratchDir, platform = process.p
  * Tells the watcher of the form `id` that the session settled the form: writes the form's settled
  * file and waits for a watcher to take it away, which a watcher does at its next tick. A file that
  * is still there after one and a half ticks has no watcher to take it: it is removed, and that is
- * not an error, but then the watcher's log says how it stopped, and, unless it delivered the
- * answers, that answers sent from the page reached nobody and are to be copied again with the
- * form's Copy answers button. Returns what to print.
+ * not an error, but then the watcher's log says why, and what to do about the answers
+ * (describeWatcherLog). Returns what to print.
  */
-export async function settle(id, { tmp = os.tmpdir(), pause = ms => new Promise(r => setTimeout(r, ms)), waitMs = TICK_MS * 1.5 } = {}) {
+export async function settle(id, { tmp = os.tmpdir(), pause = ms => new Promise(r => setTimeout(r, ms)), waitMs = TICK_MS * 1.5, isRunning = processRunning } = {}) {
   const { settled, log } = watcherFiles(id, tmp);
   fs.mkdirSync(path.dirname(settled), { recursive: true });
   fs.writeFileSync(settled, String(Date.now()));
@@ -136,9 +135,8 @@ export async function settle(id, { tmp = os.tmpdir(), pause = ms => new Promise(
     if (!fs.existsSync(settled)) return `DECIDER_SETTLED ${id}: its watcher stopped listening`;
   }
   fs.rmSync(settled, { force: true });
-  const { delivered, how } = describeWatcherLog(fs.existsSync(log) ? fs.readFileSync(log, "utf8") : null);
-  return `DECIDER_SETTLED ${id}: nothing was listening for this form, because ${how}.` + (delivered ? ""
-    : "\nIf the developer pressed Send on the form, its answers reached nobody: ask them to press Copy answers on the form and paste the answers into this chat.");
+  const { how, then } = describeWatcherLog(fs.existsSync(log) ? fs.readFileSync(log, "utf8") : null, isRunning);
+  return `DECIDER_SETTLED ${id}: no watcher answered for this form, because ${how}.` + (then && "\n" + then);
 }
 
 /** Starts watcher.mjs detached from this process and from the session's command, with its environment. */

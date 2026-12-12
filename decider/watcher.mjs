@@ -87,28 +87,39 @@ export function logDeath(proc, log, exit = code => proc.exit(code)) {
   proc.on("exit", code => log(EXITED + code));
 }
 
+/** Whether a process with the id `pid` is running on this machine. */
+export function processRunning(pid) {
+  try { process.kill(pid, 0); return true; }
+  catch (e) { return e.code === "EPERM"; }
+}
+
 /**
- * What the watcher's log says about how it stopped, for a session that found nothing listening for
- * its form: `delivered`, whether it sent the answers to the chat, and `how`, a sentence about its
- * end. `logText` is the log's text, or null when there is no log.
+ * What the session is told about a watcher that did not take its form's settled file in time,
+ * from the watcher's log (`logText`, or null when there is none): `how`, a sentence about the
+ * watcher, and `then`, what to do about the answers, or "" when the watcher delivered them.
  */
-export function describeWatcherLog(logText) {
+export function describeWatcherLog(logText, isRunning = processRunning) {
   const lines = (logText ?? "").split(/\r?\n/).filter(Boolean).map(l => {
-    const m = /^(\S+) \[\d+\] (.*)$/.exec(l);
-    return m ? { at: m[1], text: m[2] } : { at: "an unknown time", text: l };
+    const m = /^(\S+) \[(\d+)\] (.*)$/.exec(l);
+    return m ? { at: m[1], pid: Number(m[2]), text: m[3] } : { at: "an unknown time", pid: null, text: l };
   });
-  const delivered = lines.some(l => l.text.startsWith("delivered the answers to the chat"));
   const last = lines.at(-1);
-  if (!last) return { delivered, how: "its watcher left no log, so it never started" };
   const isEnd = l => /^(ended: |crashed on |stopped by )/.test(l.text);
-  const exited = last.text.startsWith(EXITED);
+  const exited = last?.text.startsWith(EXITED);
+  if (last?.pid && !exited && !isEnd(last) && isRunning(last.pid)) {
+    return { how: `its watcher (process ${last.pid}) still runs but did not look in time, as when it waits for Orca to take the answers`,
+      then: "Wait a minute for the answers to arrive in this chat; if none do, run this command again." };
+  }
+  const then = lines.some(l => l.text.startsWith("delivered the answers to the chat")) ? ""
+    : "If the developer pressed Send on the form, its answers reached nobody: ask them to press Copy answers on the form and paste the answers into this chat.";
+  if (!last) return { how: "its watcher left no log, so it never started", then };
   if (!exited && !isEnd(last)) {
-    return { delivered, how: `its watcher was killed from outside without a word (by Task Manager, or by Windows ending the process tree that it ran in); its log's last line, at ${last.at}: "${last.text}"` };
+    return { how: `its watcher was killed from outside without a word (by Task Manager, or by Windows ending the process tree that it ran in); its log's last line, at ${last.at}: "${last.text}"`, then };
   }
   // An exit that came with no end line of its own (the watcher could not run) is explained by
   // the line before it.
   const end = lines.findLast(isEnd) || (exited && lines.at(-2)) || last;
-  return { delivered, how: `its watcher had ended at ${end.at}: "${end.text}"` };
+  return { how: `its watcher had ended at ${end.at}: "${end.text}"`, then };
 }
 
 /** Whether the session settled the form: the file `settledFile` is there. It takes the file away. */
