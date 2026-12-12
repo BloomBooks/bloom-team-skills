@@ -26,13 +26,11 @@ it and republish to the *same* path so the card's link stays valid.
   directory, not in the clone, and the file appears to be missing when it is not. Reach it via this
   file's real path (`readlink -f`), or read it from
   https://github.com/BloomBooks/bloom-team-skills/blob/main/dev-process-artifacts.md. Name it
-  `deciders/<sourceRepo>-<branch>.html`, lower-cased in full, repo name included
-  (`deciders/bloomdesktop-bl-16741-rotate-image.html`, never `BloomDesktop-BL-…`): Git keeps two
-  names that differ only in case as two files, but a Windows checkout can hold only one of them,
-  so the other shows as modified forever. The URL is stable per branch, so a re-run overwrites
-  the same page and the PR description's link stays valid (use that stable URL, not a
-  commit-pinned one). The Pages deploy takes ~1 min, so on a re-run the previous version can serve
-  briefly — confirm the URL returns 200 (and shows the new report) before you link or open it.
+  `deciders/<sourceRepo>-<branch>.html`, lower-cased in full, as the Naming section of
+  `dev-process-artifacts.md` says (it also says what to do when the branch's page already exists
+  under another case). The URL is stable per branch, so a re-run overwrites the same page and the
+  PR description's link stays valid (use that stable URL, not a commit-pinned one). The Pages
+  deploy takes ~1 min, so on a re-run the previous version can serve briefly — confirm the URL returns 200 (and shows the new report) before you link or open it.
 - **Fallback: the Anthropic Artifact tool**, only when the push to `dev-process-artifacts` fails.
   Its link is **subscriber-only** (private, no public toggle), so leave it out of the PR
   description and say in the chat summary that the report could not be published publicly.

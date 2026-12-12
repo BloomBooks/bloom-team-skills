@@ -222,18 +222,20 @@ lowest-stakes step.
 ## Correcting the published preflight report's PR-state chip
 
 Both skills end with the PR out of draft, so both correct this chip. Preflight's report page
-lives at a stable public URL (`deciders/<sourceRepo>-<branch>.html`, lower-cased in full, in
+lives at a stable public URL (`deciders/<sourceRepo>-<branch>.html` in
 `BloomBooks/dev-process-artifacts`) and is linked from the PR description, so people keep
 opening it later — and its header chip still says "Draft PR". Patch that one chip in place; do
 not re-render the report (its decisions, gate results, and reviewer outcomes must stay exactly
-as preflight left them). `<state>` is `ready` or `merged`, as the skill says.
+as preflight left them). `<state>` is `ready` or `merged`, as the skill says. The report's file
+name is lower-cased, except for a report published before that rule, so the script finds it
+under any case (see the Naming section of `dev-process-artifacts.md`).
 
 ```bash
 DPA=<any working dir>/dev-process-artifacts
 git clone --depth 1 https://github.com/BloomBooks/dev-process-artifacts "$DPA" 2>/dev/null \
   || git -C "$DPA" pull --ff-only
-F="$DPA/deciders/<sourceRepo>-<branch>.html"
-node <bloom-team-skills clone>/patch-report-chip.mjs "$F" <state>
+F=$(git -C "$DPA" ls-files deciders | grep -ix "deciders/<sourceRepo>-<branch>.html")
+node <bloom-team-skills clone>/patch-report-chip.mjs "$DPA/$F" <state>
 git -C "$DPA" commit -am "PR <n> (<sourceRepo> <branch>) is <ready for review|merged>" && git -C "$DPA" push
 ```
 
@@ -243,8 +245,8 @@ the new text (the Pages deploy takes ~1 min — see `dev-process-artifacts.md` b
 Cases where there is nothing to patch — note each in the report and move on, never guess at
 unmarked HTML:
 
-- **No such file** (the push to `dev-process-artifacts` failed and preflight published a
-  private Anthropic Artifact instead, or no report was ever published) → nothing to do. The one
+- **No such file**, so `grep` printed nothing (the push to `dev-process-artifacts` failed and
+  preflight published a private Anthropic Artifact instead, or no report was ever published) → nothing to do. The one
   exception: if that private artifact came from *this* session and you still have its local
   file, correct the chip there and redeploy to the same `url`.
 - **`NO MARKERS`** (published before this convention) → say in the report that the published
