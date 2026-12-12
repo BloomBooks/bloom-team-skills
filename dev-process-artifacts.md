@@ -104,9 +104,11 @@ part nobody agrees on: two preflight runs minutes apart wrote both `BloomDesktop
 file and the repo can no longer be checked out cleanly.
 
 A page published before this rule keeps the name it has. Before you write a page, look for it
-under any case: `git -C "$DPA" ls-files deciders pr-screenshots | grep -ix "<lower-cased path>"`.
-When that prints a path in another case, write to that path, so that the links to it stay valid
-and no case-variant sibling appears beside it.
+under any case: `git -C "$DPA" ls-files ":(icase,literal)<lower-cased path>"`. (`literal` keeps
+every character of the name literal, so a `.` in a branch name matches only a `.`. Don't use
+`grep -ix`, which reads a `.` as any character, or `grep -Fix`, which crashes Git for Windows'
+grep.) When that prints a path in another case, write to that path, so that the links to it stay
+valid and no case-variant sibling appears beside it.
 
 **If a case-variant sibling of your target path already exists, do not try to fix it with a
 working tree.** A fresh `--depth 1` clone comes out dirty on the losing path on Windows and

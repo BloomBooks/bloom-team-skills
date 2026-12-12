@@ -234,7 +234,7 @@ under any case (see the Naming section of `dev-process-artifacts.md`).
 DPA=<any working dir>/dev-process-artifacts
 git clone --depth 1 https://github.com/BloomBooks/dev-process-artifacts "$DPA" 2>/dev/null \
   || git -C "$DPA" pull --ff-only
-F=$(git -C "$DPA" ls-files deciders | grep -ix "deciders/<sourceRepo>-<branch>.html")
+F=$(git -C "$DPA" ls-files ":(icase,literal)deciders/<sourceRepo>-<branch>.html")
 node <bloom-team-skills clone>/patch-report-chip.mjs "$DPA/$F" <state>
 git -C "$DPA" commit -am "PR <n> (<sourceRepo> <branch>) is <ready for review|merged>" && git -C "$DPA" push
 ```
@@ -245,10 +245,10 @@ the new text (the Pages deploy takes ~1 min — see `dev-process-artifacts.md` b
 Cases where there is nothing to patch — note each in the report and move on, never guess at
 unmarked HTML:
 
-- **No such file**, so `grep` printed nothing (the push to `dev-process-artifacts` failed and
-  preflight published a private Anthropic Artifact instead, or no report was ever published) → nothing to do. The one
-  exception: if that private artifact came from *this* session and you still have its local
-  file, correct the chip there and redeploy to the same `url`.
+- **No such file**, so `ls-files` printed nothing (the push to `dev-process-artifacts` failed and
+  preflight published a private Anthropic Artifact instead, or no report was ever published) →
+  nothing to do. The one exception: if that private artifact came from *this* session and you
+  still have its local file, correct the chip there and redeploy to the same `url`.
 - **`NO MARKERS`** (published before this convention) → say in the report that the published
   report still shows "Draft PR" and that re-running `preflight` would refresh it. Do not
   attempt a blind text substitution on the page.
