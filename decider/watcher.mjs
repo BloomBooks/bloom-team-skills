@@ -31,7 +31,8 @@
 // another way (exit 0), when the send failed (exit 1, with the answers block left on the
 // clipboard), and otherwise with exit 3: when its Orca session is gone, after --max-hours (72 by
 // default), or when clipboard.ps1 stops. Its log (--log) records what it did and why it ended, and
-// never any clipboard text.
+// never any clipboard text; logDeath adds crashes, signals and the exit code, and describeWatcherLog
+// reads the log for `claude-decider.mjs --settled`.
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -65,6 +66,49 @@ const deciderTemp = (tmp = os.tmpdir()) => path.join(tmp, "bloom-decider");
 export function watcherFiles(id, tmp = os.tmpdir()) {
   const base = path.join(deciderTemp(tmp), "watcher-" + id);
   return { log: base + ".log", settled: base + ".settled" };
+}
+
+/** How the last line starts that the watcher's process writes to its log as it exits through Node. */
+const EXITED = "the process exited with code ";
+
+/**
+ * Makes the watcher's process log why it dies, whatever the cause: an uncaught error or rejection
+ * (exit 1), a signal such as SIGHUP when Windows closes its console (exit 3), and, last, its exit
+ * code. A process killed from outside (TerminateProcess) runs none of these, so its log ends on
+ * some other line.
+ */
+export function logDeath(proc, log, exit = code => proc.exit(code)) {
+  const crash = what => e => { log(`crashed on ${what}: ${e?.stack || e}`); exit(1); };
+  proc.on("uncaughtException", crash("an uncaught error"));
+  proc.on("unhandledRejection", crash("an unhandled rejection"));
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"]) {
+    proc.on(signal, () => { log(`stopped by ${signal}`); exit(3); });
+  }
+  proc.on("exit", code => log(EXITED + code));
+}
+
+/**
+ * What the watcher's log says about how it stopped, for a session that found nothing listening for
+ * its form: `delivered`, whether it sent the answers to the chat, and `how`, a sentence about its
+ * end. `logText` is the log's text, or null when there is no log.
+ */
+export function describeWatcherLog(logText) {
+  const lines = (logText ?? "").split(/\r?\n/).filter(Boolean).map(l => {
+    const m = /^(\S+) \[\d+\] (.*)$/.exec(l);
+    return m ? { at: m[1], text: m[2] } : { at: "an unknown time", text: l };
+  });
+  const delivered = lines.some(l => l.text.startsWith("delivered the answers to the chat"));
+  const last = lines.at(-1);
+  if (!last) return { delivered, how: "its watcher left no log, so it never started" };
+  const isEnd = l => /^(ended: |crashed on |stopped by )/.test(l.text);
+  const exited = last.text.startsWith(EXITED);
+  if (!exited && !isEnd(last)) {
+    return { delivered, how: `its watcher was killed from outside without a word (by Task Manager, or by Windows ending the process tree that it ran in); its log's last line, at ${last.at}: "${last.text}"` };
+  }
+  // An exit that came with no end line of its own (the watcher could not run) is explained by
+  // the line before it.
+  const end = lines.findLast(isEnd) || (exited && lines.at(-2)) || last;
+  return { delivered, how: `its watcher had ended at ${end.at}: "${end.text}"` };
 }
 
 /** Whether the session settled the form: the file `settledFile` is there. It takes the file away. */
@@ -338,6 +382,7 @@ if (isMain(import.meta.url)) {
   }
   fs.mkdirSync(path.dirname(o.log), { recursive: true });
   const log = line => { try { fs.appendFileSync(o.log, `${new Date().toISOString()} [${process.pid}] ${line}\n`); } catch {} };
+  logDeath(process, log);
   const orcaSession = process.env.ORCA_AGENT_SESSION_ID;
   if (process.platform !== "win32" || !orcaSession || !process.env.ORCA_AGENT_SESSION_SPAWN_TOKEN) {
     log("cannot run: it needs Windows and the Orca session's environment (ORCA_AGENT_SESSION_ID, ORCA_AGENT_SESSION_SPAWN_TOKEN)");

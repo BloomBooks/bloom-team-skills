@@ -8,12 +8,6 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
 - **Idea:** Have the watcher log the status of its `/done` call and retry a non-200; have `--settled <id>` also end the dashboard's form for that watcher.
 - **Context:** BloomDesktop BL-17430, PR 9165; Claude Opus 5.5 following a prompt from John Thomson.
 
-## 2026-12-09 — A decider watcher died silently, so the answers never reached the chat
-
-- **Cut:** The watcher for decider form 336ec39e (preflight-9129) logged "the dashboard service does not answer (fetch failed); carrying on without it" at 21:09 UTC and then nothing more. Its process was gone by the time John pressed Send. The answers sat on the clipboard and never reached the session, and John had to ask where they went. `--settled` then said only "nothing was listening". The session's conversation had been compacted in between, which may or may not be related.
-- **Idea:** Have the watcher log why it exits, whatever the cause, and keep running when the dashboard service drops. Have `--settled` (or the decider page itself) notice a dead watcher and say "your answers are on the clipboard; paste them into the chat".
-- **Context:** BloomDesktop BL-17392, PR 9129; Claude Opus 5.5 from John Thomson's machine during preflight.
-
 ## 2026-12-07 — The preflight report lists decisions with no way to answer them
 
 - **Cut:** John opened the preflight report for PR 9082 and found its open decisions without controls, as `references/report-artifact.md` says it should be ("The page has nothing to fill in"). The decider form that preflight then ran was outside an Orca chat, so it opened as a separate browser page and printed nothing to the session; John answered in the chat instead.

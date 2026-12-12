@@ -14,6 +14,8 @@
 //
 // tells the watcher of the form <id> that the session has the answers some other way (typed or
 // pasted in the chat), or replaced the form with a newer one, so that it stops (see watcher.mjs).
+// When no watcher was listening, it says from the watcher's log how the watcher stopped, and that
+// answers sent from the page since then are on the developer's clipboard.
 //
 // Anywhere else, the page goes to the dashboard service on this machine when one runs
 // (orca-bloom-dashboard-plugin/server): the service serves it, lists it on the dashboard with the
@@ -38,7 +40,7 @@ import crypto from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import * as forms from "./build-form.mjs";
-import { serviceAddress, watcherFiles, TICK_MS } from "./watcher.mjs";
+import { describeWatcherLog, serviceAddress, watcherFiles, TICK_MS } from "./watcher.mjs";
 import { FORM_ID } from "./decider-format.mjs";
 import { escapeHtml } from "./decider-view.mjs";
 import { isMain } from "../is-main.mjs";
@@ -120,10 +122,11 @@ export function showInChat({ form, name, topic, scratchDir, platform = process.p
  * Tells the watcher of the form `id` that the session settled the form: writes the form's settled
  * file and waits for a watcher to take it away, which a watcher does at its next tick. A file that
  * is still there after one and a half ticks has no watcher to take it: it is removed, and that is
- * not an error. Returns the line to print.
+ * not an error, but then the watcher's log says how it stopped, and, unless it delivered the
+ * answers, that answers sent from the page are on the developer's clipboard. Returns what to print.
  */
 export async function settle(id, { tmp = os.tmpdir(), pause = ms => new Promise(r => setTimeout(r, ms)), waitMs = TICK_MS * 1.5 } = {}) {
-  const { settled } = watcherFiles(id, tmp);
+  const { settled, log } = watcherFiles(id, tmp);
   fs.mkdirSync(path.dirname(settled), { recursive: true });
   fs.writeFileSync(settled, String(Date.now()));
   for (let waited = 0; waited < waitMs; waited += 250) {
@@ -131,7 +134,9 @@ export async function settle(id, { tmp = os.tmpdir(), pause = ms => new Promise(
     if (!fs.existsSync(settled)) return `DECIDER_SETTLED ${id}: its watcher stopped listening`;
   }
   fs.rmSync(settled, { force: true });
-  return `DECIDER_SETTLED ${id}: nothing was listening for this form`;
+  const { delivered, how } = describeWatcherLog(fs.existsSync(log) ? fs.readFileSync(log, "utf8") : null);
+  return `DECIDER_SETTLED ${id}: nothing was listening for this form, because ${how}.` + (delivered ? ""
+    : "\nIf the developer pressed Send on the form, its answers block is on their clipboard and reached nobody: ask them to paste it into this chat.");
 }
 
 /** Starts watcher.mjs detached from this process and from the session's command, with its environment. */

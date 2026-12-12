@@ -65,10 +65,56 @@ test("settling a form that no watcher takes within one and a half ticks says not
   try {
     let waited = 0;
     const said = await settle("form-c3", { tmp, pause: async ms => { waited += ms; } });
-    assert.equal(said, "DECIDER_SETTLED form-c3: nothing was listening for this form");
+    assert.equal(said, "DECIDER_SETTLED form-c3: nothing was listening for this form, because its watcher left no log, so it never started.\n" +
+      "If the developer pressed Send on the form, its answers block is on their clipboard and reached nobody: ask them to paste it into this chat.");
     assert.equal(waited, TICK_MS * 1.5);
     assert.equal(fs.existsSync(watcherFiles("form-c3", tmp).settled), false);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+// Settles form `id` with no watcher listening, after writing `lines` to its watcher's log as the
+// watcher writes them.
+async function settleAfterLog(id, lines) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "settle-test-"));
+  try {
+    const { log } = watcherFiles(id, tmp);
+    fs.mkdirSync(path.dirname(log), { recursive: true });
+    fs.writeFileSync(log, lines.map((l, i) => `2026-12-09T21:0${i}:00.000Z [4242] ${l}\n`).join(""));
+    return await settle(id, { tmp, pause: async () => {} });
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+}
+
+test("settling a form whose watcher was killed without a word says so, gives its last log line, and points to the clipboard", async () => {
+  const said = await settleAfterLog("form-d4", [
+    'started for the form form-d4 ("preflight-9129")',
+    "clipboard.ps1 is watching the clipboard",
+    "the dashboard service does not answer (fetch failed); carrying on without it, and trying again every minute",
+  ]);
+  assert.match(said, /^DECIDER_SETTLED form-d4: nothing was listening for this form, because its watcher was killed from outside without a word .*at 2026-12-09T21:02:00\.000Z: "the dashboard service does not answer \(fetch failed\)/);
+  assert.match(said, /\nIf the developer pressed Send on the form, its answers block is on their clipboard and reached nobody: ask them to paste it into this chat\.$/);
+});
+
+for (const [how, reason, lines] of [
+  ["crashed", "the crash", ['started for the form form-e5 ("plan")', "crashed on an uncaught error: TypeError: boom", "the process exited with code 1"]],
+  ["gave up", "its reason", ['started for the form form-e5 ("plan")', "ended: its Orca session is gone (exit 3)", "the process exited with code 3"]],
+  ["could not run", "the reason it logged before it exited", ["cannot run: it needs Windows and the Orca session's environment", "the process exited with code 2"]],
+]) {
+  test(`settling a form whose watcher ${how} gives ${reason}, and points to the clipboard`, async () => {
+    const said = await settleAfterLog("form-e5", lines);
+    const end = lines.at(-2);
+    assert.equal(said, `DECIDER_SETTLED form-e5: nothing was listening for this form, because its watcher had ended at 2026-12-09T21:0${lines.length - 2}:00.000Z: "${end}".\n` +
+      "If the developer pressed Send on the form, its answers block is on their clipboard and reached nobody: ask them to paste it into this chat.");
+  });
+}
+
+test("settling a form whose watcher already delivered the answers says only how it ended", async () => {
+  const said = await settleAfterLog("form-g7", [
+    'started for the form form-g7 ("plan")',
+    "delivered the answers to the chat (Orca message m1)",
+    "ended: the answers were delivered (exit 0)",
+    "the process exited with code 0",
+  ]);
+  assert.equal(said, 'DECIDER_SETTLED form-g7: nothing was listening for this form, because its watcher had ended at 2026-12-09T21:02:00.000Z: "ended: the answers were delivered (exit 0)".');
 });
 
 test("a form's own id, of any length, names the page and the watcher's log as it is", () => {

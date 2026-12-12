@@ -10,7 +10,9 @@ import readline from "node:readline";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { watch, serviceClient, parseArgs, eventQueue, sessionThere, clipboardReaderArgs, watcherFiles, takeSettled } from "./watcher.mjs";
+import { EventEmitter } from "node:events";
+import { pathToFileURL } from "node:url";
+import { watch, serviceClient, parseArgs, eventQueue, sessionThere, clipboardReaderArgs, watcherFiles, takeSettled, logDeath } from "./watcher.mjs";
 import { blockStart, BLOCK_END } from "./decider-format.mjs";
 
 const MIN = 60_000, HOUR = 60 * MIN;
@@ -287,6 +289,52 @@ test("parseArgs takes the watcher's arguments and refuses what is missing", () =
   assert.match(parseArgs(["--name", "plan", "--log", "x"]), /--id/);
   assert.match(parseArgs(["--id", "Bad id", "--name", "plan", "--log", "x"]), /--id/);
   assert.match(parseArgs(["--id", "a", "--name", "plan"]), /--log/);
+});
+
+test("a signal that stops the watcher's process is logged, and it exits with code 3", () => {
+  const proc = new EventEmitter(), log = [], exits = [];
+  logDeath(proc, l => log.push(l), code => { exits.push(code); proc.emit("exit", code); });
+  proc.emit("SIGHUP");
+  assert.deepEqual(log, ["stopped by SIGHUP", "the process exited with code 3"]);
+  assert.deepEqual(exits, [3]);
+});
+
+// Runs `body` in a real Node process whose log is a file, as watcher.mjs's own process logs, and
+// returns the process's exit code and the log's lines without their time and pid.
+function dieInChild(body) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "watcher-death-"));
+  try {
+    const logFile = path.join(dir, "watcher.log");
+    const url = pathToFileURL(path.join(import.meta.dirname, "watcher.mjs")).href;
+    const code = `import fs from "node:fs"; import { logDeath } from ${JSON.stringify(url)};
+      const log = line => fs.appendFileSync(${JSON.stringify(logFile)}, "2026-12-09T21:00:00.000Z [1] " + line + "\\n");
+      logDeath(process, log); log("started"); ${body}`;
+    let status = 0;
+    try { execFileSync(process.execPath, ["--input-type=module", "-e", code], { stdio: "ignore" }); }
+    catch (e) { status = e.status; }
+    return { status, lines: fs.readFileSync(logFile, "utf8").trim().split("\n").map(l => l.replace(/^\S+ \[\d+\] /, "")) };
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
+test("an uncaught error in the watcher's process is logged with its stack before the process exits with code 1", () => {
+  const r = dieInChild(`setTimeout(() => { throw new TypeError("boom"); }, 10);`);
+  assert.equal(r.status, 1);
+  assert.equal(r.lines[0], "started");
+  assert.match(r.lines[1], /^crashed on an uncaught error: TypeError: boom/);
+  assert.equal(r.lines.at(-1), "the process exited with code 1");
+});
+
+test("an unhandled rejection in the watcher's process is logged before the process exits with code 1", () => {
+  const r = dieInChild(`Promise.reject(new Error("no answer"));`);
+  assert.equal(r.status, 1);
+  assert.match(r.lines[1], /^crashed on an unhandled rejection: Error: no answer/);
+  assert.equal(r.lines.at(-1), "the process exited with code 1");
+});
+
+test("a watcher's process that exits by itself ends its log with its exit code", () => {
+  const r = dieInChild(`process.exit(3);`);
+  assert.equal(r.status, 3);
+  assert.deepEqual(r.lines, ["started", "the process exited with code 3"]);
 });
 
 const trial = process.platform === "win32" && process.env.DECIDER_CLIPBOARD_TRIAL === "1";
