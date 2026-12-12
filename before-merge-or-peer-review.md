@@ -160,8 +160,9 @@ Use the project's **tracker skill** — whichever one its `AGENTS.md`/`CLAUDE.md
 operations every tracker skill provides). Moving the card afterwards is each skill's own step.
 
 1. Find this branch's ticket id. No id → skip this step and the skill's card move, and note it.
-2. List the card's comments and check a PR link isn't already there
-   (`grep -i "github.com.*pull"`) — avoid duplicates.
+2. List the card's comments and check that **this PR's own URL** isn't already there
+   (`grep -iE "github\.com/<owner>/<repo>/pull/<n>([^0-9]|$)"`), so as not to post a duplicate.
+   A link to any other PR does not count: comments often mention other PRs in passing.
 3. If none, post a comment: `PR: <PR URL>`.
 4. **Make the whole card accurate about the PR.** A reviewer or tester starts from the card, so
    read its description and every comment, and the PR's own description, against what the PR is

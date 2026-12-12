@@ -32,12 +32,6 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
 - **Idea:** Have youtrack-upload check each file's size first, upload the ones that fit and name the ones that don't; and say in `youtrack-api` what the limit is and where a big trace should go instead.
 - **Context:** BloomDesktop BL-17175 (PR 8936), filing the e2e hang as BL-17296; Claude Opus 5.5 from Steve McConnel's machine during youtrack-create-issue.
 
-## 2026-12-02 — Preflight's PR-link dedup check matches any PR link on the card
-
-- **Cut:** Phase 3 says to check `grep -i "github.com.*pull"` against the card's comments before posting `PR: <url>`. On BL-17169 an earlier comment mentioned a different PR (#8637) in passing, so the check said "already linked" and the new PR would never have been linked on the card. Posting it by hand then put the link on twice: a comment POST without `fields=` returns no `text`, so a `grep -c text` on the response looked like a failure and was retried.
-- **Idea:** Have the check match the PR's own URL (`pull/<n>`), and note in `youtrack-api` that a comment POST should ask for `fields=id` so the response shows whether it worked.
-- **Context:** BloomDesktop BL-17169, PR #8927; Claude Opus 5.5 from Steve McConnel's machine during preflight.
-
 ## 2026-12-01 — The report-chip patch's `clone` + `commit -am` can commit case-collided files
 
 - **Cut:** `before-merge-or-peer-review.md`'s "Correcting the published preflight report's PR-state chip" clones `dev-process-artifacts` and runs `git commit -am`. On Windows the clone warns that `deciders/BloomDesktop-BL-16741-…` / `bloomdesktop-BL-16741-…` (and the BL-16822 pair) collided, and one of each pair shows as modified, so `-a` can commit one file's content over the other. This time the commit held only the report (checked afterwards), but nothing in the procedure guards it. `dev-process-artifacts.md` already says to use the contents API for exactly this case.
