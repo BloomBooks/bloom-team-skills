@@ -100,6 +100,8 @@ one PR, then split off the next from what is left:
   such changes.
 - BL-17178: the first version of PR 1's e2e spec passed on master too, so it guarded nothing.
   Run each PR's new e2e tests once against master's product code (a throwaway worktree with only
-  the test files copied in) and keep at least one that fails there.
+  the test files copied in, and its own `pnpm install --frozen-lockfile`: removing it deletes the
+  real packages of a `node_modules` shared into it, as `windows-agent-gotchas` says) and keep at least one
+  that fails there.
 - BL-17178: the card's test ideas for a human tester describe the whole feature, which a tester
   can reach only once the last PR merges. Earlier PRs' preflights leave that comment alone.
