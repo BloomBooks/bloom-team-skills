@@ -41,7 +41,7 @@ import path from "node:path";
 import readline from "node:readline";
 import { fileURLToPath } from "node:url";
 import { answersIn, blockStart, BLOCK_END, FORM_ID } from "./decider-format.mjs";
-import { orca } from "../orca-worktrees.mjs";
+import { orca, ORCA_TIMEOUT_MS } from "../orca-worktrees.mjs";
 import { isMain } from "../is-main.mjs";
 
 const HOUR = 3600e3;
@@ -94,22 +94,33 @@ export function processRunning(pid) {
 }
 
 /**
+ * The line that the watcher logs as it hands the answers to Orca. It does not look at the settled
+ * file again until Orca answers, which takes at most SENDING_MS: the orca call's own time limit,
+ * with a margin.
+ */
+export const SENDING = "sending the answers to the chat";
+const SENDING_MS = ORCA_TIMEOUT_MS + 30_000;
+
+/**
  * What the session is told about a watcher that did not take its form's settled file in time,
  * from the watcher's log (`logText`, or null when there is none): `how`, a sentence about the
  * watcher, and `then`, what to do about the answers, or "" when the watcher delivered them.
+ * A watcher counts as still sending only while its last line is SENDING, less than SENDING_MS old,
+ * and its process runs, so that another process that Windows gave the same id later is not taken
+ * for it.
  */
-export function describeWatcherLog(logText, isRunning = processRunning) {
+export function describeWatcherLog(logText, { isRunning = processRunning, now = Date.now } = {}) {
   const lines = (logText ?? "").split(/\r?\n/).filter(Boolean).map(l => {
     const m = /^(\S+) \[(\d+)\] (.*)$/.exec(l);
     return m ? { at: m[1], pid: Number(m[2]), text: m[3] } : { at: "an unknown time", pid: null, text: l };
   });
   const last = lines.at(-1);
+  if (last?.text === SENDING && now() - Date.parse(last.at) < SENDING_MS && isRunning(last.pid)) {
+    return { how: `its watcher (process ${last.pid}) is still sending the answers to the chat, which it began at ${last.at}`,
+      then: "Wait a few minutes for the answers to arrive in this chat; if none do, run this command again." };
+  }
   const isEnd = l => /^(ended: |crashed on |stopped by )/.test(l.text);
   const exited = last?.text.startsWith(EXITED);
-  if (last?.pid && !exited && !isEnd(last) && isRunning(last.pid)) {
-    return { how: `its watcher (process ${last.pid}) still runs but did not look in time, as when it waits for Orca to take the answers`,
-      then: "Wait a minute for the answers to arrive in this chat; if none do, run this command again." };
-  }
   const then = lines.some(l => l.text.startsWith("delivered the answers to the chat")) ? ""
     : "If the developer pressed Send on the form, its answers reached nobody: ask them to press Copy answers on the form and paste the answers into this chat.";
   if (!last) return { how: "its watcher left no log, so it never started", then };
@@ -182,6 +193,7 @@ export async function watch({ id, name, events, send, reply, sessionAlive, settl
       const block = answersIn(e.text, id);
       if (!block) { log("the clipboard held no answers block of this form; still waiting"); await answer("ignore"); continue; }
       let messageId;
+      log(SENDING);
       try { messageId = await send(block); }
       catch (err) {
         log("could not send the answers to the chat: " + err.message);

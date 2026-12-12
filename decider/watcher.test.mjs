@@ -12,7 +12,7 @@ import os from "node:os";
 import path from "node:path";
 import { EventEmitter } from "node:events";
 import { pathToFileURL } from "node:url";
-import { watch, serviceClient, parseArgs, eventQueue, sessionThere, clipboardReaderArgs, watcherFiles, takeSettled, logDeath } from "./watcher.mjs";
+import { watch, serviceClient, parseArgs, eventQueue, sessionThere, clipboardReaderArgs, watcherFiles, takeSettled, logDeath, SENDING } from "./watcher.mjs";
 import { blockStart, BLOCK_END } from "./decider-format.mjs";
 
 const MIN = 60_000, HOUR = 60 * MIN;
@@ -51,6 +51,13 @@ test("clipboard.ps1 is told to restore the clipboard only after the send worked"
   const order = [];
   await run([{ e: { text: block("plan-5d2e") } }], { send: async () => { order.push("send"); return "m"; }, reply: async w => { order.push(w); } });
   assert.deepEqual(order, ["send", "restore"]);
+});
+
+test("while the answers are being sent, the log's last line is the one that --settled reads as a watcher still sending", async () => {
+  const log = [];
+  let lastWhileSending;
+  await run([{ e: { text: block("plan-5d2e") } }], { log: l => log.push(l), send: async () => { lastWhileSending = log.at(-1); return "m"; } });
+  assert.equal(lastWhileSending, SENDING);
 });
 
 test("a failed send tells clipboard.ps1 to keep the answers block on the clipboard, and exits non-zero", async () => {

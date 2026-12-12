@@ -126,16 +126,16 @@ export function showInChat({ form, name, topic, scratchDir, platform = process.p
  * not an error, but then the watcher's log says why, and what to do about the answers
  * (describeWatcherLog). Returns what to print.
  */
-export async function settle(id, { tmp = os.tmpdir(), pause = ms => new Promise(r => setTimeout(r, ms)), waitMs = TICK_MS * 1.5, isRunning = processRunning } = {}) {
+export async function settle(id, { tmp = os.tmpdir(), pause = ms => new Promise(r => setTimeout(r, ms)), waitMs = TICK_MS * 1.5, isRunning = processRunning, now = Date.now } = {}) {
   const { settled, log } = watcherFiles(id, tmp);
   fs.mkdirSync(path.dirname(settled), { recursive: true });
-  fs.writeFileSync(settled, String(Date.now()));
+  fs.writeFileSync(settled, String(now()));
   for (let waited = 0; waited < waitMs; waited += 250) {
     await pause(250);
     if (!fs.existsSync(settled)) return `DECIDER_SETTLED ${id}: its watcher stopped listening`;
   }
   fs.rmSync(settled, { force: true });
-  const { how, then } = describeWatcherLog(fs.existsSync(log) ? fs.readFileSync(log, "utf8") : null, isRunning);
+  const { how, then } = describeWatcherLog(fs.existsSync(log) ? fs.readFileSync(log, "utf8") : null, { isRunning, now });
   return `DECIDER_SETTLED ${id}: no watcher answered for this form, because ${how}.` + (then && "\n" + then);
 }
 
