@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs, inChat, pageFileName, visualTitle, showInChat, servedPage, settle, spawnOrca, openUrl } from "./claude-decider.mjs";
-import { watcherFiles, takeSettled, TICK_MS } from "./watcher.mjs";
+import { watcherFiles, takeSettled, TICK_MS, END_TRIES } from "./watcher.mjs";
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "claude-decider-test-"));
 test.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
@@ -69,6 +69,48 @@ test("settling a form that no watcher takes within one and a half ticks says not
     assert.equal(waited, TICK_MS * 1.5);
     assert.equal(fs.existsSync(watcherFiles("form-c3", tmp).settled), false);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+});
+
+// Settles the form `id` with no watcher listening, after a watcher that is gone left the service's
+// record `sid`; `answer` answers each POST to the service.
+async function settleLeftRecord(id, sid, answer, key = "k") {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "settle-test-"));
+  const files = watcherFiles(id, tmp);
+  fs.mkdirSync(path.dirname(files.service), { recursive: true });
+  fs.writeFileSync(files.service, sid);
+  const posts = [];
+  const fetch = async (url, opts) => { posts.push(new URL(url).pathname + " " + opts.headers["x-bloom-key"]); return answer(posts.length); };
+  try {
+    const said = await settle(id, { tmp, pause: async () => {}, service: { origin: "http://127.0.0.1:1", key }, fetch });
+    return { said, posts, kept: fs.existsSync(files.service) };
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+}
+
+test("settling a form whose gone watcher left a record on the dashboard service ends that record", async () => {
+  const sid = "a".repeat(24);
+  const r = await settleLeftRecord("form-d4", sid, () => ({ status: 200 }));
+  assert.deepEqual(r.posts, [`/decider/${sid}/done k`]);
+  assert.equal(r.said, `DECIDER_SETTLED form-d4: nothing was listening for this form; ended the record (${sid}) that its watcher left on the dashboard service, so the dashboard no longer shows it`);
+  assert.equal(r.kept, false);
+});
+
+test("settling a form whose left record the service no longer has says so and forgets it", async () => {
+  const r = await settleLeftRecord("form-e5", "b".repeat(24), () => ({ status: 404 }));
+  assert.match(r.said, /the dashboard service no longer had the record/);
+  assert.equal(r.kept, false);
+});
+
+test("settling a form whose left record the service will not end says why and keeps the record's id for another try", async () => {
+  const r = await settleLeftRecord("form-f6", "c".repeat(24), () => ({ status: 500 }));
+  assert.equal(r.posts.length, END_TRIES);
+  assert.match(r.said, /could not end the record \(c+\) that its watcher left on the dashboard service: HTTP 500$/);
+  assert.equal(r.kept, true);
+});
+
+test("settling a form whose left record has no dashboard service to end it says so and sends nothing", async () => {
+  const r = await settleLeftRecord("form-g7", "d".repeat(24), () => ({ status: 200 }), null);
+  assert.deepEqual(r.posts, []);
+  assert.match(r.said, /no dashboard service runs on this machine$/);
 });
 
 test("a form's own id, of any length, names the page and the watcher's log as it is", () => {
