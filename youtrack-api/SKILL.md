@@ -140,17 +140,14 @@ Write the JSON to a file, then post it:
 # comment.json: {"text": "[Claude Opus 4.8 from Hatton's machine during preflight]\n\nyour comment text"}
 yt POST "/issues/<issue-id>/comments" fields=id @comment.json
 ```
-Check the reply for its `id`, never for `text`. YouTrack answers with only the fields that the
-call asks for, beside `id` and `$type`, so the reply to a POST has no `text` unless `fields=`
-names it. A check such as `grep text` on the reply therefore reads a comment that was posted as
-a failure, and a retry posts it a second time. A reply with an `id` means the comment is on the
-card.
+Judge a write by `yt`'s exit status: it exits 0 when the write landed, and prints the error and
+exits 1 when it did not. The reply holds only `id`, `$type` and the fields that `fields=` names
+(see §2), so it has no `text`: a check such as `grep text` on it reads a posted comment as a
+failure, and a retry posts it a second time. Never retry a write that exited 0.
 
 Before posting, list existing comments and check you are not creating a duplicate. For a PR
-link, look for **that PR's own URL**, not for any PR link: a card's comments often mention other
-PRs in passing, and a check such as `grep -i "github.com.*pull"` then reports this PR as already
-linked when it is not. Match the URL with its number ended, so that `pull/89` does not match
-`pull/8927`:
+link, look for that PR's own URL, never for any PR link, since comments often mention other PRs
+in passing. End the match at the number, so that `pull/89` does not match `pull/8927`:
 ```bash
 yt /issues/<issue-id>/comments fields=text | grep -iE "github\.com/<owner>/<repo>/pull/<n>([^0-9]|$)"
 ```
