@@ -12,7 +12,7 @@ import os from "node:os";
 import path from "node:path";
 import { EventEmitter } from "node:events";
 import { pathToFileURL } from "node:url";
-import { watch, serviceClient, parseArgs, eventQueue, sessionThere, clipboardReaderArgs, watcherFiles, takeSettled, logDeath, SENDING } from "./watcher.mjs";
+import { watch, serviceClient, parseArgs, eventQueue, sessionThere, clipboardReaderArgs, watcherFiles, takeSettled, logDeath, SENDING, END_TRIES } from "./watcher.mjs";
 import { blockStart, BLOCK_END } from "./decider-format.mjs";
 
 const MIN = 60_000, HOUR = 60 * MIN;
@@ -265,6 +265,79 @@ test("end during a registration waits for it and ends the record that it makes; 
   ended.start();
   await new Promise(r => setTimeout(r, 5));
   assert.deepEqual(later.seen, []);
+});
+
+// A client that has registered as `sid` and whose waits the service holds open, so that `end` is
+// the next thing it sends; `done` answers each POST /decider/<sid>/done in turn.
+async function registeredClient(sid, done) {
+  const log = [], remembered = [], pauses = [];
+  let dones = 0;
+  const { fetch, seen } = fakeFetch(async (m, p) => {
+    if (m === "POST" && p === "/decider") return [200, { ok: true, id: sid }];
+    if (p.endsWith("/wait")) return new Promise(() => {});
+    if (p.endsWith("/done")) return done(++dones);
+    return [404, {}];
+  });
+  const client = serviceClient({ origin: "http://127.0.0.1:1", key: "k", decider, fetch, log: l => log.push(l),
+    remember: s => remembered.push(s), pause: async ms => { pauses.push(ms); } });
+  client.start();
+  await new Promise(r => setTimeout(r, 5));
+  return { client, log, remembered, pauses, seen };
+}
+
+test("end logs that the service ended the record, and forgets the record's id", async () => {
+  const sid = "f".repeat(24);
+  const c = await registeredClient(sid, () => [200, { ok: true }]);
+  await c.client.end(true);
+  assert.deepEqual(c.remembered, [sid, null]);
+  assert.equal(c.log.at(-1), `told the dashboard service that the decider was answered; it ended its record ${sid}`);
+});
+
+test("end asks again when the service answers its done with an error, and stops at the first success", async () => {
+  const sid = "1".repeat(24);
+  const c = await registeredClient(sid, n => n === 1 ? [500, { ok: false }] : [200, { ok: true }]);
+  await c.client.end(false);
+  assert.equal(c.seen.filter(s => s.startsWith(`POST /decider/${sid}/done`)).length, 2);
+  assert.deepEqual(c.pauses, [2000]);
+  assert.deepEqual(c.remembered, [sid, null]);
+  assert.match(c.log.at(-1), /no longer waits; it ended its record/);
+});
+
+test("end asks again when the service does not answer its done", async () => {
+  const sid = "2".repeat(24);
+  const c = await registeredClient(sid, n => { if (n === 1) throw new Error("fetch failed"); return [200, { ok: true }]; });
+  await c.client.end(true);
+  assert.equal(c.seen.filter(s => s.includes("/done")).length, 2);
+  assert.deepEqual(c.remembered, [sid, null]);
+});
+
+test("end that the service never accepts gives up after END_TRIES, says so, and keeps the record's id for --settled", async () => {
+  const sid = "3".repeat(24);
+  const c = await registeredClient(sid, () => [500, { ok: false }]);
+  await c.client.end(true);
+  assert.equal(c.seen.filter(s => s.includes("/done")).length, END_TRIES);
+  assert.deepEqual(c.remembered, [sid]);
+  assert.equal(c.log.at(-1), `could not end the dashboard service's record ${sid} (HTTP 500), so the dashboard may still show this decider as needing a decision; claude-decider.mjs --settled ends it`);
+});
+
+test("end does not ask again when the connection is refused, since no service runs then", async () => {
+  const sid = "5".repeat(24);
+  const refused = () => { throw Object.assign(new Error("fetch failed"), { cause: { code: "ECONNREFUSED" } }); };
+  const c = await registeredClient(sid, refused);
+  await c.client.end(true);
+  assert.equal(c.seen.filter(s => s.includes("/done")).length, 1);
+  assert.deepEqual(c.pauses, []);
+  assert.deepEqual(c.remembered, [sid]);
+  assert.match(c.log.at(-1), /could not end the dashboard service's record 5+ \(fetch failed\)/);
+});
+
+test("end that finds the service has no such record says so, does not ask again, and forgets the id", async () => {
+  const sid = "4".repeat(24);
+  const c = await registeredClient(sid, () => [404, { ok: false }]);
+  await c.client.end(true);
+  assert.equal(c.seen.filter(s => s.includes("/done")).length, 1);
+  assert.deepEqual(c.remembered, [sid, null]);
+  assert.match(c.log.at(-1), /had no record 4+ \(HTTP 404\)/);
 });
 
 test("with no service key, the client sends nothing", async () => {

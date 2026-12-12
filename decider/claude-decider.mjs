@@ -41,7 +41,7 @@ import crypto from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import * as forms from "./build-form.mjs";
-import { describeWatcherLog, processRunning, serviceAddress, watcherFiles, TICK_MS } from "./watcher.mjs";
+import { describeWatcherLog, processRunning, serviceAddress, serviceHeaders, watcherFiles, endServiceRecord, recordGone, TICK_MS } from "./watcher.mjs";
 import { FORM_ID } from "./decider-format.mjs";
 import { escapeHtml } from "./decider-view.mjs";
 import { isMain } from "../is-main.mjs";
@@ -124,10 +124,12 @@ export function showInChat({ form, name, topic, scratchDir, platform = process.p
  * file and waits for a watcher to take it away, which a watcher does at its next tick. A file that
  * is still there after one and a half ticks has no watcher to take it: it is removed, and that is
  * not an error, but then the watcher's log says why, and what to do about the answers
- * (describeWatcherLog). Returns what to print.
+ * (describeWatcherLog). A watcher that is gone may have left the dashboard service's record of
+ * the form behind (watcherFiles, `service`), which keeps the card's row at "Needs your decision";
+ * then this asks the service to end that record. Returns what to print.
  */
-export async function settle(id, { tmp = os.tmpdir(), pause = ms => new Promise(r => setTimeout(r, ms)), waitMs = TICK_MS * 1.5, isRunning = processRunning, now = Date.now } = {}) {
-  const { settled, log } = watcherFiles(id, tmp);
+export async function settle(id, { tmp = os.tmpdir(), pause = ms => new Promise(r => setTimeout(r, ms)), waitMs = TICK_MS * 1.5, isRunning = processRunning, now = Date.now, service = null, fetch = globalThis.fetch } = {}) {
+  const { settled, log, service: serviceFile } = watcherFiles(id, tmp);
   fs.mkdirSync(path.dirname(settled), { recursive: true });
   fs.writeFileSync(settled, String(now()));
   for (let waited = 0; waited < waitMs; waited += 250) {
@@ -135,8 +137,28 @@ export async function settle(id, { tmp = os.tmpdir(), pause = ms => new Promise(
     if (!fs.existsSync(settled)) return `DECIDER_SETTLED ${id}: its watcher stopped listening`;
   }
   fs.rmSync(settled, { force: true });
-  const { how, then } = describeWatcherLog(fs.existsSync(log) ? fs.readFileSync(log, "utf8") : null, { isRunning, now });
-  return `DECIDER_SETTLED ${id}: no watcher answered for this form, because ${how}.` + (then && "\n" + then);
+  const { how, then, sending } = describeWatcherLog(fs.existsSync(log) ? fs.readFileSync(log, "utf8") : null, { isRunning, now });
+  // A watcher that is still sending ends its own record once Orca answers.
+  const record = sending ? "" : await endLeftRecord(serviceFile, { service, fetch, pause });
+  return [`DECIDER_SETTLED ${id}: no watcher answered for this form, because ${how}.`, record, then].filter(Boolean).join("\n");
+}
+
+/**
+ * Ends the dashboard service's record that a gone watcher left in `serviceFile`, if it left one.
+ * Returns a sentence about what became of it, or "" when there was none.
+ */
+async function endLeftRecord(serviceFile, { service, fetch, pause }) {
+  let sid = "";
+  try { sid = fs.readFileSync(serviceFile, "utf8").trim(); } catch {}
+  if (!sid) return "";
+  const { origin, key } = service ?? serviceAddress();
+  if (!key) return `Its watcher left a record (${sid}) for the dashboard service, but no dashboard service runs on this machine.`;
+  const r = await endServiceRecord({ origin, key, sid, delivered: false, fetch, pause });
+  if (!recordGone(r)) return `Could not end the record (${sid}) that its watcher left on the dashboard service: ${r.error}.`;
+  fs.rmSync(serviceFile, { force: true });
+  return r.status === 200
+    ? `Ended the record (${sid}) that its watcher left on the dashboard service, so the dashboard no longer shows it.`
+    : `The dashboard service no longer had the record (${sid}) that its watcher left.`;
 }
 
 /** Starts watcher.mjs detached from this process and from the session's command, with its environment. */
@@ -256,7 +278,7 @@ async function serve({ page, name, topic, noOpen, timeoutMin }) {
   async function throughService() {
     const { origin: service, key } = serviceAddress();
     if (!key) return false;
-    const headers = { "content-type": "application/json", "x-bloom-key": key };
+    const headers = serviceHeaders(key);
     let made;
     try {
       const r = await fetch(service + "/decider", { method: "POST", headers, signal: AbortSignal.timeout(4000),

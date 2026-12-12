@@ -147,7 +147,9 @@ A form shown in a chat keeps a watcher listening for its answers, and the develo
 shows the chat as waiting, until the watcher has delivered them. So when the answers reached you
 any other way (typed or pasted in the chat), or you replace the form with a newer one, tell the
 watcher that the form is settled: `node <this folder>/claude-decider.mjs --settled <id>`, with the
-id that the script printed when it showed the form.
+id that the script printed when it showed the form. Run it too when the dashboard still shows a
+chat as waiting after its answers arrived: when the watcher is gone, `--settled` ends the record
+that the watcher left on the dashboard, and prints what happened.
 
 Run the same command when the developer says that they sent the answers and none arrived. When
 no watcher answered, it says why, from the watcher's log, and what to do: wait a minute when the

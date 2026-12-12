@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { parseArgs, inChat, pageFileName, visualTitle, showInChat, servedPage, settle, spawnOrca, openUrl } from "./claude-decider.mjs";
-import { watcherFiles, takeSettled, TICK_MS, processRunning, SENDING } from "./watcher.mjs";
+import { watcherFiles, takeSettled, TICK_MS, processRunning, SENDING, END_TRIES } from "./watcher.mjs";
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "claude-decider-test-"));
 test.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
@@ -144,6 +144,58 @@ test("settling a form whose watcher already delivered the answers says only how 
     "the process exited with code 0",
   ]);
   assert.equal(said, 'DECIDER_SETTLED form-g7: no watcher answered for this form, because its watcher had ended at 2026-12-09T21:02:00.000Z: "ended: the answers were delivered (exit 0)".');
+});
+
+// Settles the form `id` with no watcher listening, after a watcher left the service's record `sid`
+// and the log `lines` (none: no log); `answer` answers each POST to the service.
+async function settleLeftRecord(id, sid, answer, { key = "k", lines = [], now = "2026-12-09T22:00:00.000Z" } = {}) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "settle-test-"));
+  const files = watcherFiles(id, tmp);
+  fs.mkdirSync(path.dirname(files.service), { recursive: true });
+  fs.writeFileSync(files.service, sid);
+  if (lines.length) fs.writeFileSync(files.log, lines.map((l, i) => `2026-12-09T21:0${i}:00.000Z [4242] ${l}\n`).join(""));
+  const posts = [];
+  const fetch = async (url, opts) => { posts.push(new URL(url).pathname + " " + opts.headers["x-bloom-key"]); return answer(posts.length); };
+  try {
+    const said = await settle(id, { tmp, pause: async () => {}, service: { origin: "http://127.0.0.1:1", key }, fetch,
+      isRunning: pid => pid === 4242, now: () => Date.parse(now) });
+    return { said, posts, kept: fs.existsSync(files.service) };
+  } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
+}
+
+test("settling a form whose gone watcher left a record on the dashboard service ends that record", async () => {
+  const sid = "a".repeat(24);
+  const r = await settleLeftRecord("form-d4", sid, () => ({ status: 200 }));
+  assert.deepEqual(r.posts, [`/decider/${sid}/done k`]);
+  assert.equal(r.said, "DECIDER_SETTLED form-d4: no watcher answered for this form, because its watcher left no log, so it never started.\n" +
+    `Ended the record (${sid}) that its watcher left on the dashboard service, so the dashboard no longer shows it.` + copyAgain);
+  assert.equal(r.kept, false);
+});
+
+test("settling a form whose left record the service no longer has says so and forgets it", async () => {
+  const r = await settleLeftRecord("form-e5", "b".repeat(24), () => ({ status: 404 }));
+  assert.match(r.said, /\nThe dashboard service no longer had the record/);
+  assert.equal(r.kept, false);
+});
+
+test("settling a form whose left record the service will not end says why and keeps the record's id for another try", async () => {
+  const r = await settleLeftRecord("form-f6", "c".repeat(24), () => ({ status: 500 }));
+  assert.equal(r.posts.length, END_TRIES);
+  assert.match(r.said, /\nCould not end the record \(c+\) that its watcher left on the dashboard service: HTTP 500\.\n/);
+  assert.equal(r.kept, true);
+});
+
+test("settling a form whose left record has no dashboard service to end it says so and sends nothing", async () => {
+  const r = await settleLeftRecord("form-g7", "d".repeat(24), () => ({ status: 200 }), { key: null });
+  assert.deepEqual(r.posts, []);
+  assert.match(r.said, /\nIts watcher left a record \(d+\) for the dashboard service, but no dashboard service runs on this machine\.\n/);
+});
+
+test("settling a form whose watcher is still sending the answers leaves its record to the watcher, which ends it once Orca answers", async () => {
+  const r = await settleLeftRecord("form-h8", "e".repeat(24), () => ({ status: 200 }), { lines: [...silentLog, SENDING], now: "2026-12-09T21:04:00.000Z" });
+  assert.deepEqual(r.posts, []);
+  assert.equal(r.kept, true);
+  assert.match(r.said, /is still sending the answers to the chat/);
 });
 
 test("a form's own id, of any length, names the page and the watcher's log as it is", () => {

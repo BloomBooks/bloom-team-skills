@@ -2,12 +2,6 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
 
 ---
 
-## 2026-12-10 — Answered decider forms stayed "Needs your decision" on the dashboard
-
-- **Cut:** Two decider forms for BL-17430 (preflight-9165, watcher 8269036b; picture-copy, watcher 3cdb0e6c) were answered and delivered hours earlier. Each watcher's log ended "told the dashboard service that the decider was answered", but `~/.claude/bloom-dashboard/deciders/` still held both with `answeredAt: null`, so the card read "Needs your decision". `claude-decider.mjs --settled <id>` said only "nothing was listening" and changed nothing; a hand-made `POST /decider/<id>/done` with the service key cleared them. The watcher logs "told" without checking the response, and the ids in the dashboard's files differ from the watcher ids, so a developer cannot tell which file is which.
-- **Idea:** Have the watcher log the status of its `/done` call and retry a non-200; have `--settled <id>` also end the dashboard's form for that watcher.
-- **Context:** BloomDesktop BL-17430, PR 9165; Claude Opus 5.5 following a prompt from John Thomson.
-
 ## 2026-12-07 — The preflight report lists decisions with no way to answer them
 
 - **Cut:** John opened the preflight report for PR 9082 and found its open decisions without controls, as `references/report-artifact.md` says it should be ("The page has nothing to fill in"). The decider form that preflight then ran was outside an Orca chat, so it opened as a separate browser page and printed nothing to the session; John answered in the chat instead.
@@ -25,12 +19,6 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
 - **Cut:** `tools.mjs youtrack-upload BL-17296 trace.zip test-failed-1.png` got HTTP 413 from Cloudflare in front of the tool server, because the e2e trace was 172 MB. Nothing was attached, not even the small screenshot, and node then crashed with `Assertion failed: !(handle->flags & UV_HANDLE_CLOSING), file src\win\async.c`. Uploading the screenshot alone worked.
 - **Idea:** Have youtrack-upload check each file's size first, upload the ones that fit and name the ones that don't; and say in `youtrack-api` what the limit is and where a big trace should go instead.
 - **Context:** BloomDesktop BL-17175 (PR 8936), filing the e2e hang as BL-17296; Claude Opus 5.5 from Steve McConnel's machine during youtrack-create-issue.
-
-## 2026-12-02 — Preflight's PR-link dedup check matches any PR link on the card
-
-- **Cut:** Phase 3 says to check `grep -i "github.com.*pull"` against the card's comments before posting `PR: <url>`. On BL-17169 an earlier comment mentioned a different PR (#8637) in passing, so the check said "already linked" and the new PR would never have been linked on the card. Posting it by hand then put the link on twice: a comment POST without `fields=` returns no `text`, so a `grep -c text` on the response looked like a failure and was retried.
-- **Idea:** Have the check match the PR's own URL (`pull/<n>`), and note in `youtrack-api` that a comment POST should ask for `fields=id` so the response shows whether it worked.
-- **Context:** BloomDesktop BL-17169, PR #8927; Claude Opus 5.5 from Steve McConnel's machine during preflight.
 
 ## 2026-12-01 — The report-chip patch's `clone` + `commit -am` can commit case-collided files
 
