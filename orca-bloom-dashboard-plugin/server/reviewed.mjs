@@ -48,7 +48,7 @@ export const byGreenhouseWorker = title => (title || "").startsWith("🐝");
 // from a person; a person's name lets them be matched to a YouTrack user (isAssignee).
 const WHO = "author { login __typename ... on User { name } }";
 // History counts the comments in each review; the other lists don't, so they leave that out.
-const prFields = (reviewComments = "") => `url number title headRefName isDraft merged closed mergedAt createdAt additions deletions mergedBy { login ... on User { name } } author { login }
+const prFields = (reviewComments = "") => `url number title headRefName isDraft merged closed mergedAt createdAt additions deletions mergeStateStatus mergedBy { login ... on User { name } } author { login }
   repository { name }
   reviewRequests(first: 20) { nodes { requestedReviewer { ... on User { login } } } }
   timelineItems(itemTypes: [REVIEW_REQUESTED_EVENT], last: 50) { nodes { ... on ReviewRequestedEvent { createdAt actor { login } requestedReviewer { ... on User { login } } } } }
@@ -78,7 +78,9 @@ export function workerOwner(comments) {
  * someone else's PR), the time of the author's latest comment, review or commit (authorAt), the
  * logins asked to review it, the lines it adds and removes (null when GitHub did not give them),
  * the person whose Greenhouse worker opened it (owner, or ""), its workstream's emoji
- * (workstreamOf), and the open claims on it (claims: openClaims in claims.mjs, [{ by, at }]).
+ * (workstreamOf), the open claims on it (claims: openClaims in claims.mjs, [{ by, at }]), the
+ * developer's latest review that approved or asked for changes (myVerdict: "approved", "changes"
+ * or ""), and GitHub's mergeStateStatus (mergeState, "" when not given).
  */
 export function prFacts(pr, me) {
   const author = login(pr.author);
@@ -103,6 +105,7 @@ export function prFacts(pr, me) {
   const myActs = [...(people[me]?.acts || [])];
   if (pr.merged && pr.mergedAt && login(pr.mergedBy) === me && author !== me) myActs.push({ at: new Date(pr.mergedAt).toISOString(), act: "merged", comments: 0 });
   myActs.sort((a, b) => a.at.localeCompare(b.at));
+  const myVerdict = (people[me]?.acts || []).filter(a => a.act === "approved" || a.act === "changes").at(-1)?.act || "";
   const byWorker = byGreenhouseWorker(pr.title);
   // Reviewable's replies arrive as reviews, so the author's count too.
   const theirs = [
@@ -118,7 +121,7 @@ export function prFacts(pr, me) {
     mergedAt: pr.mergedAt || "", mergedBy: login(pr.mergedBy), mergedByName: pr.mergedBy?.name || login(pr.mergedBy), openedAt: pr.createdAt || "",
     requested: (pr.reviewRequests?.nodes || []).map(n => login(n.requestedReviewer)).filter(Boolean),
     claims: openClaims({ requested: (pr.reviewRequests?.nodes || []).map(n => n.requestedReviewer?.login).filter(Boolean), events: pr.timelineItems?.nodes || [], reviews: pr.reviews.nodes }),
-    people, mine, myActs, authorAt: theirs.at(-1) || "",
+    people, mine, myActs, myVerdict, mergeState: pr.mergeStateStatus || "", authorAt: theirs.at(-1) || "",
     additions: pr.additions ?? null, deletions: pr.deletions ?? null,
   };
 }
@@ -318,9 +321,10 @@ export function foundByBranch(reviewed, id, known) {
  * The "Back with you for review" list, from reviewedCards' lines: for each reviewed card in Ready
  * For Code Review, every PR whose title or branch names the card is fetched from GitHub, and
  * cardFollowUps says what, if anything, the card needs from the developer. Returns
- * [{ id, url, summary, state, pr, author, additions, deletions, merged, commentedAt, followUp }],
- * the ones needing the developer most first; author is the PR's GitHub login, additions and
- * deletions the lines it adds and removes, and commentedAt is the developer's latest comment on
+ * [{ id, url, summary, state, pr, author, additions, deletions, merged, mergeState, readyToMerge,
+ * commentedAt, followUp }], the ones needing the developer most first; author is the PR's GitHub
+ * login, additions and deletions the lines it adds and removes, mergeState GitHub's
+ * mergeStateStatus and readyToMerge whether that lets the PR merge now, and commentedAt is the developer's latest comment on
  * any of the card's PRs.
  */
 export async function backForReview(reviewed, githubLogin) {
@@ -342,10 +346,10 @@ export async function backForReview(reviewed, githubLogin) {
     const prs = found.filter(p => p.cards.includes(id));
     const commentedAt = prs.flatMap(p => p.mine).sort().at(-1) || card.commentedAt;
     return cardFollowUps(prs, me).map(f =>
-      ({ id, url: card.url, summary: card.summary, state: card.state, pr: f.pr.url, author: f.pr.author, byWorker: f.pr.byWorker, workstream: f.pr.workstream, additions: f.pr.additions, deletions: f.pr.deletions, merged: f.pr.merged, commentedAt, followUp: f.followUp }));
+      ({ id, url: card.url, summary: card.summary, state: card.state, pr: f.pr.url, author: f.pr.author, byWorker: f.pr.byWorker, workstream: f.pr.workstream, additions: f.pr.additions, deletions: f.pr.deletions, merged: f.pr.merged, mergeState: f.pr.mergeState, readyToMerge: readyToMerge(f.pr.mergeState), commentedAt, followUp: f.followUp }));
   }));
   const out = perCard.flat();
-  const rank = { responded: 0, new: 1, forgot: 2, merged: 2 };
+  const rank = { approved: 0, responded: 0, new: 1, forgot: 2, merged: 2 };
   return out.sort((a, b) => (rank[a.followUp] ?? 3) - (rank[b.followUp] ?? 3) || b.commentedAt.localeCompare(a.commentedAt));
 }
 
@@ -355,8 +359,10 @@ export async function backForReview(reviewed, githubLogin) {
  *
  * The card waits for its open PRs (drafts aside, since nobody reviews those yet). For each:
  * "responded" when the developer has commented on it and the author has commented, reviewed or
- * committed since, so it is back with the reviewer; "forgot" when the author hasn't, which usually
- * means the developer asked for changes but did not move the card to Has Comments; "new" when the
+ * committed since, so it is back with the reviewer; "approved" when the author hasn't and the
+ * developer's latest review approved it, so it waits to be merged; "forgot" when the author hasn't
+ * otherwise, which usually means the developer asked for changes but did not move the card to Has
+ * Comments; "new" when the
  * developer has not commented on it, unless it asks others, and not the developer, to review it.
  *
  * With no open PR (draft or not), the card waits for nobody's review. "merged" when its PRs are
@@ -368,12 +374,19 @@ export function cardFollowUps(prs, me) {
   if (open.length) {
     return open.filter(p => !p.draft).flatMap(p => {
       if (!p.mine.length) return p.requested.length && !p.requested.includes(me) ? [] : [{ pr: p, followUp: "new" }];
-      return [{ pr: p, followUp: p.authorAt > p.mine.at(-1) ? "responded" : "forgot" }];
+      if (p.authorAt > p.mine.at(-1)) return [{ pr: p, followUp: "responded" }];
+      return [{ pr: p, followUp: p.myVerdict === "approved" ? "approved" : "forgot" }];
     });
   }
   const last = prs.filter(p => p.merged).sort((a, b) => a.mergedAt.localeCompare(b.mergedAt)).at(-1);
   return last && last.mergedBy === me ? [{ pr: last, followUp: "merged" }] : [];
 }
+
+/**
+ * Whether GitHub's mergeStateStatus for a PR says that it can merge now: no conflicts, its base
+ * not ahead in a way that blocks it, its required reviews given and its checks passed.
+ */
+export const readyToMerge = mergeState => mergeState === "CLEAN" || mergeState === "HAS_HOOKS";
 
 // node reviewed.mjs: print the developer's lists.
 if (isMain(import.meta.url)) {

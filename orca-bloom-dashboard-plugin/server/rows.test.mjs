@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { allowAction, cardRows, codeSince, computeRow, groupOf, originalBranch, originalPrNote, prRowTitle, parseSequencePlan, reviewLine, withClaims, claimShown, leftReviewRequests, prSets, sequenceOf, sequencePosition, sequenceViews, splitOffBrief, splitOffCheck, splittingWorktree, stateOf, wantsRow, readyForWork, workUpForGrabs } from "./rows.mjs";
+import { allowAction, cardRows, codeSince, computeRow, groupOf, originalBranch, originalPrNote, prRowTitle, parseSequencePlan, reviewLine, mergeRefusal, withClaims, claimShown, leftReviewRequests, prSets, sequenceOf, sequencePosition, sequenceViews, splitOffBrief, splitOffCheck, splittingWorktree, stateOf, wantsRow, readyForWork, workUpForGrabs } from "./rows.mjs";
 
 const card = { id: "BL-1", url: "u", summary: "A card", state: "In Progress", approvedPlan: false, updated: "2026-11-01" };
 const pr = { url: "https://github.com/BloomBooks/BloomDesktop/pull/9", isDraft: true, mergeable: "MERGEABLE", checks: "SUCCESS", changedFiles: 3, additions: 10, deletions: 2, report: "https://bloombooks.github.io/dev-process-artifacts/r.html", reportDecisions: 0 };
@@ -543,14 +543,28 @@ test("reviewLine: a PR that a review list offers, and only a Back line whose nex
     reviewRequests: [{ id: "BloomBooks/BloomDesktop#1", pr: pr(1) }],
     upForGrabs: [{ id: "BL-2", pr: pr(2) }],
     backForReview: [{ id: "BL-3", pr: pr(3), followUp: "responded" }, { id: "BL-4", pr: pr(4), followUp: "new" },
-      { id: "BL-5", pr: pr(5), followUp: "forgot" }, { id: "BL-6", pr: pr(6), followUp: "merged" }],
+      { id: "BL-5", pr: pr(5), followUp: "forgot" }, { id: "BL-6", pr: pr(6), followUp: "merged" }, { id: "BL-8", pr: pr(8), followUp: "approved" }],
   };
-  assert.deepEqual([1, 2, 3, 4].map(n => reviewLine(lists, pr(n))?.pr), [1, 2, 3, 4].map(pr));
+  assert.deepEqual([1, 2, 3, 4, 8].map(n => reviewLine(lists, pr(n))?.pr), [1, 2, 3, 4, 8].map(pr));
   assert.equal(reviewLine(lists, pr(5)), null, "waiting on the author");
   assert.equal(reviewLine(lists, pr(6)), null, "already merged");
   assert.equal(reviewLine(lists, pr(7)), null, "not listed");
   assert.equal(reviewLine(lists, ""), null);
   assert.equal(reviewLine({ reviewRequests: null, upForGrabs: null, backForReview: null }, pr(1)), null, "lists not read yet");
+});
+
+test("mergeRefusal: Merge acts only on a PR you approved that GitHub says can merge now", () => {
+  const pr = n => "https://github.com/BloomBooks/BloomDesktop/pull/" + n;
+  const back = [
+    { id: "BL-1", pr: pr(1), followUp: "approved", mergeState: "CLEAN", readyToMerge: true },
+    { id: "BL-2", pr: pr(2), followUp: "approved", mergeState: "DIRTY", readyToMerge: false },
+    { id: "BL-3", pr: pr(3), followUp: "forgot", mergeState: "CLEAN", readyToMerge: true },
+  ];
+  assert.equal(mergeRefusal(back, pr(1)), "");
+  assert.match(mergeRefusal(back, pr(2)), /can merge now \(DIRTY\)/);
+  assert.match(mergeRefusal(back, pr(3)), /as one you approved/);
+  assert.match(mergeRefusal(back, pr(4)), /as one you approved/);
+  assert.match(mergeRefusal(null, pr(1)), /as one you approved/);
 });
 
 test("withClaims: a claim or unclaim shows in the review lists before a gather reads it", () => {

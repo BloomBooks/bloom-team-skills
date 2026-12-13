@@ -1,7 +1,7 @@
 // Tests for the rules of "Back with you for review" in reviewed.mjs. Run: node --test "orca-bloom-dashboard-plugin/**/*.test.mjs"
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cardFollowUps, cardPrs, cardReviewers, cardsUnderReview, foundByBranch, graphqlBatches, isAssignee, mergedByMe, prFacts, workerOwner } from "./reviewed.mjs";
+import { cardFollowUps, cardPrs, cardReviewers, cardsUnderReview, foundByBranch, graphqlBatches, isAssignee, mergedByMe, prFacts, readyToMerge, workerOwner } from "./reviewed.mjs";
 import { emojisByPriority, grabbable, grabOrder } from "./up-for-grabs.mjs";
 
 const ME = "johnthomson";
@@ -29,6 +29,30 @@ test("an open PR you commented on: responded when the author answered since, oth
   const mine = ["2026-11-09T10:00:00.000Z"];
   assert.deepEqual(verdicts([pr(1, { mine, authorAt: "2026-11-09T11:00:00.000Z" })]), ["1 responded"]);
   assert.deepEqual(verdicts([pr(1, { mine, authorAt: "2026-11-09T09:00:00.000Z" })]), ["1 forgot"]);
+});
+
+test("an open PR whose latest verdict from you is an approval waits to merge, until its author responds", () => {
+  // BL-17167: approved in Reviewable, which removed the review request, but not merged.
+  const mine = ["2026-12-13T15:07:10.000Z"];
+  assert.deepEqual(verdicts([pr(8910, { mine, myVerdict: "approved", authorAt: "2026-12-13T14:00:00.000Z" })]), ["8910 approved"]);
+  assert.deepEqual(verdicts([pr(8910, { mine, myVerdict: "approved", authorAt: "2026-12-13T16:00:00.000Z" })]), ["8910 responded"]);
+  assert.deepEqual(verdicts([pr(8910, { mine, myVerdict: "changes", authorAt: "2026-12-13T14:00:00.000Z" })]), ["8910 forgot"]);
+});
+
+test("prFacts: myVerdict is the latest review that approved or asked for changes, ignoring later comments", () => {
+  const review = (state, submittedAt, login = "JohnThomson") => ({ author: { login }, submittedAt, state, body: "" });
+  const facts = reviews => prFacts({
+    url: "u", number: 1, title: "BL-1 x", headRefName: "b", isDraft: false, merged: false, closed: false, mergeStateStatus: "DIRTY",
+    author: { login: "hatton" }, repository: { name: "BloomDesktop" }, comments: { nodes: [] }, reviews: { nodes: reviews }, commits: { nodes: [] },
+  }, ME);
+  assert.equal(facts([review("CHANGES_REQUESTED", "2026-12-01T00:00:00Z"), review("APPROVED", "2026-12-02T00:00:00Z"), review("COMMENTED", "2026-12-03T00:00:00Z")]).myVerdict, "approved");
+  assert.equal(facts([review("APPROVED", "2026-12-01T00:00:00Z"), review("CHANGES_REQUESTED", "2026-12-02T00:00:00Z")]).myVerdict, "changes");
+  assert.equal(facts([review("APPROVED", "2026-12-01T00:00:00Z", "StephenMcConnel")]).myVerdict, "");
+  assert.equal(facts([]).mergeState, "DIRTY");
+});
+
+test("readyToMerge: only a clean merge state lets the PR merge now", () => {
+  assert.deepEqual(["CLEAN", "HAS_HOOKS", "DIRTY", "BLOCKED", "BEHIND", "UNSTABLE", "UNKNOWN", ""].filter(readyToMerge), ["CLEAN", "HAS_HOOKS"]);
 });
 
 test("a new PR that asks someone else for review is theirs; one that asks you is yours", () => {

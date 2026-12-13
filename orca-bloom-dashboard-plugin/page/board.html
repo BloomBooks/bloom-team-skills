@@ -66,6 +66,16 @@
     <ul class="lines" id="claimed-list"></ul>
   </section>
 
+  <section class="group" id="work-requests" hidden>
+    <h2>Yours to review <span class="info" tabindex="0" role="button" aria-label="About this list" aria-describedby="work-requests-tip"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg><span class="tip" role="tooltip" id="work-requests-tip">The same list as "Yours to review" on PRs: open PRs in BloomBooks and sillsdev that ask you, by name, for a review, and the ones you claimed from "Review up for grabs", the one that has waited longest first. Drafts are left out. A PR leaves the list when you submit a review, and comes back when its author asks again. A request that you added yourself has an Unclaim button, which takes it back. Read every minute while this window shows.</span></span></h2>
+    <ul class="lines" id="work-requests-list"></ul>
+  </section>
+
+  <section class="group" id="work-approved" hidden>
+    <h2>Approved by you, not merged <span class="info" tabindex="0" role="button" aria-label="About this list" aria-describedby="work-approved-tip"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg><span class="tip" role="tooltip" id="work-approved-tip">The lines of "Back with you for review" on PRs whose PR you approved, and whose author has not commented, reviewed or pushed since. Approving a PR takes away GitHub's request for your review, so the PR leaves "Yours to review". Merge merges it with a merge commit, and shows only when GitHub says the PR can merge now: no conflicts and its checks passed. Otherwise the label says what stops it.</span></span></h2>
+    <ul class="lines" id="work-approved-list"></ul>
+  </section>
+
   <div id="groups"></div>
 
   <section class="group" id="ready" hidden>
@@ -100,7 +110,7 @@
 
 <div class="wrap view" data-view="prs" hidden>
   <section class="group" id="back" hidden>
-    <h2>Back with you for review <span class="info" tabindex="0" role="button" aria-label="About this list" aria-describedby="back-tip"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg><span class="tip" role="tooltip" id="back-tip">Cards in Ready For Code Review whose PRs you reviewed, judged by the card's open PR: orange when its author has responded since your last comment, or it is a new PR you haven't commented on; amber when the card is probably in the wrong State: Has Comments if the author hasn't responded, Ready For Testing if you merged its last PR and none is open.</span></span></h2>
+    <h2>Back with you for review <span class="info" tabindex="0" role="button" aria-label="About this list" aria-describedby="back-tip"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg><span class="tip" role="tooltip" id="back-tip">Cards in Ready For Code Review whose PRs you reviewed, judged by the card's open PR: orange when its author has responded since your last comment, or it is a new PR you haven't commented on, or you approved it and it waits to be merged; amber when the card is probably in the wrong State: Has Comments if the author hasn't responded, Ready For Testing if you merged its last PR and none is open.</span></span></h2>
     <ul class="lines" id="back-list"></ul>
   </section>
 
@@ -583,6 +593,7 @@ setInterval(() => {
 const FOLLOW_UP = {
   responded: { text: "Author responded", title: "The author has commented or pushed since your last comment: the PR is back with you" },
   new: { text: "New PR to review", title: "A PR on a card you reviewed before, with no comment from you yet" },
+  approved: { text: "Approved: merge?", title: "Your latest review approved this PR and GitHub says it can merge now" },
   forgot: { text: "Move to Has Comments?", title: "In Ready For Code Review, but the author hasn't responded since your last comment on this PR" },
   merged: { text: "Move to Ready For Testing?", title: "You merged the card's last PR and it has no open one, but the card is still in Ready For Code Review" },
   // A claim of the developer's own that has waited too long (claims.mjs), under "Yours to review" and "Reviews you claimed".
@@ -592,8 +603,18 @@ const FOLLOW_UP = {
   "grab-claimed": { text: f => `⏳ ${claimedBy(f.claims)}, no review yet`,
     title: f => `${f.claims.map(c => `${c.by} claimed this PR's review on ${new Date(c.at).toLocaleString()}`).join("; ")}, and has submitted no review in more than 18 weekday hours. Take over adds you as a reviewer too; their request stays on the PR.` },
 };
-// The follow-ups whose next step is reviewing the PR, rather than moving the card.
-const REVIEW_NEXT = new Set(["responded", "new", "requested", "stale-claim", "grab", "grab-claimed"]);
+// The label of an approved PR that GitHub says cannot merge yet, by its mergeStateStatus.
+const NOT_MERGEABLE = {
+  DIRTY: { text: "Approved; has conflicts", title: "You approved this PR, but it conflicts with its base branch; its author needs to merge the base in" },
+  BEHIND: { text: "Approved; behind its base", title: "You approved this PR, but its branch must be brought up to date with its base before it can merge" },
+  UNSTABLE: { text: "Approved; checks failing", title: "You approved this PR, but some of its checks failed" },
+  BLOCKED: { text: "Approved; not mergeable yet", title: "You approved this PR, but GitHub blocks the merge: a required check has not passed or a required review is missing" },
+};
+const NOT_MERGEABLE_YET = { text: "Approved; not mergeable yet", title: "You approved this PR, but GitHub has not said that it can merge now" };
+// What a line's label says: FOLLOW_UP, except for an approved PR that cannot merge now.
+const followUpLabel = f => f.followUp === "approved" && !f.readyToMerge ? NOT_MERGEABLE[f.mergeState] ?? NOT_MERGEABLE_YET : FOLLOW_UP[f.followUp];
+// The follow-ups whose next step is the developer's own work on the PR, rather than moving the card.
+const REVIEW_NEXT = new Set(["responded", "new", "requested", "stale-claim", "grab", "grab-claimed", "approved"]);
 // Claim or Unclaim, at the end of a line under "Review up for grabs" or "Yours to review":
 // GitHub's request for the developer's own review of the PR, added or taken back. A PR that someone
 // else claimed and left unreviewed (takeOver) says Take over, and is claimed the same way.
@@ -604,6 +625,10 @@ function claimButton(pr, claim, takeOver = false) {
       ? ["Add yourself as a reviewer of this PR on GitHub, as Claim does. The first claimer's request stays on the PR.", "Take over"]
       : ["Add yourself as a reviewer of this PR on GitHub, so it leaves everyone else's Review up for grabs", "Claim"];
   return action("orca claim", title, text, () => act({ action: claim ? "claim" : "unclaim", pr }, `Couldn't ${text.toLowerCase()} the review`), "claim:" + pr);
+}
+// Merge, at the end of a line for a PR that the developer approved and GitHub says can merge now.
+function mergePrButton(pr) {
+  return action("orca claim", "Merge this PR on GitHub with a merge commit", "Merge", () => act({ action: "merge-pr", pr }, "Couldn't merge the PR"), "merge:" + pr);
 }
 // The Orca button at the end of a line that offers the developer a review: opens the PR in an Orca
 // worktree with a new Claude in it, making the worktree first when Orca has none.
@@ -672,7 +697,7 @@ function lineItem(f, time, timeTitle, end = null) {
     f.kind ? el("span", { class: "did" }, historyVerb(f.kind, f.did)) : null,
     // A line under "Yours to review" carries no label, the heading already says it, unless the
     // developer asked for the review themselves.
-    FOLLOW_UP[f.followUp] ? el("span", { class: "fu", title: said(FOLLOW_UP[f.followUp].title) }, said(FOLLOW_UP[f.followUp].text)) : null,
+    followUpLabel(f) ? el("span", { class: "fu", title: said(followUpLabel(f).title) }, said(followUpLabel(f).text)) : null,
     // A PR that blocks something, such as the nightly, shows 🚧 first (blockingMark in row.js).
     blockingMark(f.blocks),
     // A PR's workstream's emoji goes before the title (workstreamOf in row-facts.mjs).
@@ -691,41 +716,54 @@ function lineItem(f, time, timeTitle, end = null) {
 // readyColumn, backForReview, upForGrabs, standup, staleWorktrees } (gather.mjs).
 let unavailable = {};
 // Puts the reason a list could not be read in full just above `list`, or takes an old one away,
-// and returns whether it did, so that a section with such a note shows even with no lines.
-function showUnreadable(list, reason) {
+// and returns whether it did, so that a section with such a note shows even with no lines. Given
+// the list's `items` as the service sent them, it also says when the service has not read the
+// list yet (listNote in row.js).
+function showUnreadable(list, reason, items = []) {
   const old = list.previousElementSibling;
   if (old?.classList.contains("unreadable")) old.remove();
-  if (reason) list.before(el("p", { class: "unreadable", role: "status" }, `Couldn't read all of this list: ${reason}. The next refresh will try again.`));
-  return !!reason;
+  const note = listNote(items, reason);
+  if (note) list.before(el("p", { class: "unreadable", role: "status" }, note));
+  return !!note;
 }
 // The PRs that ask for the developer's review (review-requests.mjs). A PR that names no card shows
 // its repo and number as plain text, so that its PR link carries Reviewable's rabbit like the rest.
 // A review that the developer claimed and has left too long (claims.mjs) is on top, in the "needs
 // you" colour, and shows on My Work too, under "Reviews you claimed".
+// The list shows twice: under PRs and on My Work.
 let requestedPrs = new Set();
 const requestLine = f => lineItem({ ...f, url: f.url === f.pr ? null : f.url, followUp: f.claim?.stale ? "stale-claim" : "requested" },
   f.openedAt, `Opened by ${f.author}`, [f.claimed ? claimButton(f.pr, false) : null, bloomButton(f.pr), reviewOrcaButton(f.pr)]);
 function renderRequests(items) {
   requestedPrs = new Set((items || []).map(f => f.pr));
-  const ul = document.getElementById("requests-list");
-  ul.replaceChildren(...(items || []).map(requestLine));
-  document.getElementById("requests").hidden = !showUnreadable(ul, unavailable.reviewRequests) && !ul.childNodes.length;
+  for (const id of ["requests", "work-requests"]) {
+    const ul = document.getElementById(id + "-list");
+    ul.replaceChildren(...(items || []).map(requestLine));
+    document.getElementById(id).hidden = !showUnreadable(ul, unavailable.reviewRequests, items) && !ul.childNodes.length;
+  }
   const stale = (items || []).filter(f => f.claim?.stale);
   document.getElementById("claimed-list").replaceChildren(...stale.map(requestLine));
   document.getElementById("claimed").hidden = !stale.length;
 }
-// A PR that asks for the developer's review is listed only under "Yours to review".
+// A PR that asks for the developer's review is listed only under "Yours to review". The PRs that
+// the developer approved show again on My Work, under "Approved by you, not merged".
 function renderBack(items) {
+  const backLine = f => lineItem(f, f.commentedAt, "You last commented",
+    REVIEW_NEXT.has(f.followUp) ? [f.followUp === "approved" && f.readyToMerge ? mergePrButton(f.pr) : null, bloomButton(f.pr), reviewOrcaButton(f.pr)] : null);
+  const shown = (items || []).filter(f => !requestedPrs.has(f.pr));
   const ul = document.getElementById("back-list");
-  ul.replaceChildren(...(items || []).filter(f => !requestedPrs.has(f.pr)).map(f => lineItem(f, f.commentedAt, "You last commented", REVIEW_NEXT.has(f.followUp) ? [bloomButton(f.pr), reviewOrcaButton(f.pr)] : null)));
-  document.getElementById("back").hidden = !showUnreadable(ul, unavailable.backForReview) && !ul.childNodes.length;
+  ul.replaceChildren(...shown.map(backLine));
+  document.getElementById("back").hidden = !showUnreadable(ul, unavailable.backForReview, items) && !ul.childNodes.length;
+  const approved = document.getElementById("work-approved-list");
+  approved.replaceChildren(...shown.filter(f => f.followUp === "approved").map(backLine));
+  document.getElementById("work-approved").hidden = !approved.childNodes.length;
 }
 // The PRs nobody reviews yet (up-for-grabs.mjs); one that asks for the developer's review is
 // listed only under "Yours to review".
 function renderGrabs(items) {
   const ul = document.getElementById("grabs-list");
   ul.replaceChildren(...(items || []).filter(f => !requestedPrs.has(f.pr)).map(f => lineItem({ ...f, followUp: f.claims?.length ? "grab-claimed" : "grab" }, f.readyAt, `By ${f.author}; in Ready For Code Review since`, [claimButton(f.pr, true, !!f.claims?.length), reviewOrcaButton(f.pr)])));
-  document.getElementById("grabs").hidden = !showUnreadable(ul, unavailable.upForGrabs) && !ul.childNodes.length;
+  document.getElementById("grabs").hidden = !showUnreadable(ul, unavailable.upForGrabs, items) && !ul.childNodes.length;
 }
 // The "Work on it" button of a line under "Yours to start" or "Work up for grabs": runs
 // work-on-youtrack on the card through the service. `title` says what it will do to the card.
@@ -1147,7 +1185,7 @@ function dayName(date) {
   if (days === 0) return "Today";
   return t.toLocaleDateString([], days < 7 ? { weekday: "long" } : { weekday: "long", month: "short", day: "numeric" });
 }
-const STANDUP_KINDS = ["finished", "worked", "reviewed"];
+const STANDUP_KINDS = ["finished", "worked", "reviewed", "card"];
 // A date as YYYY-MM-DD in the viewer's own time zone, the form History's days use.
 function localDate(t) {
   const two = n => String(n).padStart(2, "0");
@@ -1181,8 +1219,8 @@ function showTaskNote(text) {
 // that day. standup.mjs's historyStart() works out the same first day.
 //
 // Each day's work is one list, newest first, each line starting with what the developer did, in
-// words (row.js, historyVerb): their own PR offered for review or merged, work on something, or a
-// review of someone else's PR.
+// words (row.js, historyVerb): their own PR offered for review or merged, work on something, a
+// review of someone else's PR, or what they did on a YouTrack card (tested, commented, closed).
 // On a weekday whose stand-up has passed, a line marks the meeting, with the work before it below
 // it. standup.mjs marks those lines beforeStandup.
 let lastStandup = null, lastTasks = [], standupAt = { zone: "America/Denver", hour: 8, minute: 45 };
@@ -1200,15 +1238,15 @@ function showCount(id, n, what) {
   pill.textContent = n > 0 ? String(n) : "";
   pill.title = n + " " + what;
 }
-// The PRs item's count. While a PR waits on the developer's review (one under "Yours to review", a
-// stale claim of theirs included,
-// or one under "Back with you for review" whose author responded or that is new to them), the
+// The PRs item's count. While a PR waits on the developer (one under "Yours to review", a stale
+// claim of theirs included, or one under "Back with you for review" whose author responded, that
+// is new to them, or that they approved), the
 // item is marked `wanted` and its pill counts only those PRs, in the "needs you" color; otherwise
 // it counts every PR the tab lists, as the other items' pills do.
 function showPrsCount(state) {
   const all = new Set([state.backForReview, state.reviewRequests, state.upForGrabs].flatMap(list => (list || []).map(f => f.pr)));
   const yours = new Set([...(state.reviewRequests || []).map(f => f.pr),
-    ...(state.backForReview || []).filter(f => f.followUp === "responded" || f.followUp === "new").map(f => f.pr)]);
+    ...(state.backForReview || []).filter(f => f.followUp === "responded" || f.followUp === "new" || f.followUp === "approved").map(f => f.pr)]);
   document.querySelector('.rail-item[data-view="prs"]').classList.toggle("wanted", yours.size > 0);
   if (yours.size) showCount("prs-count", yours.size, `${yours.size === 1 ? "PR waits" : "PRs wait"} on your review`);
   else showCount("prs-count", all.size, "PRs back with you or up for grabs");

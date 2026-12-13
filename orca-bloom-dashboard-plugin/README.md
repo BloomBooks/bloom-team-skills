@@ -246,13 +246,22 @@ note; a disabled button's tooltip gives the same reason beforehand.
 
 Each line that offers the developer a review has an Orca button: every line under "Review
 Requested" and "Review up for grabs", and the lines under "Back with you for review" whose next step
-is the review ("Author responded", "New PR to review"). It posts `review-pr` with the PR. The service
+is the developer's own work on the PR ("Author responded", "New PR to review", and a PR they
+approved that is not merged). It posts `review-pr` with the PR. The service
 acts only on a PR that one of those lines offers (`reviewLine` in `server/rows.mjs`) and then runs
 `openPrWorktree` (`../../orca-worktrees.mjs`). When Orca has no worktree of the PR's repo on the
 PR's branch, it makes one there (`createWorktree`), with Claude in it. Otherwise it fetches the
 branch, fast-forwards the worktree to the PR's latest commit, and starts a new Claude there. A
 worktree with changed tracked files, or with commits that the PR lacks, stays as it is, and the new
 Claude's first message tells the developer why. A PR from a fork is refused, as for a card's PR.
+
+Approving a PR takes away GitHub's request for the developer's review, so the PR leaves "Yours to
+review". When the developer's latest review of an open PR approved it and its author has not
+responded since, its line under "Back with you for review" has the follow-up `approved`
+(`cardFollowUps` in `server/reviewed.mjs`), and it shows again on My Work under "Approved by you, not
+merged". Its label comes from GitHub's `mergeStateStatus`: when that lets the PR merge now
+(`readyToMerge`), the line has a Merge button, which posts `merge-pr`. The service merges only a PR
+that such a line offers (`mergeRefusal` in `server/rows.mjs`), with `gh pr merge --merge`.
 
 A reviewer can also run a PR. The service lists, in the state's `testBuilds`, each BloomDesktop PR
 that a line under "Yours to review" offers, or a line under "Back with you for review" that has an
@@ -394,7 +403,7 @@ in three, the Tools, the Nightly and the Charts:
 
 | Item | Shows | Pill |
 | --- | --- | --- |
-| **My Work** | the rows of cards with their stacks and groups, "Waiting for your answers", "Reviews you claimed" (the developer's claims that are more than 18 weekday hours old with no review, above the cards), "Yours to start", "Work up for grabs", "In peer review", "Worktrees you can probably remove" | the developer's cards in progress or with comments |
+| **My Work** | the rows of cards with their stacks and groups, "Waiting for your answers", "Yours to review" (the same list as under PRs), "Approved by you, not merged" (the lines of "Back with you for review" whose PR the developer approved), "Reviews you claimed" (the developer's claims that are more than 18 weekday hours old with no review, above the cards), "Yours to start", "Work up for grabs", "In peer review", "Worktrees you can probably remove" | the developer's cards in progress or with comments |
 | **To Do / Done** | the to-do items and History | the to-do items not done |
 | **PRs** | "Back with you for review", "Yours to review", "Review up for grabs" | the PRs that wait on the developer's review (every one under "Yours to review", the developer's stale claims among them, and the ones under "Back with you for review" whose author responded or that are new to them); then the item is bold and its pill is in the "needs you" orange. With none, the PRs in the three lists |
 | **Tools** | Update harvester and Release readiness | |

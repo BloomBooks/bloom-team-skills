@@ -24,6 +24,9 @@ test("Bloom's window title names the PR's card, when it has one, the PR, and the
   assert.equal(bloomLabel(PR, null), "PR 8123");
   assert.equal(bloomLabel(PR, "BL-17226", " Save a page while its Motion preview plays "), "BL-17226 PR 8123: Save a page while its Motion preview plays");
   assert.equal(bloomLabel(PR, "BL-17226", "  "), "BL-17226 PR 8123");
+  assert.equal(bloomLabel(PR, "BL-17226", "BL-17226 Save a page"), "BL-17226 PR 8123: Save a page");
+  assert.equal(bloomLabel(PR, "BL-17226", "BL-17226: Save a page"), "BL-17226 PR 8123: Save a page");
+  assert.equal(bloomLabel(PR, "BL-17226", "BL-17226"), "BL-17226 PR 8123");
 });
 
 test("a test build of Bloom starts while another Bloom runs, and its title names the PR", () => {
