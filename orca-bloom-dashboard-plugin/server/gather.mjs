@@ -198,11 +198,12 @@ export async function gatherCard(id, repos) {
 /**
  * Gathers the facts and returns them: { gatheredAt, core, board, boardActivity, boards, cards, worktrees,
  * prs, mergedPrs (mergedSequencePrs), reviewRequests, readyColumn, standup, backForReview, upForGrabs, blocking, staleWorktrees, unavailable }. `board` as on the command line;
+ * `known` the URLs of PRs that the developer has just reviewed or merged, which GitHub's search may not know of yet (reviewedCards);
  * `core` leaves out the last four and each worktree's git state, which makes it one YouTrack
  * query, one read of the agile board's sprints and one of each board's columns (readyColumns), one `orca worktree list`, two `gh pr list` per repo (open, and merged) and one GitHub search. Throws when Orca, YouTrack or GitHub cannot
  * be read: a failed read is an error, never an empty list.
  */
-export async function gather({ board: boardArg = null, core = false } = {}) {
+export async function gather({ board: boardArg = null, core = false, known = [] } = {}) {
   // Worktrees and the agents in them.
   const list = (await orca("worktree", "list")).worktrees.filter(w => !w.isArchived);
   const ps = core ? new Map() : new Map((await orca("worktree", "ps")).worktrees.map(w => [w.path, w]));
@@ -320,7 +321,7 @@ export async function gather({ board: boardArg = null, core = false } = {}) {
   // whole either.
   let reviewed = null, backForReview = null, standup = null;
   const readReviewed = async () => {
-    try { reviewed = await reviewedCards(yt, dev.github, dev.youtrack.login); }
+    try { reviewed = await reviewedCards(yt, dev.github, dev.youtrack.login, known); }
     catch (e) { cannot("backForReview", "list reviewed cards", e); unavailable.standup = unavailable.backForReview; }
     await Promise.all([
       (async () => {
@@ -406,10 +407,11 @@ if (isMain(import.meta.url)) {
     if (!out || !id || !repos.length) throw new Error("usage: node gather.mjs <out.json> --card <id> <owner/repo>...");
     writeFileSync(out, JSON.stringify(await gatherCard(id, repos), null, 2));
   } else {
-    const args = process.argv.slice(2).filter(a => a !== "--core");
+    const args = process.argv.slice(2).filter(a => a !== "--core" && !a.startsWith("--known="));
     const out = args[0];
-    if (!out) throw new Error("usage: node gather.mjs <out.json> [board|all] [--core]");
-    const result = await gather({ board: args[1]?.trim() || null, core: process.argv.includes("--core") });
+    if (!out) throw new Error("usage: node gather.mjs <out.json> [board|all] [--core] [--known=<PR URL>,...]");
+    const known = (process.argv.find(a => a.startsWith("--known=")) || "--known=").slice(8).split(",").filter(Boolean);
+    const result = await gather({ board: args[1]?.trim() || null, core: process.argv.includes("--core"), known });
     writeFileSync(out, JSON.stringify(result, null, 2));
     if (result.boardActivity) console.log(`chose ${result.board}, the board with the most cards updated in the last 14 days: ${Object.entries(result.boardActivity).map(([b, n]) => `${b} ${n}`).join(", ")}`);
     console.log(`wrote ${out}${result.board ? ` for ${result.board}` : " for every board"}:${result.cards.length} cards, ${result.worktrees.length} worktrees, ${result.prs.length} PRs, ${result.staleWorktrees?.length ?? "?"} worktrees of resolved cards`);

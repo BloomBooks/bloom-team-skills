@@ -93,7 +93,7 @@ import { VIEWER_REPO, FIX_MODEL, FIX_DONE_FILE, FIX_RUN_NAME, nextPatch, version
 import os from "node:os";
 import { mergeUnderWay, makeSettler, updateProblemNow } from "./merge-hold.mjs";
 import { headScript } from "./page-guard.mjs";
-import { leftLine, onePr } from "./reviewed.mjs";
+import { leftLine, somePrs } from "./reviewed.mjs";
 
 const execFileP = promisify(execFile);
 const args = process.argv.slice(2);
@@ -355,10 +355,16 @@ const CLAIM_MS = 10 * 60_000;
 // show them (rows.mjs, withCarried): [{ line, at }]. keptCarried drops each after a full gather.
 let carried = [];
 const backLines = () => withCarried(extras.backForReview ?? null, carried);
+// The PRs that the developer reviewed or merged lately, as far as the service knows: pr -> when.
+// Each full gather reads them by URL (gather.mjs, `known`), since GitHub's search, which it finds
+// the developer's reviews through, can take minutes to learn of one.
+const handled = new Map();
+const HANDLED_MS = 30 * 60_000;
+const knownPrs = () => [...handled].filter(([, at]) => Date.now() - at < HANDLED_MS).map(([pr]) => pr);
 // The review lists as the page shows them now: with those claims, and with each claim's age, so that
 // a stale claim of the developer's goes to the top of "Yours to review" and a PR that others claimed
 // shows under "Review up for grabs" only once their claims are stale (claims.mjs, claimAges).
-const reviewLists = () => claimAges(withClaims({ reviewRequests: remote?.reviewRequests ?? null, upForGrabs: extras.upForGrabs ?? null, backForReview: backLines() }, [...claims.values()]), Date.now());
+const reviewLists = () => claimAges(withClaims({ reviewRequests: remote?.reviewRequests ?? null, upForGrabs: extras.upForGrabs ?? null }, [...claims.values()]), Date.now());
 function gather(full, after = false) {
   if (gathering) {
     if (after || (full && !gatheringFor.full) || boardWanted() !== gatheringFor.board) gatherAgain = { full: !!full || !!gatherAgain?.full };
@@ -376,26 +382,29 @@ function gather(full, after = false) {
       // In a process of its own: gather.mjs runs gh and git synchronously, which would hold up
       // the hooks. A full gather takes about a minute, mostly GitHub's searches; the limit leaves
       // room for the days when GitHub answers slowly.
-      const a = [path.join(serviceDir, "gather.mjs"), tmp, ...(board === null ? [] : [board || "all"]), ...(full ? [] : ["--core"])];
+      const known = full ? knownPrs() : [];
+      const a = [path.join(serviceDir, "gather.mjs"), tmp, ...(board === null ? [] : [board || "all"]), ...(full ? [] : ["--core"]), ...(known.length ? ["--known=" + known.join(",")] : [])];
       await execFileP(process.execPath, a, { windowsHide: true, maxBuffer: 16 << 20, timeout: 10 * 60_000 });
       const next = readJsonFile(tmp);
       if (!next) throw new Error("gather wrote nothing");
       const now = Date.now();
       const left = leftReviewRequests(remote?.reviewRequests, next.reviewRequests);
-      if (left.length) { note(null, `left Yours to review: ${left.join(", ")}`); carryLeft(left.map(pr => remote.reviewRequests.find(f => f.pr === pr)), next.cards); }
+      if (left.length) note(null, `left Yours to review: ${left.join(", ")}`);
       // A PR claimed from the dashboard shows under "Yours to review" before GitHub's search lists the
       // request, and the developer can review or merge it before it ever does, so it never leaves.
-      const unlisted = [...claims.values()].filter(c => c.claimed && !next.reviewRequests?.some(f => f.pr === c.pr) && !backLines()?.some(f => f.pr === c.pr));
-      if (unlisted.length) carryLeft(unlisted.map(c => c.line), next.cards);
+      const back = new Set((backLines() || []).map(f => f.pr));
+      const unlisted = [...claims.values()].filter(c => c.claimed && !left.includes(c.pr) && !next.reviewRequests?.some(f => f.pr === c.pr) && !back.has(c.pr));
+      const leaving = [...left.map(pr => remote.reviewRequests.find(f => f.pr === pr)), ...unlisted.map(c => c.line)];
+      if (leaving.length) carryLeft(leaving, next.cards);
       if (!full && left.length) gatherAgain = { full: true };
       for (const c of next.cards) { const was = remote?.cards.find(x => x.id === c.id); if (was && was.state !== c.state) note(null, `${c.id}: State ${was.state} -> ${c.state}`); }
       // A PR for several cards has an entry for each (gather.mjs, openPrs); note each change once.
       for (const p of new Map(next.prs.map(p => [p.url, p])).values()) { const was = remote?.prs.find(x => x.url === p.url); if (was && (was.isDraft !== p.isDraft || was.checks !== p.checks || was.mergeable !== p.mergeable)) note(null, `${p.card || "PR " + p.number}: PR ${p.number} is ${p.isDraft ? "draft" : "ready"}, ${p.mergeable}, CI ${p.checks || "none"}`); }
       remote = next;
       boards = next.boards || boards;
-      if (full) carried = keptCarried(carried, next.backForReview, began, next.cards);
+      if (full) carried = keptCarried(carried, began);
       if (full) { extras = { standup: next.standup, backForReview: next.backForReview, upForGrabs: next.upForGrabs, blocking: next.blocking, staleWorktrees: next.staleWorktrees, unavailable: next.unavailable, at: now }; removedWorktrees.clear(); }
-      for (const c of claims.values()) if (claimShown({ reviewRequests: remote.reviewRequests, upForGrabs: extras.upForGrabs }, c) || backLines()?.some(f => f.pr === c.pr) || now - c.at > CLAIM_MS) claims.delete(c.pr);
+      for (const c of claims.values()) if (claimShown({ reviewRequests: remote.reviewRequests, upForGrabs: extras.upForGrabs, backForReview: backLines() }, c) || now - c.at > CLAIM_MS) claims.delete(c.pr);
       if (board === null && next.board) writeJsonFile(dataFile("board.json"), { board: next.board });
       sources.github = { at: now, error: "" }; sources.youtrack = { at: now, error: "" };
       sources.gather.at = now;
@@ -420,30 +429,35 @@ function gather(full, after = false) {
 }
 
 // A PR that left "Yours to review" because the developer reviewed or merged it has its line under
-// "Back with you for review" at once (reviewed.mjs, leftLine), read from GitHub for that PR alone:
-// the full gather finds such a PR through GitHub's search, which can take minutes to learn of the
-// review. `lines` are the PRs' lines under "Yours to review", and `cards` the gathered cards, for
-// their State. A PR under "Yours to review" is usually on someone else's card, which the gathered
-// cards seldom hold, so the State of such a card is read from YouTrack, once the PR turns out to be
-// reviewed.
+// "Back with you for review" at once (reviewed.mjs, leftLine), read from GitHub for these PRs alone,
+// and a full gather follows that reads them by URL (`handled`) and judges their cards from all
+// their PRs. `lines` are the PRs' lines under "Yours to review", and `cards` the gathered cards: a
+// card that they hold in a State other than Ready For Code Review is not back with you. A card that
+// they do not hold, usually someone else's, counts as in Ready For Code Review until the full
+// gather reads it.
 async function carryLeft(lines, cards) {
+  lines = lines.filter(l => /^BL-\d+$/.test(l?.id || ""));
+  if (!lines.length) return;
+  let prs;
+  try { prs = await somePrs(lines.map(l => l.pr), dev.github || ""); }
+  catch (e) { log(`could not read ${lines.map(l => l.pr).join(", ")} from GitHub: ${e.message}`); return; }
+  let any = false;
   for (const l of lines) {
-    if (!/^BL-\d+$/.test(l.id || "")) continue;
-    try {
-      const pr = await onePr(l.pr, dev.github || "");
-      const line = pr && leftLine({ id: l.id, url: l.url, summary: l.summary, state: IN_REVIEW }, pr, (dev.github || "").toLowerCase());
-      if (!line || (cards.find(c => c.id === l.id)?.state ?? await cardState(l.id)) !== IN_REVIEW) continue;
-      carried = [...carried.filter(c => c.line.pr !== line.pr), { line, at: Date.now() }];
-      note(null, `${l.id}: ${line.pr} is back with you (${line.followUp})`);
-    } catch (e) { log(`could not read ${l.pr} after it left Yours to review: ${e.message}`); }
+    const state = cards.find(c => c.id === l.id)?.state ?? IN_REVIEW;
+    const line = prs.has(l.pr) && state === IN_REVIEW ? leftLine({ id: l.id, url: l.url, summary: l.summary, state }, prs.get(l.pr), (dev.github || "").toLowerCase()) : null;
+    if (!line) continue;
+    const now = Date.now();
+    carried = [...carried.filter(c => c.line.pr !== line.pr), { line, at: now }];
+    handled.set(line.pr, now);
+    // The PR is back with you, so it is no longer yours to review, nor up for grabs.
+    claims.delete(line.pr);
+    if (extras.upForGrabs) extras = { ...extras, upForGrabs: extras.upForGrabs.filter(f => f.pr !== line.pr) };
+    note(null, `${l.id}: ${line.pr} is back with you (${line.followUp})`);
+    any = true;
   }
+  if (!any) return;
   recompute();
-}
-
-// A card's State in YouTrack, read as the Bot.
-async function cardState(id) {
-  const i = await (await callService("youtrack", `/issues/${id}?fields=customFields(name,value(name))`)).json();
-  return i.customFields?.find(f => f.name === "State")?.value?.name ?? "";
+  gather(true, true);
 }
 
 // ---- Reviewable: the developer's review marks, and the comments that wait ----------------------
@@ -1777,22 +1791,19 @@ async function mergeApprovedPr(pr) {
   try { await execFileP("gh", ["pr", "merge", pr, "--merge"], { windowsHide: true, timeout: 120_000 }); }
   catch (e) { throw new Error("GitHub did not merge it: " + String(e.stderr || e.message).trim().split("\n")[0]); }
   note(null, `merged ${pr}`);
-  carried = [...carried.filter(c => c.line.pr !== pr), { line: { ...line, merged: true, followUp: "merged", readyToMerge: false }, at: Date.now() }];
+  const now = Date.now();
+  carried = [...carried.filter(c => c.line.pr !== pr), { line: { ...line, merged: true, followUp: "merged", readyToMerge: false }, at: now }];
+  handled.set(pr, now);
   recompute();
   gather(true, true);
   return { message: "Merged" };
 }
 
 // Ready For Testing: moves a card whose last PR the developer merged, from its line under "Merged
-// by you", to Ready For Testing. The card's lines leave the list at once, and a full gather follows.
+// by you", to Ready For Testing, for the testers. The card's lines leave the list at once, and a full gather follows.
 async function moveToTesting(card) {
-  const refusal = readyForTestingRefusal(backLines(), card);
+  const refusal = readyForTestingRefusal(extras.backForReview, carried, card);
   if (refusal) throw new Error(refusal);
-  // A line judged from one PR (a carried one) cannot know of the card's other PRs; GitHub can.
-  let open;
-  try { open = JSON.parse((await execFileP("gh", ["search", "prs", `${card} in:title`, "--owner", "BloomBooks", "--state", "open", "--json", "url"], { windowsHide: true })).stdout); }
-  catch (e) { throw new Error("could not ask GitHub whether the card has an open PR: " + String(e.stderr || e.message).trim().split("\n")[0]); }
-  if (open.length) throw new Error(`${card} still has an open PR (${open.map(p => p.url).join(", ")}), so it stays in Ready For Code Review`);
   await setCardState(card, "Ready For Testing");
   carried = carried.filter(c => c.line.id !== card);
   if (extras.backForReview) extras = { ...extras, backForReview: extras.backForReview.filter(f => f.id !== card) };
@@ -1851,7 +1862,7 @@ async function runOrBuild(target, front) {
   const { wt, args, what } = parseBranch(target) ? await branchCheckout(target) : await prCheckout(target, view);
   const exe = path.join(wt.path, BLOOM_EXE);
   const now = view?.state === "ready" && norm(view.worktree) === norm(wt.path) ? await checkoutNow(wt.path).catch(() => ({})) : {};
-  if (!runsBuild(view, { ...now, built: fs.existsSync(exe) })) return startTestBuild(target, wt, args);
+  if (!runsBuild(view, { ...now, built: fs.existsSync(exe) })) return startTestBuild(target, wt, args, what);
   await startBloom(wt.path, args);
   note(norm(wt.path), `ran the test build of ${target}`);
   return { message: wt.fact ? `Started Bloom, though perhaps not on ${what} latest code. ` + wt.fact : "Started Bloom." };
@@ -1892,7 +1903,8 @@ async function testPr(pr, front) {
 // Starts a test build of a PR, or of a branch (baseTarget), in its worktree `wt` (ensurePrWorktree's
 // or ensureBranchWorktree's): runs test-build.mjs in a new terminal tab of the worktree, which
 // starts Bloom with the arguments `args` once it is built.
-async function startTestBuild(pr, wt, args) {
+// `what` names whose code the worktree holds, as prCheckout gives it.
+async function startTestBuild(pr, wt, args, what) {
   const file = statusFile(testBuildDir, pr);
   writeJsonFile(file, { pr, worktree: wt.path, setup: await setupCommand(), run: args, state: "building", step: "starting", startedAt: Date.now() });
   // A path goes into the command bare when it needs no quotes: an Orca CLI that is a .cmd file
@@ -1907,9 +1919,7 @@ async function startTestBuild(pr, wt, args) {
     try { fs.rmSync(file); } catch {}
     throw new Error(`could not start the build in a terminal of ${wt.path}: ${e.message}`);
   }
-  const branch = parseBranch(pr)?.branch;
-  const what = branch ? branch + "'s" : "the PR's";
-  const before = wt.created ? `Made a worktree for ${branch || "the PR"}.` : wt.fact ? `The build is of the worktree as it stands, perhaps not ${what} latest code. ` + wt.fact
+  const before = wt.created ? `Made a worktree for ${parseBranch(pr)?.branch || "the PR"}.` : wt.fact ? `The build is of the worktree as it stands, perhaps not ${what} latest code. ` + wt.fact
     : wt.updated ? `Pulled ${what} latest commits.` : `The worktree already had ${what} latest commit.`;
   note(norm(wt.path), `test build of ${pr} started (${before})`);
   readPsSoon();

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { allowAction, cardRows, codeSince, computeRow, groupOf, originalBranch, originalPrNote, prRowTitle, parseSequencePlan, reviewLine, testLine, runTarget, shownBuilds, mergeRefusal, readyForTestingRefusal, withCarried, keptCarried, CARRY_MS, withClaims, claimShown, leftReviewRequests, prSets, sequenceOf, sequencePosition, sequenceViews, splitOffBrief, splitOffCheck, splittingWorktree, stateOf, wantsRow, readyForWork, workUpForGrabs } from "./rows.mjs";
+import { allowAction, cardRows, codeSince, computeRow, groupOf, originalBranch, originalPrNote, prRowTitle, parseSequencePlan, reviewLine, testLine, runTarget, shownBuilds, mergeRefusal, readyForTestingRefusal, withCarried, keptCarried, withClaims, claimShown, leftReviewRequests, prSets, sequenceOf, sequencePosition, sequenceViews, splitOffBrief, splitOffCheck, splittingWorktree, stateOf, wantsRow, readyForWork, workUpForGrabs } from "./rows.mjs";
 
 const card = { id: "BL-1", url: "u", summary: "A card", state: "In Progress", approvedPlan: false, updated: "2026-11-01" };
 const pr = { url: "https://github.com/BloomBooks/BloomDesktop/pull/9", isDraft: true, mergeable: "MERGEABLE", checks: "SUCCESS", changedFiles: 3, additions: 10, deletions: 2, report: "https://bloombooks.github.io/dev-process-artifacts/r.html", reportDecisions: 0 };
@@ -580,12 +580,13 @@ test("runTarget: an open PR runs itself, a merged one the branch it went into, o
   assert.equal(runTarget({ pr: url, merged: true }), null);
 });
 
-test("readyForTestingRefusal: the flask moves only a card whose line says you merged its last PR", () => {
+test("readyForTestingRefusal: the flask moves only a card that a full gather judged, from all its PRs, as one whose last PR you merged", () => {
   const back = [{ id: "BL-1", followUp: "merged" }, { id: "BL-2", followUp: "approved" }];
-  assert.equal(readyForTestingRefusal(back, "BL-1"), "");
-  assert.match(readyForTestingRefusal(back, "BL-2"), /BL-2 as one whose last PR you merged/);
-  assert.match(readyForTestingRefusal(back, "BL-3"), /BL-3/);
-  assert.match(readyForTestingRefusal(null, "BL-1"), /press Refresh/);
+  const carried = [{ line: { id: "BL-4", followUp: "merged" } }];
+  assert.equal(readyForTestingRefusal(back, carried, "BL-1"), "");
+  assert.match(readyForTestingRefusal(back, carried, "BL-2"), /BL-2 as one whose last PR you merged/);
+  assert.match(readyForTestingRefusal(back, carried, "BL-4"), /still reading BL-4's PRs/, "a carried line judged one PR only");
+  assert.match(readyForTestingRefusal(null, [], "BL-1"), /press Refresh/);
 });
 
 test("withCarried: a carried line replaces its PR's gathered line, or comes first when the gather has none", () => {
@@ -598,16 +599,9 @@ test("withCarried: a carried line replaces its PR's gathered line, or comes firs
   assert.deepEqual(withCarried(null, [{ line: left }]), [left]);
 });
 
-test("keptCarried: a carried line stays until the gather shows its PR, its card leaves Ready For Code Review, or GitHub's search has had time", () => {
-  const pr = n => "https://github.com/BloomBooks/BloomDesktop/pull/" + n;
-  const at = 1_000_000;
-  const c = (n, more = {}) => ({ line: { id: "BL-" + n, pr: pr(n), followUp: "merged" }, at, ...more });
-  const carried = [c(1), c(2), c(3), c(4)];
-  const kept = keptCarried(carried, [{ pr: pr(1) }], at + 60_000, [{ id: "BL-2", state: "Ready For Testing" }, { id: "BL-3", state: "Ready For Code Review" }]);
-  assert.deepEqual(kept.map(k => k.line.id), ["BL-3", "BL-4"], "BL-1 is gathered, BL-2 moved on, BL-4's card is not on the board");
-  assert.deepEqual(keptCarried(carried, null, at - 1000).map(k => k.line.id), ["BL-1", "BL-2", "BL-3", "BL-4"], "a gather that began before the carry, and read no list");
-  assert.deepEqual(keptCarried(carried, [], at + CARRY_MS + 1), [], "a gather that began long after had time to find them");
-  assert.deepEqual(keptCarried([c(5)], [{ id: "BL-5", pr: pr(55), followUp: "new" }], at).map(k => k.line.id), [], "the gather judged the card from all its PRs: another one is open");
+test("keptCarried: a full gather judges every PR carried before it began, so only the later ones stay", () => {
+  const c = (n, at) => ({ line: { id: "BL-" + n, pr: "https://github.com/BloomBooks/BloomDesktop/pull/" + n }, at });
+  assert.deepEqual(keptCarried([c(1, 100), c(2, 200), c(3, 300)], 200).map(k => k.line.id), ["BL-3"]);
 });
 
 test("shownBuilds: a runnable PR's build or none, a running build always, a finished build of a PR no longer runnable never", () => {
@@ -630,15 +624,12 @@ test("mergeRefusal: Merge acts only on a PR you approved that GitHub says can me
   assert.match(mergeRefusal(null, pr(1)), /as one you approved/);
 });
 
-test("withClaims: a claim ends once its PR is back with you, reviewed or merged before GitHub listed the request", () => {
+test("claimShown: a claim ends once its PR is back with you, reviewed or merged before GitHub listed the request", () => {
   // BL-17203: claimed at 20:57:37, merged 21 s later; GitHub's search never listed the request.
-  const pr = n => "https://github.com/BloomBooks/BloomDesktop/pull/" + n;
-  const line = { id: "BL-17203", pr: pr(9026), summary: "spans" };
-  const lists = { reviewRequests: [], upForGrabs: [line], backForReview: [{ id: "BL-17203", pr: pr(9026), followUp: "merged" }] };
-  const shown = withClaims(lists, [{ pr: pr(9026), claimed: true, line, at: 1 }]);
-  assert.deepEqual(shown.reviewRequests, [], "not under Yours to review, so the page shows its merged line");
-  assert.deepEqual(shown.upForGrabs, [], "nor up for grabs, as an older full gather had it");
-  assert.deepEqual(withClaims({ ...lists, backForReview: [] }, [{ pr: pr(9026), claimed: true, line, at: 1 }]).reviewRequests.map(f => f.pr), [pr(9026)], "until then the claim shows");
+  const pr = "https://github.com/BloomBooks/BloomDesktop/pull/9026";
+  const lists = { reviewRequests: [], upForGrabs: [{ pr }] };
+  assert.equal(claimShown(lists, { pr, claimed: true }), false, "not listed anywhere yet: the claim still shows");
+  assert.equal(claimShown({ ...lists, backForReview: [{ pr, followUp: "merged" }] }, { pr, claimed: true }), true);
 });
 
 test("withClaims: a claim or unclaim shows in the review lists before a gather reads it", () => {

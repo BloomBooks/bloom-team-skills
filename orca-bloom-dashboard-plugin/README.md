@@ -273,15 +273,20 @@ The service moves only a card that such a line offers (`readyForTestingRefusal` 
 `server/rows.mjs`) to Ready For Testing, which takes the card off the list.
 
 "Back with you for review" comes from the full gather, which finds the developer's reviews through
-GitHub's search, and that search can take minutes to learn of a review just submitted. So when a PR
-leaves "Yours to review" (`leftReviewRequests`), the service reads that PR alone from GitHub
-(`onePr` in `server/reviewed.mjs`) and, when the developer approved or merged it and its card is in
-Ready For Code Review, carries its line (`leftLine`) until a full gather shows it. The Merge button
-carries the merged line the same way. `withCarried` in `server/rows.mjs` adds the carried lines to
-the list, and `keptCarried` drops each one once a full gather shows its PR, its card leaves Ready
-For Code Review, or a full gather began more than five minutes after it was carried. So a PR that
-the developer approves and merges on GitHub moves within a minute from "Yours to review" to
-"Merged by you", without a gap.
+GitHub's search, and that search can take minutes to learn of a review just submitted. So the
+service keeps the PRs that the developer has just reviewed or merged (`handled` in
+`server/service.mjs`): a PR that leaves "Yours to review" (`leftReviewRequests`), a PR claimed from
+the dashboard that GitHub never listed as a request before the developer reviewed it, and a PR
+merged with the Merge button. Each full gather for the next 30 minutes reads those PRs by URL
+(`gather.mjs --known`, `addJustHandled` in `server/reviewed.mjs`) and judges their cards from all
+their PRs, as it judges every card. Until the gather that follows has done so, the service
+carries a line for each such PR, judged from that PR alone (`somePrs` and `leftLine` in
+`server/reviewed.mjs`): `withCarried` in `server/rows.mjs` adds the carried lines to the list, and
+`keptCarried` drops each one at the first full gather that began after it was carried. A claim ends
+once its PR is back with you (`claimShown`). So a PR that the developer approves and merges on
+GitHub moves within a minute from "Yours to review" to "Merged by you", without a gap. The flask
+does not act on a carried line, which knows nothing of the card's other PRs; it says to try again
+in a minute.
 
 A reviewer can also run a PR. The service lists, in the state's `testBuilds`, each BloomDesktop PR
 that a line under "Yours to review" or "Back with you for review" offers (`runnableLines` and

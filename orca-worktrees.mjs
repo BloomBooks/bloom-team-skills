@@ -326,9 +326,7 @@ export async function createWorktree({ card, title, pr, words, repo = "bloombook
   const head = await prHeadBranch(repo, prNumber);
   const prBase = (await execFileP("gh", ["pr", "view", String(prNumber), "-R", repo, "--json", "baseRefName", "--jq", ".baseRefName"], { windowsHide: true })).stdout.trim();
   await execFileP("git", ["-C", repoPath, "fetch", "origin", head], { windowsHide: true });
-  const before = new Set((await orca("worktree", "list")).worktrees.map(w => norm(w.path)));
-  const r = await orca(...args, "--name", head.replace(/\//g, "-"), "--base-branch", "origin/" + head, "--pr", prNumber);
-  const wt = r.worktree?.path || (await orca("worktree", "list")).worktrees.find(w => w.repoId === repoId && !before.has(norm(w.path)))?.path;
+  const wt = await newWorktreePath(repoId, () => orca(...args, "--name", head.replace(/\//g, "-"), "--base-branch", "origin/" + head, "--pr", prNumber));
   if (!wt) throw new Error("Orca made the worktree but did not say where; switch it to " + head + " by hand");
   const orcaBranch = (await execFileP("git", ["-C", wt, "rev-parse", "--abbrev-ref", "HEAD"], { windowsHide: true })).stdout.trim();
   // A local branch named like the PR's makes "git switch" use it; otherwise it creates one tracking origin.
@@ -344,6 +342,15 @@ export async function createWorktree({ card, title, pr, words, repo = "bloombook
   const launch = await launchClaude(wt, firstMessage(facts, prompt));
   log("created " + wt + " on " + head + " for " + (card || pr));
   return { path: wt, branch: head, base: prBase || main, launch };
+}
+
+// Runs `create`, an `orca worktree create` in the repo Orca knows as `repoId`, and resolves to the
+// new worktree's path: the one Orca's answer gives, or else the one of the repo's worktrees that
+// was not there before. Undefined when there is neither.
+async function newWorktreePath(repoId, create) {
+  const before = new Set((await orca("worktree", "list")).worktrees.map(w => norm(w.path)));
+  const r = await create();
+  return r.worktree?.path || (await orca("worktree", "list")).worktrees.find(w => w.repoId === repoId && !before.has(norm(w.path)))?.path;
 }
 
 // The Orca worktree (not archived) of `repo` ("owner/name") whose branch is `head`, a PR's branch,
@@ -447,9 +454,7 @@ export async function ensureBranchWorktree({ repo, branch, setup }) {
   const repoId = await orcaRepoId(repo);
   const repoPath = (await orca("repo", "list")).repos.find(r => r.id === repoId)?.path;
   await execFileP("git", ["-C", repoPath, "fetch", "origin", branch], { windowsHide: true });
-  const before = new Set((await orca("worktree", "list")).worktrees.map(w => norm(w.path)));
-  const r = await orca("worktree", "create", "--repo", "id:" + repoId, "--no-parent", ...(setup ? ["--setup", setup] : []), "--name", name, "--base-branch", "origin/" + branch);
-  const wt = r.worktree?.path || (await orca("worktree", "list")).worktrees.find(w => w.repoId === repoId && !before.has(norm(w.path)))?.path;
+  const wt = await newWorktreePath(repoId, () => orca("worktree", "create", "--repo", "id:" + repoId, "--no-parent", ...(setup ? ["--setup", setup] : []), "--name", name, "--base-branch", "origin/" + branch));
   if (!wt) throw new Error(`Orca made a worktree for ${branch} but did not say where`);
   log("created " + wt + " on origin/" + branch + " for test builds");
   return { path: wt, created: true, updated: false, fact: null };

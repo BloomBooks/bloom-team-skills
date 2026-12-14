@@ -637,21 +637,24 @@ export function mergeRefusal(backForReview, pr) {
 }
 
 /**
- * Why the Ready For Testing button may not move `card` to Ready For Testing, or "" when it may: the
- * card must have a line under "Back with you for review" that says the developer merged its last PR
- * (followUp "merged").
- *   backForReview  that list's lines, or null when it has not been read
+ * Why the Ready For Testing button may not move `card` to Ready For Testing, or "" when it may: a
+ * full gather must have judged the card, from all its PRs, as one whose last PR the developer merged
+ * (followUp "merged"). A carried line (withCarried) judged one PR only, so it does not count.
+ *   backForReview  the gathered lines, or null when they have not been read
+ *   carried        the carried lines, [{ line }]
  */
-export function readyForTestingRefusal(backForReview, card) {
-  return (backForReview || []).some(f => f.id === card && f.followUp === "merged") ? ""
-    : `the dashboard does not list ${card || "that card"} as one whose last PR you merged; press Refresh`;
+export function readyForTestingRefusal(backForReview, carried, card) {
+  if ((backForReview || []).some(f => f.id === card && f.followUp === "merged")) return "";
+  if (carried.some(c => c.line.id === card)) return `the dashboard is still reading ${card}'s PRs from GitHub; try again in a minute`;
+  return `the dashboard does not list ${card || "that card"} as one whose last PR you merged; press Refresh`;
 }
 
 /**
  * "Back with you for review" with the lines that the service carries (`carried`, [{ line }]) for PRs
- * that it learned of before the full gather that reads the list could: one that left "Yours to
- * review" (reviewed.mjs, leftLine), or one that the Merge button merged. A carried line takes the
- * place of the gathered line of its PR, or goes first when the gather has none.
+ * that it learned of before a full gather could judge them: one that left "Yours to review", a
+ * claimed one that the developer reviewed before GitHub listed the request (reviewed.mjs,
+ * leftLine), or one that the Merge button merged. A carried line takes the place of the gathered
+ * line of its PR, or goes first when the gather has none.
  *   backForReview  the gathered lines, or null when they have not been read
  */
 export function withCarried(backForReview, carried) {
@@ -661,18 +664,11 @@ export function withCarried(backForReview, carried) {
 }
 /**
  * The carried lines (`carried`, [{ line, at }], `at` being when the service learned of the PR) that
- * still have a place after a full gather that began at `began` gathered the lines `gathered`: a
- * line goes when the gather has a line for its PR or its card (the gather judges all of a card's
- * PRs, where a carried line judged one), when the card's State (`cards`, the gathered cards
- * [{ id, state }]) shows that it left Ready For Code Review, or when the gather began more than
- * CARRY_MS after the line was carried, since by then GitHub's search knew of the PR.
+ * a full gather which began at `began` did not judge: the ones carried after it began. The service
+ * gives each full gather the PRs it carries (gather.mjs, `known`), so a gather that began later has
+ * judged each of them from all of its card's PRs, and its answer replaces the carried line.
  */
-export const CARRY_MS = 5 * 60_000;
-export function keptCarried(carried, gathered, began, cards = []) {
-  const shown = new Set((gathered || []).flatMap(f => [f.pr, f.id]));
-  return carried.filter(c => !shown.has(c.line.pr) && !shown.has(c.line.id) && began - c.at <= CARRY_MS
-    && (cards.find(k => k.id === c.line.id)?.state ?? IN_REVIEW) === IN_REVIEW);
-}
+export const keptCarried = (carried, began) => carried.filter(c => c.at > began);
 
 /**
  * The review lists with the claims and unclaims that GitHub has taken, ahead of the gathers that
@@ -682,10 +678,8 @@ export function keptCarried(carried, gathered, began, cards = []) {
  * "Yours to review" as claimed; an unclaim takes it out of "Yours to review", and the full gather
  * puts it back under "Review up for grabs" when the card still belongs there. A claimed line drops
  * the claims of other people that it carried under "Review up for grabs" (a "Take over"), and is
- * the developer's own claim, made at the claim's time. A claim whose PR has a line under "Back with
- * you for review" is over: the developer has reviewed or merged the PR since, so it is not theirs
- * to review any more, though GitHub never listed the request.
- *   lists   { reviewRequests, upForGrabs, backForReview }, each a list of lines or null
+ * the developer's own claim, made at the claim's time.
+ *   lists   { reviewRequests, upForGrabs }, each a list of lines or null
  *   claims  [{ pr, claimed, line, at }], one per PR; line is the PR's line when it was claimed, at
  *           the time of the claim (ms)
  */
@@ -693,7 +687,6 @@ export function withClaims(lists, claims) {
   let { reviewRequests, upForGrabs } = lists;
   const without = (l, pr) => l && l.filter(f => f.pr !== pr);
   for (const c of claims) {
-    if (lists.backForReview?.some(f => f.pr === c.pr)) { upForGrabs = without(upForGrabs, c.pr); continue; }
     if (c.claimed) {
       upForGrabs = without(upForGrabs, c.pr);
       if (reviewRequests && !reviewRequests.some(f => f.pr === c.pr && f.claimed)) {
@@ -705,11 +698,14 @@ export function withClaims(lists, claims) {
   return { ...lists, reviewRequests, upForGrabs };
 }
 /**
- * Whether gathered lists ({ reviewRequests, upForGrabs }) already show a claim or unclaim
- * ({ pr, claimed }), so that withClaims no longer needs to apply it.
+ * Whether lists ({ reviewRequests, upForGrabs, backForReview }) already show a claim or unclaim
+ * ({ pr, claimed }), so that withClaims no longer needs to apply it. A claim whose PR is back with
+ * you is over too: the developer has reviewed or merged the PR, though GitHub may never have listed
+ * the request.
  */
 export function claimShown(lists, { pr, claimed }) {
   const listed = l => !!l?.some(f => f.pr === pr);
+  if (claimed && listed(lists.backForReview)) return true;
   return claimed ? !!lists.reviewRequests?.some(f => f.pr === pr && f.claimed) && !listed(lists.upForGrabs) : !!lists.reviewRequests && !listed(lists.reviewRequests);
 }
 

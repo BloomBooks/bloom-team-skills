@@ -28,6 +28,7 @@ import { ORGS, bareTitle, orgsQuery, workstreamOf } from "./row-facts.mjs";
 import { historyStart } from "./history-days.mjs";
 import { openClaims } from "./claims.mjs";
 import { isMain } from "../../is-main.mjs";
+import { parsePr } from "../../orca-worktrees.mjs";
 
 const DAYS = 14;
 // How far back the search for PRs reaches. Past DAYS, a review stays on the list only when its
@@ -237,7 +238,9 @@ export async function mergedByMe(githubLogin, from = historyStart(), ask = query
 
 /**
  * yt(path, params) calls the YouTrack REST API and returns the parsed JSON; githubLogin and
- * youtrackLogin are the developer's logins, and gh must be signed in. Returns
+ * youtrackLogin are the developer's logins, and gh must be signed in. justHandled are the URLs of
+ * PRs that the developer has just reviewed or merged, which are read whether the searches list
+ * them yet or not. Returns
  * [{ id, url, summary, state, pr, merged, commentedAt, acts, said, author, owner, byWorker,
  * mergedByOther }], newest first. id is the card id, or "<repo>#<number>" for a PR that names no
  * card (whose url is then the PR's, and whose state is ""); commentedAt is the time of the
@@ -245,7 +248,7 @@ export async function mergedByMe(githubLogin, from = historyStart(), ask = query
  * whether the developer commented or reviewed, not only merged; author is the PR's GitHub login; and
  * mergedByOther names whoever else merged the PR, or is "".
  */
-export async function reviewedCards(yt, githubLogin, youtrackLogin) {
+export async function reviewedCards(yt, githubLogin, youtrackLogin, justHandled = []) {
   const since = Date.now() - DAYS * 864e5;
   const day = new Date(Date.now() - FOLLOW_UP_DAYS * 864e5).toISOString().slice(0, 10);
   const me = githubLogin.toLowerCase();
@@ -267,6 +270,7 @@ export async function reviewedCards(yt, githubLogin, youtrackLogin) {
     found.set(i.html_url, { owner, repo, number: i.number });
   }
   for (const { url, ...pr } of merged) found.set(url, pr);
+  addJustHandled(found, justHandled);
 
   const prs = [...found.values()];
   const data = await graphqlBatches(prs.map((p, n) => `p${n}: repository(owner: ${JSON.stringify(p.owner)}, name: ${JSON.stringify(p.repo)}) { pullRequest(number: ${p.number}) { ${prFields("comments { totalCount }")} } }`));
@@ -296,6 +300,19 @@ export async function reviewedCards(yt, githubLogin, youtrackLogin) {
     }
   }
   return out.sort((a, b) => b.commentedAt.localeCompare(a.commentedAt));
+}
+
+/**
+ * Adds to `found` (Map url -> { owner, repo, number }, the PRs that reviewedCards reads) the PRs
+ * whose URLs are `urls`, which the developer has just reviewed or merged: GitHub's search may not
+ * list them yet. A URL that is no PR's, or that `found` has, is left out.
+ */
+export function addJustHandled(found, urls) {
+  for (const url of urls) {
+    const p = parsePr(url);
+    if (p && !found.has(url)) { const [owner, repo] = p.repo.split("/"); found.set(url, { owner, repo, number: Number(p.number) }); }
+  }
+  return found;
 }
 
 /**
@@ -363,31 +380,31 @@ export function backLine(card, f, commentedAt) {
 }
 
 /**
- * The line of "Back with you for review" for a PR that has just left "Yours to review", before the
- * full gather can show it: GitHub's search, which that gather uses, can take minutes to learn of a
- * review that the developer has just submitted. `pr` is the PR as prFacts gives it for the
- * developer `me`, and `card` ({ id, url, summary, state }) the line under "Yours to review" that it
- * left, with the card's State when the dashboard knows it. Judged from this PR alone, as
- * cardFollowUps judges a card's PRs; null when it needs nothing of the developer, or the developer
- * has not reviewed it.
+ * The line of "Back with you for review" for a PR that has just left "Yours to review", until the
+ * full gather that reads it (gather.mjs, `known`) shows the card judged from all its PRs. `pr` is
+ * the PR as prFacts gives it for the developer `me`, and `card` ({ id, url, summary, state }) the
+ * line under "Yours to review" that it left. Judged from this PR alone, as cardFollowUps judges a
+ * card's PRs; null when it needs nothing of the developer, or the developer has neither reviewed
+ * nor merged it.
  */
 export function leftLine(card, pr, me) {
-  if (!pr.mine.length && !(pr.merged && pr.mergedBy === me)) return null;
+  if (!pr.merged && !pr.mine.length) return null;
   const f = cardFollowUps([pr], me)[0];
   return f ? backLine(card, f, pr.mine.at(-1) || pr.mergedAt) : null;
 }
 
-/** One PR, its GitHub URL `url`, as prFacts gives it for the developer me, or null when GitHub has no such PR. */
-export async function onePr(url, me, ask = undefined) {
-  const query = prQuery("p", url);
-  if (!query) return null;
-  const data = await graphqlBatches([query], ask);
-  return data.p?.pullRequest ? prFacts(data.p.pullRequest, me.toLowerCase()) : null;
+/** The PRs whose GitHub URLs are `urls`, as prFacts gives them for the developer me, in one request: Map url -> record, leaving out a URL that is no PR's. */
+export async function somePrs(urls, me, ask = undefined) {
+  const queries = urls.map((u, k) => prQuery("p" + k, u));
+  const data = queries.some(Boolean) ? await graphqlBatches(queries.filter(Boolean), ask) : {};
+  return new Map(urls.flatMap((u, k) => data["p" + k]?.pullRequest ? [[u, prFacts(data["p" + k].pullRequest, me.toLowerCase())]] : []));
 }
 // The GraphQL query, under `alias`, for the PR_FIELDS of the PR whose GitHub URL is `url`, or null for no PR's URL.
 function prQuery(alias, url) {
-  const [, owner, repo, number] = String(url).match(/github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)/) || [];
-  return number ? `${alias}: repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(repo)}) { pullRequest(number: ${number}) { ${PR_FIELDS} } }` : null;
+  const p = parsePr(url);
+  if (!p) return null;
+  const [owner, repo] = p.repo.split("/");
+  return `${alias}: repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(repo)}) { pullRequest(number: ${p.number}) { ${PR_FIELDS} } }`;
 }
 
 /**

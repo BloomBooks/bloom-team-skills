@@ -1,7 +1,7 @@
 // Tests for the rules of "Back with you for review" in reviewed.mjs. Run: node --test "orca-bloom-dashboard-plugin/**/*.test.mjs"
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cardFollowUps, cardPrs, cardReviewers, cardsUnderReview, foundByBranch, graphqlBatches, isAssignee, leftLine, mergedByMe, onePr, prFacts, readyToMerge, workerOwner } from "./reviewed.mjs";
+import { cardFollowUps, cardPrs, cardReviewers, cardsUnderReview, foundByBranch, graphqlBatches, addJustHandled, isAssignee, leftLine, mergedByMe, somePrs, prFacts, readyToMerge, workerOwner } from "./reviewed.mjs";
 import { emojisByPriority, grabbable, grabOrder } from "./up-for-grabs.mjs";
 
 const ME = "johnthomson";
@@ -408,19 +408,30 @@ test("leftLine: a PR that left Yours to review is back with you at once when you
   assert.equal(leftLine(card, pr(9031, { mine, myVerdict: "approved", authorAt: "2026-12-14T19:00:00.000Z" }), ME).followUp, "approved");
   assert.equal(leftLine(card, merged(9031, ME, "2026-12-14T20:06:35Z"), ME).followUp, "merged", "merged with no review of yours");
   assert.equal(leftLine(card, merged(9031, "hatton", "2026-12-14T20:06:35Z", { mine }), ME), null, "someone else's merge is theirs to follow through");
+  assert.equal(leftLine(card, pr(9031, { closed: true, mine }), ME), null, "closed without merging");
   assert.equal(leftLine(card, pr(9031), ME), null, "you neither reviewed nor merged it: the request was taken back");
 });
 
-test("onePr: reads one PR by its URL, with the branch it merges into, and null for no PR", async () => {
+test("somePrs: reads the PRs by their URLs in one request, with the branch each merges into, leaving out what is no PR", async () => {
   let query = "";
   const ask = async q => { query = q; return { data: { p: { pullRequest: {
     url: "https://github.com/BloomBooks/BloomDesktop/pull/9031", number: 9031, title: "BL-17274 Fix", headRefName: "BL-17274-fix", baseRefName: "master",
     merged: true, closed: true, mergedAt: "2026-12-14T20:06:35Z", mergedBy: { login: "JohnThomson" }, author: { login: "bloom-greenhouse" },
     comments: { nodes: [] }, reviews: { nodes: [] }, commits: { nodes: [] },
   } } } }; };
-  const f = await onePr("https://github.com/BloomBooks/BloomDesktop/pull/9031", "JohnThomson", ask);
-  assert.match(query, /repository\(owner: "BloomBooks", name: "BloomDesktop"\) \{ pullRequest\(number: 9031\)/);
+  const url = "https://github.com/BloomBooks/BloomDesktop/pull/9031";
+  const found = await somePrs(["https://example.com/x", url], "JohnThomson", async q => { const d = await ask(q); return { data: { p1: d.data.p } }; });
+  assert.match(query, /p1: repository\(owner: "bloombooks", name: "bloomdesktop"\) \{ pullRequest\(number: 9031\)/);
+  assert.deepEqual([...found.keys()], [url]);
+  const f = found.get(url);
   assert.deepEqual([f.base, f.merged, f.mergedBy, f.cards], ["master", true, "johnthomson", ["BL-17274"]]);
-  assert.equal(await onePr("https://example.com/x", "JohnThomson", ask), null);
-  assert.equal(await onePr("https://github.com/BloomBooks/BloomDesktop/pull/1", "JohnThomson", async () => ({ data: { p: { pullRequest: null } } })), null);
+  assert.equal((await somePrs([url], "JohnThomson", async () => ({ data: { p0: { pullRequest: null } } }))).size, 0, "GitHub has no such PR");
+  assert.equal((await somePrs([], "JohnThomson", async () => assert.fail("no request for nothing"))).size, 0);
+});
+
+test("addJustHandled: the PRs you just reviewed or merged are read whether GitHub's search lists them yet or not", () => {
+  const listed = "https://github.com/BloomBooks/BloomDesktop/pull/1";
+  const found = new Map([[listed, { owner: "BloomBooks", repo: "BloomDesktop", number: 1 }]]);
+  addJustHandled(found, [listed, "https://github.com/BloomBooks/BloomDesktop/pull/9026", "https://example.com/x"]);
+  assert.deepEqual([...found.values()], [{ owner: "BloomBooks", repo: "BloomDesktop", number: 1 }, { owner: "bloombooks", repo: "bloomdesktop", number: 9026 }]);
 });
