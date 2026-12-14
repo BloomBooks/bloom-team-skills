@@ -391,14 +391,7 @@ function gather(full, after = false) {
       const next = readJsonFile(tmp);
       if (!next) throw new Error("gather wrote nothing");
       const now = Date.now();
-      const left = leftReviewRequests(remote?.reviewRequests, next.reviewRequests);
-      if (left.length) note(null, `left Yours to review: ${left.join(", ")}`);
-      // A PR claimed from the dashboard shows under "Yours to review" before GitHub's search lists the
-      // request, and the developer can review or merge it before it ever does, so it never leaves.
-      const back = new Set((backLines() || []).map(f => f.pr));
-      const unlisted = [...claims.values()].filter(c => c.claimed && !left.includes(c.pr) && !next.reviewRequests?.some(f => f.pr === c.pr) && !back.has(c.pr));
-      const leaving = [...left.map(pr => remote.reviewRequests.find(f => f.pr === pr)), ...unlisted.map(c => c.line)];
-      if (leaving.length) carryLeft(leaving, next.cards);
+      const left = carryLeaving(remote?.reviewRequests, next.reviewRequests, next.cards);
       if (!full && left.length) gatherAgain = { full: true };
       for (const c of next.cards) { const was = remote?.cards.find(x => x.id === c.id); if (was && was.state !== c.state) note(null, `${c.id}: State ${was.state} -> ${c.state}`); }
       // A PR for several cards has an entry for each (gather.mjs, openPrs); note each change once.
@@ -432,6 +425,19 @@ function gather(full, after = false) {
   return gathering;
 }
 
+// The PRs under "Yours to review" in `before` that `after` no longer lists, which carryLeft puts
+// under "Back with you for review"; `cards` are the cards read with `after`. Returns their URLs.
+function carryLeaving(before, after, cards) {
+  const left = leftReviewRequests(before, after);
+  if (left.length) note(null, `left Yours to review: ${left.join(", ")}`);
+  // A PR claimed from the dashboard shows under "Yours to review" before GitHub's search lists the
+  // request, and the developer can review or merge it before it ever does, so it never leaves.
+  const back = new Set((backLines() || []).map(f => f.pr));
+  const unlisted = [...claims.values()].filter(c => c.claimed && !left.includes(c.pr) && !after?.some(f => f.pr === c.pr) && !back.has(c.pr));
+  const leaving = [...left.map(pr => before.find(f => f.pr === pr)), ...unlisted.map(c => c.line)];
+  if (leaving.length) carryLeft(leaving, cards);
+  return left;
+}
 // A PR that left "Yours to review" because the developer reviewed or merged it has its line under
 // "Back with you for review" at once (reviewed.mjs, leftLine), read from GitHub for these PRs alone,
 // and a full gather follows that reads them by URL (`handled`) and judges their cards from all
@@ -528,6 +534,7 @@ async function quickCheck() {
   // A gather may have ended during the read; the facts go into whatever it left.
   const { next, notes } = applyQuick(remote, facts, dev.youtrack.login);
   for (const n of notes) note(null, "quick check: " + n);
+  carryLeaving(remote.reviewRequests, next.reviewRequests, next.cards);
   const now = Date.now();
   log(`quick check read ${facts.issues.length} cards, ${facts.prs.length} PRs and ${facts.reviewRequests.length} review requests in ${now - startedAt} ms`);
   lastQuick = { facts, at: now };

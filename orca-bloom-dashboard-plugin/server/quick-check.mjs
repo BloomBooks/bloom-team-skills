@@ -12,7 +12,7 @@
 //
 // Run on its own to see what it finds: node quick-check.mjs
 
-import { ghJson } from "./gh.mjs";
+import { ghGraphql } from "./gh.mjs";
 import { FIELDS, cardFrom, yt } from "./gather.mjs";
 import { reviewRequests as requestsFor } from "./review-requests.mjs";
 import { cardsOf, checksState, reportOf } from "./row-facts.mjs";
@@ -81,7 +81,7 @@ export async function quickRead(remote, dev, yt) {
   const [byId, assigned, gh, reviewRequests] = await Promise.all([
     issuesById((remote.cards || []).map(c => c.id), yt),
     yt("/issues", { query: `Assignee: {${dev.youtrack.login}} #Unresolved`, fields: FIELDS, $top: "500" }),
-    ghJson(["api", "graphql", "-f", "query=" + prQuery(urls, dev.github, gatheredRepos(remote))]),
+    ghGraphql(prQuery(urls, dev.github, gatheredRepos(remote))),
     requestsFor(dev.github),
   ]);
   const { byId: prs, found } = prNodes(gh.data);
@@ -91,7 +91,7 @@ export async function quickRead(remote, dev, yt) {
     ...assigned.map(i => cardFrom(i, dev.youtrack.login)).filter(c => !board || c.board?.toLowerCase() === board).map(c => c.id)]);
   const shown = new Set(urls);
   const added = found.filter(n => !shown.has(n.url) && cardsOf(n.headRefName, n.title).some(c => cards.has(c))).map(n => n.url);
-  if (added.length) prs.push(...prNodes((await ghJson(["api", "graphql", "-f", "query={" + prsById(added).join("\n") + "}"])).data).byId);
+  if (added.length) prs.push(...prNodes((await ghGraphql("{" + prsById(added).join("\n") + "}")).data).byId);
   return { issues: [...byId, ...assigned], prs, reviewRequests };
 }
 
@@ -100,7 +100,8 @@ export async function quickRead(remote, dev, yt) {
  * that gather.mjs keeps cards and PRs by, and notes of what changed:
  * { next, notes: [string] }.
  * - A card that the page shows takes its fresh facts, and leaves when it is neither assigned to
- *   the developer nor named by one of their worktrees. A card assigned to the developer that the
+ *   the developer nor named by one of their worktrees, or when it moved off the page's board. Its PRs
+ *   leave with it, as gather.mjs keeps only the PRs of the cards it keeps. A card assigned to the developer that the
  *   page lacks joins it when it is on the page's board.
  * - A PR that the page shows takes its fresh facts, and leaves once it is merged or closed. An open
  *   PR of the developer's that the page lacks joins it, one record for each card it names, when it
@@ -113,16 +114,18 @@ export function applyQuick(remote, facts, youtrackLogin) {
   const fresh = new Map(facts.issues.map(i => [i.idReadable, cardFrom(i, youtrackLogin)]));
   const named = new Set((remote.worktrees || []).map(w => w.card));
   const board = remote.board?.toLowerCase();
+  const offBoard = c => board && c.board?.toLowerCase() !== board;
   const known = new Set(remote.cards.map(c => c.id));
   const cards = [];
   for (const old of remote.cards) {
     const c = fresh.get(old.id) ?? old;
     if (c.state !== old.state) notes.push(`${c.id}: State ${old.state} -> ${c.state}`);
-    if (c.assignedToDeveloper || named.has(c.id)) cards.push(c);
+    if (offBoard(c)) notes.push(`${c.id} left the page: moved to ${c.board || "no board"}`);
+    else if (c.assignedToDeveloper || named.has(c.id)) cards.push(c);
     else notes.push(`${c.id} left the page: no longer assigned to you`);
   }
   for (const c of fresh.values()) {
-    if (known.has(c.id) || !c.assignedToDeveloper || (board && c.board?.toLowerCase() !== board)) continue;
+    if (known.has(c.id) || !c.assignedToDeveloper || offBoard(c)) continue;
     cards.push(c);
     notes.push(`${c.id} joined the page: assigned to you`);
   }
@@ -142,6 +145,7 @@ export function applyQuick(remote, facts, youtrackLogin) {
   const prs = [];
   const gone = new Set();
   for (const p of remote.prs) {
+    if (p.card && !onPage.has(p.card)) continue;
     const n = nodes.get(p.url);
     if (!n) { prs.push(p); continue; }
     if (n.state !== "OPEN") { gone.add(`PR ${p.number} is ${n.state.toLowerCase()}`); continue; }

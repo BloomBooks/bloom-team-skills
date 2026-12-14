@@ -99,3 +99,18 @@ test("issuesById reads the cards in one search, and each on its own when YouTrac
   assert.deepEqual(calls.slice(1), ["/issues issue id: BL-1, BL-404", "/issues/BL-1 ", "/issues/BL-404 "]);
   assert.deepEqual(await issuesById([], yt), []);
 });
+
+test("a card that moved off the page's board leaves it, with its PRs, even when it is still yours", () => {
+  const r = remote({ cards: [card("BL-1"), card("BL-2")], prs: [record(1, "BL-1"), record(2, "BL-2")] });
+  const { next, notes } = apply(r, { issues: [issue("BL-1", { board: "Bloom 6.7" })] });
+  assert.deepEqual(next.cards.map(c => c.id), ["BL-2"]);
+  assert.deepEqual(next.prs.map(p => p.number), [2]);
+  assert.ok(notes.includes("BL-1 left the page: moved to Bloom 6.7"));
+  assert.deepEqual(apply(remote({ board: null }), { issues: [issue("BL-1", { board: "Bloom 6.7" })] }).next.cards.map(c => c.id), ["BL-1"], "with every board shown, nothing moves off it");
+});
+
+test("a card that leaves because it is no longer yours takes its PRs with it", () => {
+  const r = remote({ cards: [card("BL-1"), card("BL-2")], prs: [record(1, "BL-1"), record(2, "BL-2")], worktrees: [] });
+  const { next } = apply(r, { issues: [issue("BL-2", { assignee: "JohnThomson" })] });
+  assert.deepEqual(next.prs.map(p => p.number), [1]);
+});
