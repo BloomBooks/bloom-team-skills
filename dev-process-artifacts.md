@@ -154,7 +154,8 @@ sibling path a card already links to:
 
 ```bash
 P="repos/BloomBooks/dev-process-artifacts/contents/deciders/<name>.html"
-SHA=$(gh api "$P" --jq .sha 2>/dev/null)          # empty on a first publish
+# On a first publish gh prints GitHub's 404 JSON on stdout and fails; || makes SHA empty.
+SHA=$(gh api "$P" --jq .sha 2>/dev/null) || SHA=""
 # Pipe the request body to --input -. Passing the base64 as a command-line argument
 # (-f content="$(base64 ...)") fails on any real report: a 25 KB page is a ~33 KB argument
 # and Git Bash rejects the call with "gh: Argument list too long".

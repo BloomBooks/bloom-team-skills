@@ -30,7 +30,7 @@ test("run as a script, it reads the file named first and prints the body", (t) =
   assert.equal(Buffer.from(body.content, "base64").toString(), "<html>report</html>");
   assert.equal(body.sha, "abc123");
 
-  // An empty sha, as `$(gh api ... --jq .sha)` gives on a first publish, creates the file.
+  // An empty sha, which the doc's sha lookup gives on a first publish, creates the file.
   assert.equal("sha" in run("First publish", ""), false);
 });
 
