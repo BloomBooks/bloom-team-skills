@@ -1,7 +1,7 @@
 // Tests for the rules of "Back with you for review" in reviewed.mjs. Run: node --test "orca-bloom-dashboard-plugin/**/*.test.mjs"
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cardFollowUps, cardPrs, cardReviewers, cardsUnderReview, foundByBranch, graphqlBatches, isAssignee, mergedByMe, prFacts, readyToMerge, workerOwner } from "./reviewed.mjs";
+import { backFollowUps, cardFollowUps, cardPrs, cardReviewers, cardsUnderReview, foundByBranch, graphqlBatches, addJustHandled, isAssignee, leftLine, mergedByMe, somePrs, prFacts, readyToMerge, workerOwner } from "./reviewed.mjs";
 import { emojisByPriority, grabbable, grabOrder } from "./up-for-grabs.mjs";
 
 const ME = "johnthomson";
@@ -341,22 +341,32 @@ test("mergedByMe: when GitHub times out on a request, it asks again in halves in
   assert.equal(found.length, 6, "every search's merge is found");
 });
 
-test("cardsUnderReview: a card in Ready For Code Review counts once the developer commented or reviewed, not for a merge alone", () => {
-  const line = (id, said, state = "Ready For Code Review") => ({ id, state, said, pr: id + "-pr" });
+test("cardsUnderReview: a card in Ready For Code Review counts once the developer commented, reviewed or merged, and keeps a line that said something", () => {
+  const line = (id, said, more = {}) => ({ id, state: "Ready For Code Review", said, mergedByMe: false, pr: id + "-pr", ...more });
   const cards = cardsUnderReview([
     line("BL-1", false),
     line("BL-2", true),
-    line("BL-3", false), line("BL-3", true),
-    line("BL-4", true, "Ready For Testing"),
+    line("BL-3", false, { mergedByMe: true }), line("BL-3", true),
+    line("BL-4", true, { state: "Ready For Testing" }),
+    line("BL-5", false, { mergedByMe: true }),
   ]);
-  assert.deepEqual([...cards.keys()], ["BL-2", "BL-3"]);
+  assert.deepEqual([...cards.keys()], ["BL-2", "BL-3", "BL-5"]);
   assert.equal(cards.get("BL-3").said, true);
+  assert.equal(cards.get("BL-5").said, false, "a card the developer only merged");
 });
 
-test("foundByBranch: a card's PRs that the search by title missed, unless the developer only merged them", () => {
-  const line = (id, pr, said) => ({ id, pr, said });
-  const reviewed = [line("BL-1", "a", true), line("BL-1", "b", false), line("BL-1", "c", true), line("BL-2", "d", true)];
-  assert.deepEqual(foundByBranch(reviewed, "BL-1", new Set(["a"])).map(r => r.pr), ["c"]);
+test("backFollowUps: a card the developer only merged shows only as merged by them, never as one to review", () => {
+  const prs = [merged(1, ME, "2026-11-02T00:00:00Z")];
+  assert.deepEqual(backFollowUps({ said: false }, prs, ME).map(f => f.followUp), ["merged"]);
+  const open = [merged(1, ME, "2026-11-02T00:00:00Z"), pr(2, { requested: [ME] })];
+  assert.deepEqual(backFollowUps({ said: false }, open, ME), [], "an open PR is not the merger's to review");
+  assert.deepEqual(backFollowUps({ said: true }, open, ME).map(f => f.followUp), ["new"]);
+});
+
+test("foundByBranch: a card's PRs that the search by title missed, which the developer commented on, reviewed or merged", () => {
+  const line = (id, pr, said, mergedByMe = false) => ({ id, pr, said, mergedByMe });
+  const reviewed = [line("BL-1", "a", true), line("BL-1", "b", false), line("BL-1", "c", true), line("BL-1", "e", false, true), line("BL-2", "d", true)];
+  assert.deepEqual(foundByBranch(reviewed, "BL-1", new Set(["a"])).map(r => r.pr), ["c", "e"]);
 });
 
 // Claimed reviews (claims.mjs): a PR whose every request is an unanswered claim may come back.
@@ -397,4 +407,41 @@ test("grabOrder then claimAges: a stale claimed PR comes back in its normal prio
   const shown = claimAges({ upForGrabs: grabOrder(lines, []) }, Date.parse("2026-12-02T09:00:00.000Z")).upForGrabs;
   assert.deepEqual(shown.map(l => l.pr), ["human", "worker-blocker-claimed", "worker"]);
   assert.equal(shown[1].claims[0].stale, true);
+});
+
+test("leftLine: a PR that left Yours to review is back with you at once when you merged or approved it", () => {
+  // BL-17274: claimed, then approved and merged on GitHub within a minute, while GitHub's search did not know of the review yet.
+  const card = { id: "BL-17274", url: "https://issues.bloomlibrary.org/youtrack/issue/BL-17274", summary: "Read-only collection", state: "Ready For Code Review" };
+  const mine = ["2026-12-14T20:06:19.000Z"];
+  const done = leftLine(card, merged(9031, ME, "2026-12-14T20:06:35Z", { mine, myVerdict: "approved", base: "master" }), ME);
+  assert.deepEqual([done.id, done.followUp, done.merged, done.base, done.commentedAt], ["BL-17274", "merged", true, "master", mine[0]]);
+  assert.equal(leftLine(card, pr(9031, { mine, myVerdict: "approved", authorAt: "2026-12-14T19:00:00.000Z" }), ME).followUp, "approved");
+  assert.equal(leftLine(card, merged(9031, ME, "2026-12-14T20:06:35Z"), ME).followUp, "merged", "merged with no review of yours");
+  assert.equal(leftLine(card, merged(9031, "hatton", "2026-12-14T20:06:35Z", { mine }), ME), null, "someone else's merge is theirs to follow through");
+  assert.equal(leftLine(card, pr(9031, { closed: true, mine }), ME), null, "closed without merging");
+  assert.equal(leftLine(card, pr(9031), ME), null, "you neither reviewed nor merged it: the request was taken back");
+});
+
+test("somePrs: reads the PRs by their URLs in one request, with the branch each merges into, leaving out what is no PR", async () => {
+  let query = "";
+  const ask = async q => { query = q; return { data: { p: { pullRequest: {
+    url: "https://github.com/BloomBooks/BloomDesktop/pull/9031", number: 9031, title: "BL-17274 Fix", headRefName: "BL-17274-fix", baseRefName: "master",
+    merged: true, closed: true, mergedAt: "2026-12-14T20:06:35Z", mergedBy: { login: "JohnThomson" }, author: { login: "bloom-greenhouse" },
+    comments: { nodes: [] }, reviews: { nodes: [] }, commits: { nodes: [] },
+  } } } }; };
+  const url = "https://github.com/BloomBooks/BloomDesktop/pull/9031";
+  const found = await somePrs(["https://example.com/x", url], "JohnThomson", async q => { const d = await ask(q); return { data: { p1: d.data.p } }; });
+  assert.match(query, /p1: repository\(owner: "bloombooks", name: "bloomdesktop"\) \{ pullRequest\(number: 9031\)/);
+  assert.deepEqual([...found.keys()], [url]);
+  const f = found.get(url);
+  assert.deepEqual([f.base, f.merged, f.mergedBy, f.cards], ["master", true, "johnthomson", ["BL-17274"]]);
+  assert.equal((await somePrs([url], "JohnThomson", async () => ({ data: { p0: { pullRequest: null } } }))).size, 0, "GitHub has no such PR");
+  assert.equal((await somePrs([], "JohnThomson", async () => assert.fail("no request for nothing"))).size, 0);
+});
+
+test("addJustHandled: the PRs you just reviewed or merged are read whether GitHub's search lists them yet or not", () => {
+  const listed = "https://github.com/BloomBooks/BloomDesktop/pull/1";
+  const found = new Map([[listed, { owner: "BloomBooks", repo: "BloomDesktop", number: 1 }]]);
+  addJustHandled(found, [listed, "https://github.com/BloomBooks/BloomDesktop/pull/9026", "https://example.com/x"]);
+  assert.deepEqual([...found.values()], [{ owner: "BloomBooks", repo: "BloomDesktop", number: 1 }, { owner: "bloombooks", repo: "bloomdesktop", number: 9026 }]);
 });

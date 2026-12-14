@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { allowAction, cardRows, codeSince, computeRow, groupOf, originalBranch, originalPrNote, prRowTitle, parseSequencePlan, reviewLine, testLine, shownBuilds, mergeRefusal, withClaims, claimShown, leftReviewRequests, prSets, sequenceOf, sequencePosition, sequenceViews, splitOffBrief, splitOffCheck, splittingWorktree, stateOf, wantsRow, readyForWork, workUpForGrabs } from "./rows.mjs";
+import { allowAction, cardRows, codeSince, computeRow, groupOf, originalBranch, originalPrNote, prRowTitle, parseSequencePlan, reviewLine, testLine, runTarget, shownBuilds, mergeRefusal, readyForTestingRefusal, withCarried, keptCarried, withClaims, claimShown, leftReviewRequests, prSets, sequenceOf, sequencePosition, sequenceViews, splitOffBrief, splitOffCheck, splittingWorktree, stateOf, wantsRow, readyForWork, workUpForGrabs } from "./rows.mjs";
 
 const card = { id: "BL-1", url: "u", summary: "A card", state: "In Progress", approvedPlan: false, updated: "2026-11-01" };
 const pr = { url: "https://github.com/BloomBooks/BloomDesktop/pull/9", isDraft: true, mergeable: "MERGEABLE", checks: "SUCCESS", changedFiles: 3, additions: 10, deletions: 2, report: "https://bloombooks.github.io/dev-process-artifacts/r.html", reportDecisions: 0 };
@@ -553,19 +553,57 @@ test("reviewLine: a PR that a review list offers, and only a Back line whose nex
   assert.equal(reviewLine({ reviewRequests: null, upForGrabs: null, backForReview: null }, pr(1)), null, "lists not read yet");
 });
 
-test("testLine: any PR under Yours to review, and every Back line whose PR is still open", () => {
+test("testLine: any PR under Yours to review, every Back line whose PR is still open, and the branch that a merged one went into", () => {
   const pr = n => "https://github.com/BloomBooks/BloomDesktop/pull/" + n;
   const lists = {
     reviewRequests: [{ id: "BloomBooks/BloomDesktop#1", pr: pr(1) }],
     upForGrabs: [{ id: "BL-2", pr: pr(2) }],
     backForReview: [{ id: "BL-3", pr: pr(3), followUp: "responded" }, { id: "BL-4", pr: pr(4), followUp: "approved" },
-      { id: "BL-5", pr: pr(5), followUp: "forgot" }, { id: "BL-6", pr: pr(6), followUp: "merged", merged: true }],
+      { id: "BL-5", pr: pr(5), followUp: "forgot" }, { id: "BL-6", pr: pr(6), followUp: "merged", merged: true, base: "master" },
+      { id: "BL-8", pr: pr(8), followUp: "merged", merged: true, base: "" }],
   };
   assert.deepEqual([1, 3, 4, 5].map(n => testLine(lists, pr(n))?.pr), [1, 3, 4, 5].map(pr));
   assert.equal(testLine(lists, pr(2)), null, "up for grabs until claimed");
-  assert.equal(testLine(lists, pr(6)), null, "already merged");
+  assert.equal(testLine(lists, pr(6)), null, "already merged: the PR's own branch is not run");
+  assert.equal(testLine(lists, "https://github.com/BloomBooks/BloomDesktop/tree/master")?.id, "BL-6", "a merged PR runs the branch it went into");
+  assert.equal(testLine(lists, pr(8)), null, "a merged PR whose branch is not known runs nothing");
   assert.equal(testLine(lists, pr(7)), null, "not listed");
   assert.equal(testLine(lists, ""), null);
+  assert.equal(testLine(lists, null), null);
+});
+
+test("runTarget: an open PR runs itself, a merged one the branch it went into, or nothing without a base", () => {
+  const url = "https://github.com/BloomBooks/BloomDesktop/pull/9031";
+  assert.equal(runTarget({ pr: url, merged: false, base: "master" }), url);
+  assert.equal(runTarget({ pr: url, merged: true, base: "master" }), "https://github.com/BloomBooks/BloomDesktop/tree/master");
+  assert.equal(runTarget({ pr: url, merged: true, base: "Version6.5" }), "https://github.com/BloomBooks/BloomDesktop/tree/Version6.5");
+  assert.equal(runTarget({ pr: url, merged: true }), null);
+});
+
+test("readyForTestingRefusal: the flask moves only a card that a full gather judged, from all its PRs, as one whose last PR you merged", () => {
+  const back = [{ id: "BL-1", followUp: "merged" }, { id: "BL-2", followUp: "approved" }];
+  const carried = [{ line: { id: "BL-4", followUp: "merged" } }];
+  const review = "Ready For Code Review";
+  assert.equal(readyForTestingRefusal(back, carried, "BL-1", review), "");
+  assert.match(readyForTestingRefusal(back, carried, "BL-1", "Has Comments"), /BL-1 is in Has Comments in YouTrack now/, "a teammate moved the card after the gather");
+  assert.match(readyForTestingRefusal(back, carried, "BL-2", review), /BL-2 as one whose last PR you merged/);
+  assert.match(readyForTestingRefusal(back, carried, "BL-4", review), /still reading BL-4's PRs/, "a carried line judged one PR only");
+  assert.match(readyForTestingRefusal(null, [], "BL-1", review), /press Refresh/);
+});
+
+test("withCarried: a carried line replaces its PR's gathered line, or comes first when the gather has none", () => {
+  const pr = n => "https://github.com/BloomBooks/BloomDesktop/pull/" + n;
+  const gathered = [{ id: "BL-1", pr: pr(1), followUp: "approved" }, { id: "BL-2", pr: pr(2), followUp: "new" }];
+  assert.equal(withCarried(gathered, []), gathered);
+  assert.equal(withCarried(null, []), null, "not read yet, and nothing carried");
+  const merged = { id: "BL-1", pr: pr(1), followUp: "merged" }, left = { id: "BL-3", pr: pr(3), followUp: "merged" };
+  assert.deepEqual(withCarried(gathered, [{ line: merged }, { line: left }]).map(f => [f.id, f.followUp]), [["BL-1", "merged"], ["BL-3", "merged"], ["BL-2", "new"]]);
+  assert.deepEqual(withCarried(null, [{ line: left }]), [left]);
+});
+
+test("keptCarried: a full gather judges every PR carried before it began, so only the later ones stay", () => {
+  const c = (n, at) => ({ line: { id: "BL-" + n, pr: "https://github.com/BloomBooks/BloomDesktop/pull/" + n }, at });
+  assert.deepEqual(keptCarried([c(1, 100), c(2, 200), c(3, 300)], 200).map(k => k.line.id), ["BL-3"]);
 });
 
 test("shownBuilds: a runnable PR's build or none, a running build always, a finished build of a PR no longer runnable never", () => {
@@ -586,6 +624,14 @@ test("mergeRefusal: Merge acts only on a PR you approved that GitHub says can me
   assert.match(mergeRefusal(back, pr(3)), /as one you approved/);
   assert.match(mergeRefusal(back, pr(4)), /as one you approved/);
   assert.match(mergeRefusal(null, pr(1)), /as one you approved/);
+});
+
+test("claimShown: a claim ends once its PR is back with you, reviewed or merged before GitHub listed the request", () => {
+  // BL-17203: claimed at 20:57:37, merged 21 s later; GitHub's search never listed the request.
+  const pr = "https://github.com/BloomBooks/BloomDesktop/pull/9026";
+  const lists = { reviewRequests: [], upForGrabs: [{ pr }] };
+  assert.equal(claimShown(lists, { pr, claimed: true }), false, "not listed anywhere yet: the claim still shows");
+  assert.equal(claimShown({ ...lists, backForReview: [{ pr, followUp: "merged" }] }, { pr, claimed: true }), true);
 });
 
 test("withClaims: a claim or unclaim shows in the review lists before a gather reads it", () => {

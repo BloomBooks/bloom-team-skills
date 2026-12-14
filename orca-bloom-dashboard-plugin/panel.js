@@ -35,6 +35,7 @@ async function act(body, failure = "Couldn't do that") {
   }
 }
 
+const drawState = drawWhenReleased(document);
 let reading = false, again = false;
 async function refresh() {
   if (reading) { again = true; return; }
@@ -69,7 +70,7 @@ async function refresh() {
   const json = JSON.stringify(s);
   if (json === lastJson) return;
   lastJson = json;
-  render(s);
+  drawState(() => render(s));
 }
 
 // ---- drawing ---------------------------------------------------------------------------------

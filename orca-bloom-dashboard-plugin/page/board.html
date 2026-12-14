@@ -109,8 +109,12 @@
 </div>
 
 <div class="wrap view" data-view="prs" hidden>
+  <section class="group" id="merged" hidden>
+    <h2>Merged by you <span class="info" tabindex="0" role="button" aria-label="About this list" aria-describedby="merged-tip"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg><span class="tip" role="tooltip" id="merged-tip">Cards in Ready For Code Review whose last PR you merged, with no PR still open. Either test the change yourself and then move the card to Closed or Has Comments in YouTrack, or hand it to the testers without testing it with the flask button. A PR that you approve and merge shows here within a minute, from GitHub or from the Merge button. The Bloom button builds and runs the branch that the PR merged into, usually master, as it is now on GitHub, in an Orca worktree of its own (test-build-master) that the dashboard keeps for this; a click when that branch has moved on builds it again. The flask button moves the card to Ready For Testing, for the testers; that, or any other change of the card's State, takes it off this list.</span></span></h2>
+    <ul class="lines" id="merged-list"></ul>
+  </section>
   <section class="group" id="back" hidden>
-    <h2>Back with you for review <span class="info" tabindex="0" role="button" aria-label="About this list" aria-describedby="back-tip"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg><span class="tip" role="tooltip" id="back-tip">Cards in Ready For Code Review whose PRs you reviewed, judged by the card's open PR: orange when its author has responded since your last comment, or it is a new PR you haven't commented on, or you approved it and it waits to be merged; amber when the card is probably in the wrong State: Has Comments if the author hasn't responded, Ready For Testing if you merged its last PR and none is open.</span></span></h2>
+    <h2>Back with you for review <span class="info" tabindex="0" role="button" aria-label="About this list" aria-describedby="back-tip"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg><span class="tip" role="tooltip" id="back-tip">Cards in Ready For Code Review whose PRs you reviewed, judged by the card's open PR: orange when its author has responded since your last comment, or it is a new PR you haven't commented on, or you approved it and it waits to be merged; amber when the card is probably in the wrong State: Has Comments if the author hasn't responded. A card whose last PR you merged is under "Merged by you" instead.</span></span></h2>
     <ul class="lines" id="back-list"></ul>
   </section>
 
@@ -355,7 +359,7 @@ function show(state) {
   renderCrowdin(state.crowdin);
   renderChain(state.chain);
   renderNightly(state.nightly);
-  document.getElementById("prs-empty").hidden = !["back", "requests", "grabs"].every(id => document.getElementById(id).hidden);
+  document.getElementById("prs-empty").hidden = !["merged", "back", "requests", "grabs"].every(id => document.getElementById(id).hidden);
   showCount("work-count", state.rows.length, "cards of yours in progress or with comments");
   showPrsCount(state);
   renderService();
@@ -383,9 +387,10 @@ boardPick.addEventListener("change", async () => {
   boardPick.blur();
 });
 
+const drawState = drawWhenReleased(document);
 function connect() {
   const stream = new EventSource(`/events?id=${clientId}&visible=${document.visibilityState === "visible" ? 1 : 0}`);
-  stream.addEventListener("state", e => { connected = true; show(JSON.parse(e.data)); });
+  stream.addEventListener("state", e => { connected = true; const state = JSON.parse(e.data); drawState(() => show(state)); });
   // The service sends this as it exits because Orca has quit. Chrome closes the dashboard's own
   // window and refuses for a tab in an ordinary browser window, which then shows the lost service.
   stream.addEventListener("close", () => window.close());
@@ -595,7 +600,7 @@ const FOLLOW_UP = {
   new: { text: "New PR to review", title: "A PR on a card you reviewed before, with no comment from you yet" },
   approved: { text: "Approved: merge?", title: "Your latest review approved this PR and GitHub says it can merge now" },
   forgot: { text: "Move to Has Comments?", title: "In Ready For Code Review, but the author hasn't responded since your last comment on this PR" },
-  merged: { text: "Move to Ready For Testing?", title: "You merged the card's last PR and it has no open one, but the card is still in Ready For Code Review" },
+  merged: { text: "Merged", title: "You merged the card's last PR and it has no open one. Test it yourself and move the card to Closed or Has Comments, or hand it to the testers with the flask" },
   // A claim of the developer's own that has waited too long (claims.mjs), under "Yours to review" and "Reviews you claimed".
   "stale-claim": { text: f => `Claimed ${claimAgo(f.claim.hours)}, no review yet`,
     title: f => `You claimed this PR's review on ${new Date(f.claim.at).toLocaleString()} and have submitted no review since. Its age counts weekday hours only, and after 18 of them the PR is back on everyone else's Review up for grabs, where they can take it over.` },
@@ -630,6 +635,15 @@ function claimButton(pr, claim, takeOver = false) {
 function mergePrButton(pr) {
   return action("orca claim", "Merge this PR on GitHub with a merge commit", "Merge", () => act({ action: "merge-pr", pr }, "Couldn't merge the PR"), "merge:" + pr);
 }
+// The flask at the end of a line under "Merged by you": moves the card to Ready For Testing.
+const FLASK_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6M10 3v6.5L4.6 18.8A1.5 1.5 0 0 0 5.9 21h12.2a1.5 1.5 0 0 0 1.3-2.2L14 9.5V3"/><path d="M7.5 15h9"/></svg>';
+function testingButton(card) {
+  const title = `Hand ${card} to the testers without testing it yourself: moves it to Ready For Testing`;
+  const b = action("testing-icon", title, "", () => act({ action: "ready-for-testing", card }, `Couldn't move ${card} to Ready For Testing`), "ready-for-testing:" + card);
+  b.setAttribute("aria-label", title);
+  b.innerHTML = FLASK_ICON;
+  return b;
+}
 // The Orca button at the end of a line that offers the developer a review: opens the PR in an Orca
 // worktree with a new Claude in it, making the worktree first when Orca has none.
 function reviewOrcaButton(pr) {
@@ -656,23 +670,29 @@ const BLOOM_MARK = {
   none: '<svg class="sparkle" viewBox="0 0 20 20" width="13" height="13" aria-hidden="true"><path d="M10 0 Q11.4 8.6 20 10 Q11.4 11.4 10 20 Q8.6 11.4 0 10 Q8.6 8.6 10 0 Z"/></svg>',
   building: '<span class="ring"></span>', ready: "", failed: '<span class="bang">!</span>',
 };
-function bloomButton(pr) {
-  const build = testBuilds[pr];
+// `target` is the PR, or for a merged PR the branch that it went into (rows.mjs, runTarget), whose
+// name is `branch`.
+function bloomButton(target, branch = null) {
+  const build = testBuilds[target];
   if (!build) return null;
-  const step = BUILD_STEP[build.step], tab = "the Test build tab of the PR's worktree in Orca";
+  const it = branch || "this PR";
+  const step = BUILD_STEP[build.step], tab = `the Test build tab of ${branch ? branch + "'s" : "the PR's"} worktree in Orca`;
   const title = {
-    none: () => "Run this PR: opens its worktree in Orca (making it when there is none), runs the setup script, makes a Release build of Bloom there and starts it",
-    building: () => `Building this PR for testing since ${clock(build.startedAt)}${step ? ", now running " + step : ""}. Click to see the build's output in ${tab}.`,
-    ready: () => `Run the Release build of this PR that was made at ${clock(build.endedAt)} from commit ${build.commit.slice(0, 7)}. A click first looks for newer code, on GitHub and in the worktree; when there is some, it builds that and starts Bloom once the build succeeds.`,
+    none: () => branch ? `Run ${branch}: brings the Orca worktree that the dashboard keeps for testing ${branch} (making it when there is none) up to ${branch}'s latest commit on GitHub, runs the setup script, makes a Release build of Bloom there and starts it`
+      : "Run this PR: opens its worktree in Orca (making it when there is none), runs the setup script, makes a Release build of Bloom there and starts it",
+    building: () => `Building ${it} for testing since ${clock(build.startedAt)}${step ? ", now running " + step : ""}. Click to see the build's output in ${tab}.`,
+    ready: () => `Run the Release build of ${it} that was made at ${clock(build.endedAt)} from commit ${build.commit.slice(0, 7)}. A click first looks for newer code, on GitHub and in the worktree; when there is some, it builds that and starts Bloom once the build succeeds.`,
     failed: () => `The test build failed${step ? " during " + step : ""}: ${build.reason}. Click to build again and run Bloom; ${tab} shows the output.`,
   }[build.state]();
-  const b = action("bloom-icon " + build.state, title, "", async () => {
+  const b = action("bloom-icon " + build.state + (branch ? " branch" : ""), title, "", async () => {
     // The service's message says what the click did, and why when Bloom or the build is perhaps not of the PR's latest code.
-    const answer = await act({ action: "test-pr", pr, front: FRONT }, "Couldn't run or build the PR");
+    const answer = await act({ action: "test-pr", pr: target, front: FRONT }, `Couldn't run or build ${branch || "the PR"}`);
     if (answer?.message) showNote(answer.message);
-  }, "test-pr:" + pr);
+  }, "test-pr:" + target);
   b.setAttribute("aria-label", title);
   b.innerHTML = BLOOM_ICON + BLOOM_MARK[build.state];
+  // A branch's button names the branch, so that "Run master" reads apart from a PR's Bloom button.
+  if (branch) b.append(el("span", { class: "branch-name" }, branch));
   return b;
 }
 // The GitHub avatar of the person who opened a PR (a GitHub login), with their login as its tip. A
@@ -749,12 +769,18 @@ function renderRequests(items) {
 // whose PR the service lets the developer run has a Bloom button (bloomButton gives null for the
 // rest); only the lines whose next step is the review have the Orca button. The PRs that the
 // developer approved show again on My Work, under "Approved by you, not merged".
+// A card whose last PR the developer merged is listed only under "Merged by you", where its Bloom
+// button runs the branch that the PR went into, and the flask moves the card to Ready For Testing.
 function renderBack(items) {
   const backLine = f => lineItem(f, f.commentedAt, "You last commented",
-    [f.followUp === "approved" && f.readyToMerge ? mergePrButton(f.pr) : null, bloomButton(f.pr), REVIEW_NEXT.has(f.followUp) ? reviewOrcaButton(f.pr) : null]);
+    [f.followUp === "approved" && f.readyToMerge ? mergePrButton(f.pr) : null, f.run ? bloomButton(f.run, f.merged ? f.base : null) : null,
+      REVIEW_NEXT.has(f.followUp) ? reviewOrcaButton(f.pr) : null, f.followUp === "merged" ? testingButton(f.id) : null]);
   const shown = (items || []).filter(f => !requestedPrs.has(f.pr));
+  const merged = document.getElementById("merged-list");
+  merged.replaceChildren(...shown.filter(f => f.followUp === "merged").map(backLine));
+  document.getElementById("merged").hidden = !merged.childNodes.length;
   const ul = document.getElementById("back-list");
-  ul.replaceChildren(...shown.map(backLine));
+  ul.replaceChildren(...shown.filter(f => f.followUp !== "merged").map(backLine));
   document.getElementById("back").hidden = !showUnreadable(ul, unavailable.backForReview, items) && !ul.childNodes.length;
   const approved = document.getElementById("work-approved-list");
   approved.replaceChildren(...shown.filter(f => f.followUp === "approved").map(backLine));

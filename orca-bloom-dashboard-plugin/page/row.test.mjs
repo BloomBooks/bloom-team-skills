@@ -7,7 +7,7 @@ import vm from "node:vm";
 
 const context = vm.createContext({});
 vm.runInContext(fs.readFileSync(new URL("./row.js", import.meta.url), "utf8"), context);
-const { claimAgo, claimedBy, daysAgo, historyVerb, listNote, nightlyReviewableUrl } = context;
+const { claimAgo, claimedBy, daysAgo, drawWhenReleased, historyVerb, listNote, nightlyReviewableUrl } = context;
 
 test("daysAgo counts calendar days in the viewer's time zone, not 24-hour spans", () => {
   const now = new Date(2026, 11, 3, 9, 0);
@@ -85,4 +85,42 @@ test("claimAgo and claimedBy say how long ago a review was claimed, in weekday h
   assert.equal(claimedBy([{ by: "a", hours: 3 }, { by: "b", hours: 2 }, { by: "c", hours: 1 }]), "claimed by a 3 h ago, b 2 h ago and c 1 h ago");
   assert.equal(claimedBy([]), "");
   assert.equal(claimedBy(undefined), "");
+});
+
+test("drawWhenReleased holds a redraw while a mouse button is down, then does only the latest, after the release", () => {
+  const handlers = {};
+  const target = { addEventListener: (type, fn) => { handlers[type] = fn; } };
+  const later = [];
+  const draw = drawWhenReleased(target, f => later.push(f));
+  const drawn = [];
+  draw(() => drawn.push("a"));
+  assert.deepEqual(drawn, ["a"], "nothing held: drawn at once");
+  handlers.pointerdown();
+  draw(() => drawn.push("b"));
+  draw(() => drawn.push("c"));
+  assert.deepEqual(drawn, ["a"], "held: the button under the pointer stays, so its click lands");
+  handlers.pointerup();
+  assert.deepEqual(drawn, ["a"], "the release's click is handled first");
+  later.forEach(f => f());
+  assert.deepEqual(drawn, ["a", "c"], "then only the latest state is drawn");
+  handlers.pointerdown();
+  handlers.pointercancel();
+  assert.equal(later.length, 1, "a release with nothing waiting draws nothing");
+});
+
+test("drawWhenReleased: a release that the document never hears of counts once the window loses focus or the pointer moves with no button down", () => {
+  const handlers = {};
+  const target = { addEventListener: (type, fn) => { handlers[type] = fn; } };
+  const later = [];
+  const draw = drawWhenReleased(target, f => later.push(f));
+  handlers.pointerdown();
+  draw(() => {});
+  handlers.pointermove({ buttons: 1 });
+  assert.equal(later.length, 0, "still held while the button is down");
+  handlers.pointermove({ buttons: 0 });
+  assert.equal(later.length, 1, "released outside the window, then back over it");
+  handlers.pointerdown();
+  draw(() => {});
+  handlers.blur();
+  assert.equal(later.length, 2, "the window lost focus while held");
 });
