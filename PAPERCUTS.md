@@ -2,6 +2,12 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
 
 ---
 
+## 2026-12-14 — devin-review: Devin errors with "git provider rate limit"
+
+- **Cut:** Since about 18:00 UTC on 2026-12-14, Devin review jobs have ended with `status: errored` and "Devin Review could not finish: git provider rate limit", in at least six sessions (Greenhouse workers, BL-17460 in bloom-core-supabase and BloomLibrary2, bloom-image-gallery PR 36). A re-trigger errored the same way. The limit is on Devin's side, so nothing visible tells how big it is or when it resets: the message has no numbers, the jobs API sends no rate-limit headers, and the developer's own GitHub quota was nearly full. `devin-review` treats `error_message` as a generic failure; it does not say this one is transient, or when to fall back to a substitute reviewer.
+- **Idea:** In `devin-review`, name this error as an outcome of its own, `devin-unavailable (rate limit)`: re-trigger once after a few minutes, then let preflight substitute a reviewer, as for a large PR.
+- **Context:** bloom-image-gallery PR 36 preflight, Claude Opus 5.5 from Andrew Polk's machine during preflight.
+
 ## 2026-12-07 — The preflight report lists decisions with no way to answer them
 
 - **Cut:** John opened the preflight report for PR 9082 and found its open decisions without controls, as `references/report-artifact.md` says it should be ("The page has nothing to fill in"). The decider form that preflight then ran was outside an Orca chat, so it opened as a separate browser page and printed nothing to the session; John answered in the chat instead.
