@@ -5,7 +5,11 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { readJsonFile } from "./env.mjs";
+
+const execFileP = promisify(execFile);
 
 // The files that git keeps in its folder (`git rev-parse --absolute-git-dir`) for as long as a merge
 // or rebase that stopped is under way.
@@ -43,4 +47,10 @@ export function readUpdateProblem(stampFile, head) {
   const stamp = readJsonFile(stampFile);
   if (!stamp?.problem || !head || !String(stamp.head || "").startsWith(head)) return null;
   return { day: String(stamp.day), problem: String(stamp.problem) };
+}
+
+// readUpdateProblem with the HEAD that the clone at `repoDir` has now.
+export async function updateProblemNow(stampFile, repoDir) {
+  const head = await execFileP("git", ["-C", repoDir, "rev-parse", "HEAD"], { windowsHide: true }).then(r => r.stdout.trim(), () => "");
+  return readUpdateProblem(stampFile, head);
 }

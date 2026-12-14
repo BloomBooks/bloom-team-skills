@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { mergeUnderWay, makeSettler, readUpdateProblem } from "./merge-hold.mjs";
+import { spawnSync } from "node:child_process";
+import { mergeUnderWay, makeSettler, readUpdateProblem, updateProblemNow } from "./merge-hold.mjs";
 
 const tempDir = t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "merge-hold-"));
@@ -79,4 +80,18 @@ test("the update's problem shows only while the clone is at the commit where mai
   assert.deepEqual(readUpdateProblem(file, "abc1234"), { day: "2026-12-14", problem: "on topic: merging main conflicts in a.txt" });
   assert.equal(readUpdateProblem(file, "fff9999"), null);
   assert.equal(readUpdateProblem(file, ""), null);
+});
+
+test("the update's problem follows the clone's HEAD as it is now, not as it was when the service started", async t => {
+  const dir = tempDir(t);
+  const repo = path.join(dir, "clone"), file = path.join(dir, "stamp.json");
+  const env = { ...process.env, GIT_AUTHOR_NAME: "T", GIT_AUTHOR_EMAIL: "t@example.org", GIT_COMMITTER_NAME: "T", GIT_COMMITTER_EMAIL: "t@example.org" };
+  const git = (...a) => spawnSync("git", ["-C", repo, ...a], { encoding: "utf8", env }).stdout.trim();
+  spawnSync("git", ["init", "-q", repo]);
+  git("commit", "-q", "--allow-empty", "-m", "one");
+  git("commit", "-q", "--allow-empty", "-m", "two");
+  fs.writeFileSync(file, JSON.stringify({ day: "2026-12-14", problem: "conflicts in a.txt", head: git("rev-parse", "HEAD") }));
+  assert.deepEqual(await updateProblemNow(file, repo), { day: "2026-12-14", problem: "conflicts in a.txt" });
+  git("commit", "-q", "--allow-empty", "-m", "three");
+  assert.equal(await updateProblemNow(file, repo), null);
 });

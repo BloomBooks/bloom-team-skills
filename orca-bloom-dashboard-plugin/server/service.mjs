@@ -91,7 +91,7 @@ import { canTest, statusFile, bloomArgs, buildView, runsBuild, startBloom, BLOOM
 import { CHAIN_REPO, CHAIN_MODEL, MERGE_UP_DONE_FILE, liveVersions, chainSteps, mergeUpName, mergeUpWorktree, mergeUpOffer, mergeUpBrief } from "./version-chain.mjs";
 import { VIEWER_REPO, FIX_MODEL, FIX_DONE_FILE, FIX_RUN_NAME, nextPatch, versionsOf, withBump, checkScripts, fixWorktree, releaseView, fixBrief } from "./bloompub-release.mjs";
 import os from "node:os";
-import { mergeUnderWay, makeSettler, readUpdateProblem } from "./merge-hold.mjs";
+import { mergeUnderWay, makeSettler, updateProblemNow } from "./merge-hold.mjs";
 import { headScript } from "./page-guard.mjs";
 
 const execFileP = promisify(execFile);
@@ -717,11 +717,16 @@ function buildRows(now = Date.now()) {
 }
 
 // The day's update of this clone, which update-team-skills/auto-update.mjs records, read at most
-// once a minute.
+// once a minute with the clone's HEAD as it is then (a commit since the service started moves it).
 const updateStampFile = path.join(os.homedir(), ".claude", "bloom-team-skills-update.json");
 let updateProblem = null, updateReadAt = 0;
 function teamSkillsUpdateProblem() {
-  if (Date.now() - updateReadAt > 60_000) { updateProblem = readUpdateProblem(updateStampFile, code.commit); updateReadAt = Date.now(); }
+  if (Date.now() - updateReadAt > 60_000) {
+    updateReadAt = Date.now();
+    updateProblemNow(updateStampFile, repoDir).then(problem => {
+      if (JSON.stringify(problem) !== JSON.stringify(updateProblem)) { updateProblem = problem; recompute(); }
+    });
+  }
   return updateProblem;
 }
 function status() {
