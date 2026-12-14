@@ -342,9 +342,11 @@ particular, calls this repeatedly as a PR evolves). A stable marker makes it fin
   Include it regardless of whether the tracker renders HTML comments visibly — a stray marker line
   showing in the text is a fine price for reliable find-again.
 - **Find-or-create.** Before posting, list the card's comments (with their ids) via the tracker
-  skill and look for ones whose text contains `test-ideas`. (Search by that **substring**, not an
-  exact marker-line match — it also catches comments written with the older `bloom-test-ideas`
-  marker, so cards from before the rename are still found and get the new marker when refreshed.)
+  skill and look for the ones whose text, after any leading whitespace, **starts with** a marker
+  line: `<!-- test-ideas -->`, or the older `<!-- bloom-test-ideas -->`, so that cards from before
+  the rename are still found and get the new marker when refreshed. (Not a substring match: a
+  later reply that mentions the test-ideas comment would match too, and as the most recent match
+  it would be the one overwritten.)
   - **Found →** update the **most recent** marked comment in place, with the new full body (marker
     line included).
   - **None →** create a new comment (marker line included).

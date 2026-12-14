@@ -895,7 +895,7 @@ report. Do this before the test-ideas refresh, which is grounded in the same und
 - **Refresh the QA test-ideas comment (idempotent).** If a ticket id was found in Phase 0 and the tracker is  
  reachable, invoke the **`add-human-test-ideas`** skill against this branch's change  
 and post the result to the card. This runs on **every** preflight, so rely on that skill's  
-**update-in-place** default (it finds its own marked comment via `test-ideas` and rewrites  
+**update-in-place** default (it finds its own marked comment and rewrites  
 it) — do **not** let it stack a fresh comment each run just because preflight ran again. (The  
 skill may still *choose* to add a new "round 2" comment when history matters — e.g. testers  
 already worked the old notes and only part needs retesting; that deliberate case is fine, blind  
