@@ -387,9 +387,10 @@ boardPick.addEventListener("change", async () => {
   boardPick.blur();
 });
 
+const drawState = drawWhenReleased(document);
 function connect() {
   const stream = new EventSource(`/events?id=${clientId}&visible=${document.visibilityState === "visible" ? 1 : 0}`);
-  stream.addEventListener("state", e => { connected = true; show(JSON.parse(e.data)); });
+  stream.addEventListener("state", e => { connected = true; const state = JSON.parse(e.data); drawState(() => show(state)); });
   // The service sends this as it exits because Orca has quit. Chrome closes the dashboard's own
   // window and refuses for a tab in an ordinary browser window, which then shows the lost service.
   stream.addEventListener("close", () => window.close());
