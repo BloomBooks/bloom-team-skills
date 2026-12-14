@@ -15,6 +15,14 @@ function el(tag, attrs, ...kids) {
   return e;
 }
 
+// The note above a list that the service reads from GitHub, or "" for none. `reason` says why the
+// last read could not get all of the list. `items` is null while the service has not read the
+// list at all, as after it starts with no cache; it fills the list when its first read ends.
+function listNote(items, reason) {
+  if (reason) return `Couldn't read all of this list: ${reason}. The next refresh will try again.`;
+  return items == null ? "Still reading this list from GitHub…" : "";
+}
+
 function link(href, text) {
   return el("a", { href, target: "_blank", rel: "noopener" }, text);
 }
@@ -323,11 +331,21 @@ function claimedBy(claims) {
   return "claimed by " + (each.length < 3 ? each.join(" and ") : each.slice(0, -1).join(", ") + " and " + each.at(-1));
 }
 // What the developer did on a History line, in words: `kind` is "finished" (their own PR),
-// "worked" or "reviewed" (someone else's PR), and `d` is standup.mjs's didOf summary of the
+// "worked", "reviewed" (someone else's PR) or "card" (a YouTrack card), and `d` is standup.mjs's didOf summary of the
 // line's actions that day, absent from an older service. "You approved and merged",
 // "You commented (3) and merged", "You asked for changes (4 comments)", "Your PR was merged".
 function historyVerb(kind, d) {
   if (kind === "worked") return "You worked on";
+  // A card line: what the developer did on the YouTrack card (standup.mjs, cardEvents).
+  if (kind === "card") {
+    const parts = [];
+    if (d?.tested) parts.push("tested");
+    if (d?.commented) parts.push(d.comments > 1 ? `commented (${d.comments})` : "commented");
+    if (d?.edited) parts.push("edited");
+    if (d?.closed) parts.push("closed");
+    if (!parts.length) return "You updated";
+    return "You " + (parts.length > 1 ? parts.slice(0, -1).join(", ") + " and " + parts.at(-1) : parts[0]);
+  }
   // Without the summary, only the kind is known.
   if (!d) return kind === "finished" ? "Your PR" : "You reviewed";
   if (kind === "finished") return d.merged ? "Your PR was merged" : "Your PR went to review";

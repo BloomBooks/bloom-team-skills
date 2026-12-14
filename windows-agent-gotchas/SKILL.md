@@ -1,6 +1,6 @@
 ---
 name: windows-agent-gotchas
-description: Diagnose a tooling failure on a Windows dev machine under Claude Code that presents as a bug in the code or the repo — a subprocess that "can't find" a file in its own cwd, a node -e that prints nothing, a heredoc-written script with impossible syntax errors, a module that won't resolve from a scratch directory, a .cmd shim that rejects arguments, a browser screenshot tool that times out, a background tab whose CSS or focus seems dead, mojibake seen only through a formatter, a backgrounded command that shows no output for minutes, npm -C serving the wrong root, sed -i or a heredoc corrupting a script, a Filename-too-long worktree, a port that won't bind though nothing holds it, a pnpm install that does nothing after a rebase. Use when the symptom matches a line of the "Tooling traps" index in TEAM-AGENTS.md, before changing any product code.
+description: Diagnose a tooling failure on a Windows dev machine under Claude Code that presents as a bug in the code or the repo — a subprocess that "can't find" a file in its own cwd, a node -e that prints nothing, a heredoc-written script with impossible syntax errors, a module that won't resolve from a scratch directory, a .cmd shim that rejects arguments, a browser screenshot tool that times out, a background tab whose CSS or focus seems dead, mojibake seen only through a formatter, a backgrounded command that shows no output for minutes, npm -C serving the wrong root, sed -i or a heredoc corrupting a script, a Filename-too-long worktree, a port that won't bind though nothing holds it, a pnpm install that does nothing after a rebase, packages emptied when a scratch worktree was removed. Use when the symptom matches a line of the "Tooling traps" index in TEAM-AGENTS.md, before changing any product code.
 ---
 
 # Windows and Claude Code tooling gotchas
@@ -48,8 +48,16 @@ every time. Splitting one 38-file PR into an eleven-branch stack hit three of th
   marker by concatenation: `"<" + "<<<<<< ours"`.
 - **`git apply -3` stages what it applies**, so the following `git diff` looks empty and tells you
   nothing happened. `git diff --cached` is the one to read.
+- **Never share a pnpm `node_modules` into a scratch worktree.** To compare with the base branch,
+  commit your work in progress and check the base out in your own worktree, or run
+  `pnpm install --frozen-lockfile` in the scratch one. Git Bash's `ln -s` copies the folder, the
+  copy's packages are still junctions into the real `node_modules/.pnpm`, and
+  `git worktree remove --force` deletes through them, emptying the real worktree's packages.
+  `pnpm install` then says "Already up to date" and the build fails with `ENOENT`. `--force`
+  alone does not get past that check (see the pnpm section below); `pnpm install --force
+  --frozen-lockfile --config.optimistic-repeat-install=false` puts the packages back.
 
-The general rule behind the middle two: a string that passes through a heredoc, a shell, and then
+The general rule behind the `sed -i` and conflict-marker items: a string that passes through a heredoc, a shell, and then
 a second language is escaped three times, and the diagnosis always points at the innermost layer.
 Write the file verbatim rather than editing it in place, and construct troublesome characters
 rather than typing them.

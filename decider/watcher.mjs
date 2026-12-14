@@ -14,7 +14,9 @@
 //
 // While it runs, it tells the dashboard service that its chat waits for answers, so the card's row
 // says "Needs your decision" (orca-bloom-dashboard-plugin/server/deciders.mjs). A machine with no
-// service running is normal, and the watcher carries on without it.
+// service running is normal, and the watcher carries on without it. When it ends, it asks the
+// service to end that record, and logs the answer. A record that it could not end stays on the
+// dashboard until `claude-decider.mjs --settled <id>` ends it.
 //
 // clipboard.ps1 leaves the block on the clipboard until the watcher answers it: "restore" after a
 // send that worked, so that the clipboard holds again what it held before; "keep" after one that
@@ -31,7 +33,8 @@
 // another way (exit 0), when the send failed (exit 1, with the answers block left on the
 // clipboard), and otherwise with exit 3: when its Orca session is gone, after --max-hours (72 by
 // default), or when clipboard.ps1 stops. Its log (--log) records what it did and why it ended, and
-// never any clipboard text.
+// never any clipboard text; logDeath adds crashes, signals and the exit code, and describeWatcherLog
+// reads the log for `claude-decider.mjs --settled`.
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -40,7 +43,7 @@ import path from "node:path";
 import readline from "node:readline";
 import { fileURLToPath } from "node:url";
 import { answersIn, blockStart, BLOCK_END, FORM_ID } from "./decider-format.mjs";
-import { orca } from "../orca-worktrees.mjs";
+import { orca, ORCA_TIMEOUT_MS } from "../orca-worktrees.mjs";
 import { isMain } from "../is-main.mjs";
 
 const HOUR = 3600e3;
@@ -59,12 +62,85 @@ const CLIPBOARD_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)),
 const deciderTemp = (tmp = os.tmpdir()) => path.join(tmp, "bloom-decider");
 
 /**
- * The files of the watcher of the form `id`, in the OS temp folder: its log, and the file by which
- * the session settles the form (see the top of this file).
+ * The files of the watcher of the form `id`, in the OS temp folder: its log, the file by which the
+ * session settles the form (see the top of this file), and the file that holds the dashboard
+ * service's id for the form while the service has a record of it that the watcher has not ended.
+ * The service's id differs from the form's id, and `claude-decider.mjs --settled` reads it from
+ * that file to end a record that the watcher left behind.
  */
 export function watcherFiles(id, tmp = os.tmpdir()) {
   const base = path.join(deciderTemp(tmp), "watcher-" + id);
-  return { log: base + ".log", settled: base + ".settled" };
+  return { log: base + ".log", settled: base + ".settled", service: base + ".service" };
+}
+
+/** How the last line starts that the watcher's process writes to its log as it exits through Node. */
+const EXITED = "the process exited with code ";
+
+/**
+ * Makes the watcher's process log why it dies, whatever the cause: an uncaught error or rejection
+ * (exit 1), a signal such as SIGHUP when Windows closes its console (exit 3), and, last, its exit
+ * code. A process killed from outside (TerminateProcess) runs none of these, so its log ends on
+ * some other line.
+ */
+export function logDeath(proc, log, exit = code => proc.exit(code)) {
+  const crash = what => e => { log(`crashed on ${what}: ${e?.stack || e}`); exit(1); };
+  proc.on("uncaughtException", crash("an uncaught error"));
+  proc.on("unhandledRejection", crash("an unhandled rejection"));
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"]) {
+    proc.on(signal, () => { log(`stopped by ${signal}`); exit(3); });
+  }
+  proc.on("exit", code => log(EXITED + code));
+}
+
+/** Whether a process with the id `pid` is running on this machine. */
+export function processRunning(pid) {
+  try { process.kill(pid, 0); return true; }
+  catch (e) { return e.code === "EPERM"; }
+}
+
+/**
+ * The line that the watcher logs as it hands the answers to Orca. It does not look at the settled
+ * file again until Orca answers, which takes at most SENDING_MS: the orca call's own time limit,
+ * with a margin.
+ */
+export const SENDING = "sending the answers to the chat";
+const SENDING_MS = ORCA_TIMEOUT_MS + 30_000;
+
+/**
+ * What the session is told about a watcher that did not take its form's settled file in time,
+ * from the watcher's log (`logText`, or null when there is none): `how`, a sentence about the
+ * watcher, `then`, what to do about the answers, or "" when the watcher delivered them, and
+ * `sending`, whether the watcher is still sending them. It counts as still sending only while no
+ * line after its last SENDING line says how the send or the watcher ended (other parts of the
+ * watcher, such as its dashboard client, may log meanwhile), that SENDING line is less than
+ * SENDING_MS old, and its process runs, so that another process that Windows gave the same id
+ * later is not taken for it.
+ */
+export function describeWatcherLog(logText, { isRunning = processRunning, now = Date.now } = {}) {
+  const lines = (logText ?? "").split(/\r?\n/).filter(Boolean).map(l => {
+    const m = /^(\S+) \[(\d+)\] (.*)$/.exec(l);
+    return m ? { at: m[1], pid: Number(m[2]), text: m[3] } : { at: "an unknown time", pid: null, text: l };
+  });
+  const last = lines.at(-1);
+  const isEnd = l => /^(ended: |crashed on |stopped by )/.test(l.text);
+  const sendAt = lines.findLastIndex(l => l.text === SENDING);
+  const send = lines[sendAt];
+  const sendEnded = lines.slice(sendAt + 1).some(l => isEnd(l) || /^(delivered the answers to the chat|could not send the answers to the chat|the process exited with code )/.test(l.text));
+  if (send && !sendEnded && now() - Date.parse(send.at) < SENDING_MS && isRunning(send.pid)) {
+    return { sending: true, how: `its watcher (process ${send.pid}) is still sending the answers to the chat, which it began at ${send.at}`,
+      then: "Wait a few minutes for the answers to arrive in this chat; if none do, run this command again." };
+  }
+  const exited = last?.text.startsWith(EXITED);
+  const then = lines.some(l => l.text.startsWith("delivered the answers to the chat")) ? ""
+    : "If the developer pressed Send on the form, its answers reached nobody: ask them to press Copy answers on the form and paste the answers into this chat.";
+  if (!last) return { how: "its watcher left no log, so it never started", then };
+  if (!exited && !isEnd(last)) {
+    return { how: `its watcher was killed from outside without a word (by Task Manager, or by Windows ending the process tree that it ran in); its log's last line, at ${last.at}: "${last.text}"`, then };
+  }
+  // An exit that came with no end line of its own (the watcher could not run) is explained by
+  // the line before it.
+  const end = lines.findLast(isEnd) || (exited && lines.at(-2)) || last;
+  return { how: `its watcher had ended at ${end.at}: "${end.text}"`, then };
 }
 
 /** Whether the session settled the form: the file `settledFile` is there. It takes the file away. */
@@ -127,6 +203,7 @@ export async function watch({ id, name, events, send, reply, sessionAlive, settl
       const block = answersIn(e.text, id);
       if (!block) { log("the clipboard held no answers block of this form; still waiting"); await answer("ignore"); continue; }
       let messageId;
+      log(SENDING);
       try { messageId = await send(block); }
       catch (err) {
         log("could not send the answers to the chat: " + err.message);
@@ -175,17 +252,54 @@ export function serviceAddress(env = process.env) {
   return { origin: `http://127.0.0.1:${Number(env.BLOOM_DASHBOARD_PORT || 47600)}`, key };
 }
 
+/** The headers of a request from a local program to the dashboard service. */
+export const serviceHeaders = key => ({ "content-type": "application/json", "x-bloom-key": key || "" });
+
+/** How many times a watcher asks the dashboard service to end its record before it gives up. */
+export const END_TRIES = 3;
+
+/**
+ * Asks the dashboard service to end its record `sid` of a decider shown in a chat (POST
+ * /decider/<sid>/done). It asks up to END_TRIES times, a few seconds apart, while the service
+ * answers with an error or does not answer in time; a refused connection means that no service
+ * runs, so it stops there. Resolves with `{ status, error }` and never throws: `status` 200 means
+ * that the service ended the record, 404 that it had no such record, and anything else (`error`
+ * says what) that the record may still show "Needs your decision".
+ */
+export async function endServiceRecord({ origin, key, sid, delivered, fetch = globalThis.fetch, pause }) {
+  let last;
+  for (let i = 1; i <= END_TRIES; i++) {
+    try {
+      const r = await fetch(`${origin}/decider/${sid}/done`, { method: "POST", headers: serviceHeaders(key), body: JSON.stringify({ delivered }), signal: AbortSignal.timeout(4000) });
+      if (r.status === 200 || r.status === 404) return { status: r.status };
+      last = { status: r.status, error: "HTTP " + r.status };
+    } catch (e) {
+      last = { status: null, error: e.message };
+      if (e.cause?.code === "ECONNREFUSED") break;
+    }
+    if (i < END_TRIES) await pause(2000);
+  }
+  return last;
+}
+
+/** Whether endServiceRecord's result means that the service shows the record no more. */
+export const recordGone = r => r.status === 200 || r.status === 404;
+
 /**
  * The dashboard service, for a decider shown in a chat: `start` registers it (POST /decider with
  * no page) and keeps the record alive by long-polling GET /decider/<id>/wait, as claude-decider.mjs
  * does for a served form, registering again when the service no longer has it. `end` tells the
- * service that the watcher is done, so that the record goes at once. When no service answers, or
- * it refuses the decider, it tries again every minute and says so in the log once. A wait that
- * comes back within a few seconds with anything but a 404 (an error, an answered record) is
- * followed by a pause of a few seconds, so that the loop never runs flat out.
+ * service that the watcher is done, so that the record goes at once, and logs the service's answer;
+ * it asks again when the service does not answer or answers with an error (endServiceRecord). When
+ * no service answers, or it refuses the decider, it tries again every minute and says so in the log
+ * once. A wait that comes back within a few seconds with anything but a 404 (an error, an answered
+ * record) is followed by a pause of a few seconds, so that the loop never runs flat out.
+ * `remember` is called with the service's id for the record each time the decider is registered,
+ * and with null once the service has ended it, so that a record that the watcher could not end can
+ * be ended later (watcherFiles, `service`).
  */
-export function serviceClient({ origin, key, decider, fetch = globalThis.fetch, log = () => {}, pause = ms => new Promise(r => setTimeout(r, ms).unref?.()), now = Date.now }) {
-  const headers = { "content-type": "application/json", "x-bloom-key": key || "" };
+export function serviceClient({ origin, key, decider, fetch = globalThis.fetch, log = () => {}, pause = ms => new Promise(r => setTimeout(r, ms).unref?.()), now = Date.now, remember = () => {} }) {
+  const headers = serviceHeaders(key);
   let sid = null, stopped = false, said = "";
   // The registration in flight, which `end` waits for, so that the record it makes is ended too.
   let registering = null;
@@ -195,6 +309,7 @@ export function serviceClient({ origin, key, decider, fetch = globalThis.fetch, 
     const j = r.ok ? await r.json().catch(() => null) : null;
     if (!j?.ok || !j.id) return say("refused " + r.status, `the dashboard service refused the decider (HTTP ${r.status}); carrying on without it, and trying again every minute`);
     sid = j.id;
+    remember(sid);
     say("registered " + sid, "registered with the dashboard service as " + sid);
   }
   async function keepAlive() {
@@ -228,8 +343,11 @@ export function serviceClient({ origin, key, decider, fetch = globalThis.fetch, 
       stopped = true;
       await registering?.catch(() => {});
       if (!sid) return;
-      await fetch(`${origin}/decider/${sid}/done`, { method: "POST", headers, body: JSON.stringify({ delivered }), signal: AbortSignal.timeout(4000) });
-      log("told the dashboard service that the decider " + (delivered ? "was answered" : "no longer waits"));
+      const r = await endServiceRecord({ origin, key, sid, delivered, fetch, pause });
+      if (!recordGone(r)) return log(`could not end the dashboard service's record ${sid} (${r.error}), so the dashboard may still show this decider as needing a decision; claude-decider.mjs --settled ends it`);
+      log(`told the dashboard service that the decider ${delivered ? "was answered" : "no longer waits"}; ` +
+        (r.status === 200 ? `it ended its record ${sid}` : `it had no record ${sid} (HTTP 404)`));
+      remember(null);
     },
   };
 }
@@ -338,6 +456,7 @@ if (isMain(import.meta.url)) {
   }
   fs.mkdirSync(path.dirname(o.log), { recursive: true });
   const log = line => { try { fs.appendFileSync(o.log, `${new Date().toISOString()} [${process.pid}] ${line}\n`); } catch {} };
+  logDeath(process, log);
   const orcaSession = process.env.ORCA_AGENT_SESSION_ID;
   if (process.platform !== "win32" || !orcaSession || !process.env.ORCA_AGENT_SESSION_SPAWN_TOKEN) {
     log("cannot run: it needs Windows and the Orca session's environment (ORCA_AGENT_SESSION_ID, ORCA_AGENT_SESSION_SPAWN_TOKEN)");
@@ -360,7 +479,15 @@ if (isMain(import.meta.url)) {
     .then(r => { chat.title = r.places?.[0]?.title || null; })
     .catch(e => log("could not read the chat's title from Orca: " + e.message));
   const { origin, key } = serviceAddress();
-  const client = serviceClient({ origin, key, log, decider: { name: o.name, topic: o.topic || "", cwd: process.cwd(), chat } });
+  const remember = sid => {
+    try {
+      if (!sid) return fs.rmSync(files.service, { force: true });
+      fs.mkdirSync(path.dirname(files.service), { recursive: true });
+      fs.writeFileSync(files.service, sid);
+    }
+    catch (e) { log("could not write the file that holds the dashboard service's id for the form: " + e.message); }
+  };
+  const client = serviceClient({ origin, key, log, remember, decider: { name: o.name, topic: o.topic || "", cwd: process.cwd(), chat } });
   const service = { start: () => { titled.then(() => client.start()); }, end: delivered => client.end(delivered) };
 
   const { code, replied } = await watch({

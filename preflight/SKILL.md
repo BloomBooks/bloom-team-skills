@@ -719,8 +719,10 @@ anything else:
   by Phase 4/5 and Devin's Overview arrives in Phase 4, so it is fine to write the best version
   you have now and refresh it once in Phase 5 — but never let the two diverge.
 - **Link the PR on the tracker card (once).** If a ticket id was found in Phase 0, use the
-project's **tracker skill**: list the card's comments, check a PR link isn't already there
-(`grep -i "github.com.*pull"`), and only if none post a comment `PR: <PR URL>`
+project's **tracker skill**: list the card's comments, check whether **this PR's own URL** is
+already there (a link to any other PR does not count; the tracker skill gives the match), and
+only if it is not, link it: edit an editable `PR:` comment that links a closed or superseded PR
+of the ticket to link this PR instead, or, when there is none, post a comment `PR: <PR URL>`
 (prefixed with an identifier of which model you are). This is idempotent — never post a second
 PR link. If the branch carries no ticket id, or the tracker isn't reachable, skip the step and
 note it in the report. (`request-peer-review` and `merge-without-peer-review` perform the same dedup-checked step later, so a link

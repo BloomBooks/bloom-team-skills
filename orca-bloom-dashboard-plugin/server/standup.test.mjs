@@ -1,7 +1,7 @@
 // Tests for the rules of History in standup.mjs (reviewed.mjs has its own). Run: node --test "orca-bloom-dashboard-plugin/**/*.test.mjs"
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { beforeStandup, didOf, lineKey, readyTimes, teamRepos } from "./standup.mjs";
+import { beforeStandup, cardEvents, didOf, lineKey, readyTimes, teamRepos } from "./standup.mjs";
 import { dayOf, historyStart } from "./history-days.mjs";
 
 const ready = at => ({ __typename: "ReadyForReviewEvent", createdAt: at });
@@ -55,10 +55,39 @@ test("teamRepos keeps the repos Orca knows in the team's organizations", () => {
 });
 
 test("didOf adds up a line's actions and their comments", () => {
+  const none = { tested: false, closed: false, edited: false };
   assert.deepEqual(didOf([{ act: "commented", comments: 1 }, { act: "changes", comments: 3 }, { act: "merged", comments: 0 }]),
-    { merged: true, approved: false, changes: true, commented: true, comments: 4 });
-  assert.deepEqual(didOf([{ act: "approved", comments: 0 }]), { merged: false, approved: true, changes: false, commented: false, comments: 0 });
+    { merged: true, approved: false, changes: true, commented: true, comments: 4, ...none });
+  assert.deepEqual(didOf([{ act: "approved", comments: 0 }]), { merged: false, approved: true, changes: false, commented: false, comments: 0, ...none });
+  assert.deepEqual(didOf([{ act: "tested" }, { act: "closed" }]), { merged: false, approved: false, changes: false, commented: false, comments: 0, tested: true, closed: true, edited: false });
   assert.equal(didOf().comments, 0);
+});
+
+test("cardEvents: ticked boxes and leaving Ready For Testing count as testing", () => {
+  const T = 1796839403092;
+  const on = (category, more) => ({ timestamp: T, category: { id: category }, ...more });
+  const comment = { target: { issue: { idReadable: "BL-1" } } }, card = { target: { idReadable: "BL-1" } };
+  const acts = list => cardEvents(list).map(e => e.act.act);
+  // A tick in a test-ideas comment that the Bot posted, edited by the developer.
+  assert.deepEqual(acts([on("CommentTextCategory", { ...comment, removed: "- [ ] a\n- [ ] b", added: "- [x] a\n- [ ] b" })]), ["tested"]);
+  // YouTrack records a second edit with each tick, with the same text before and after.
+  assert.deepEqual(acts([on("CommentTextCategory", { ...comment, removed: "- [x] a", added: "- [x] a" })]), []);
+  // Unticking, or rewording, is not testing.
+  assert.deepEqual(acts([on("CommentTextCategory", { ...comment, removed: "- [x] a", added: "- [ ] a" })]), ["commented"]);
+  assert.deepEqual(acts([on("DescriptionCategory", { ...card, removed: "old", added: "new" })]), ["edited"]);
+  assert.deepEqual(acts([on("DescriptionCategory", { ...card, removed: "[ ] a", added: "[X] a" })]), ["tested"]);
+  // State: Ready For Testing to Closed is both; Ready For Code Review to Closed only closes.
+  const state = (from, to) => on("CustomFieldCategory", { ...card, field: { name: "State" }, removed: [{ name: from }], added: [{ name: to }] });
+  assert.deepEqual(acts([state("Ready For Testing", "Closed")]), ["tested", "closed"]);
+  assert.deepEqual(acts([state("Ready For Testing", "In Progress")]), ["tested"]);
+  assert.deepEqual(acts([state("Ready For Code Review", "Closed")]), ["closed"]);
+  assert.deepEqual(acts([state("In Progress", "Ready For Code Review")]), []);
+  // Other fields make no event.
+  assert.deepEqual(acts([on("CustomFieldCategory", { ...card, field: { name: "Assignee" }, removed: [], added: [{ name: "Hatton" }] })]), []);
+  const added = cardEvents([on("CommentsCategory", { ...card, added: [{ text: "hi" }] })]);
+  assert.deepEqual(added, [{ kind: "card", id: "BL-1", pr: "", at: new Date(T).toISOString(), act: { act: "commented", comments: 1 } }]);
+  // Each card is a line of its own, split at stand-up like other work.
+  assert.equal(lineKey(added[0], false), "BL-1");
 });
 
 test("lineKey: each reviewed PR is a line of its own; other work is one line per card, split at stand-up", () => {

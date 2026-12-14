@@ -570,9 +570,9 @@ export function allowAction(action, row, activity, anyway = false) {
   return { ok: true };
 }
 
-// The lines of "Back with you for review" whose next step is reviewing the PR, rather than moving
-// the card (reviewed.mjs, followUp).
-export const REVIEW_FOLLOW_UPS = ["responded", "new"];
+// The lines of "Back with you for review" whose next step is the developer's own work on the PR,
+// rather than moving the card (reviewed.mjs, followUp): reviewing it, or merging what they approved.
+export const REVIEW_FOLLOW_UPS = ["responded", "new", "approved"];
 /**
  * The line that offers the developer a review of `pr`, under "Yours to review", "Review up for
  * grabs", or "Back with you for review" with a REVIEW_FOLLOW_UPS followUp, or null. Its Orca
@@ -614,6 +614,19 @@ export function shownBuilds(runnable, saved) {
   const out = Object.fromEntries(runnable.map(pr => [pr, { state: "none" }]));
   for (const [pr, view] of Object.entries(saved)) if (pr in out || view.state === "building") out[pr] = view;
   return out;
+}
+
+/**
+ * Why the Merge button may not merge `pr`, or "" when it may: the PR must be a line under "Back
+ * with you for review" that the developer approved (followUp "approved") and that GitHub says can
+ * merge now (readyToMerge).
+ *   backForReview  that list's lines, or null when it has not been read
+ */
+export function mergeRefusal(backForReview, pr) {
+  const line = (backForReview || []).find(f => f.pr === pr && f.followUp === "approved");
+  if (!line) return `the dashboard does not list ${pr || "that PR"} as one you approved; press Refresh`;
+  if (!line.readyToMerge) return `GitHub does not say ${pr} can merge now (${line.mergeState || "no merge state"}); press Refresh`;
+  return "";
 }
 
 /**

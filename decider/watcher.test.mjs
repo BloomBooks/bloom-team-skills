@@ -10,7 +10,9 @@ import readline from "node:readline";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { watch, serviceClient, parseArgs, eventQueue, sessionThere, clipboardReaderArgs, watcherFiles, takeSettled } from "./watcher.mjs";
+import { EventEmitter } from "node:events";
+import { pathToFileURL } from "node:url";
+import { watch, serviceClient, parseArgs, eventQueue, sessionThere, clipboardReaderArgs, watcherFiles, takeSettled, logDeath, SENDING, END_TRIES } from "./watcher.mjs";
 import { blockStart, BLOCK_END } from "./decider-format.mjs";
 
 const MIN = 60_000, HOUR = 60 * MIN;
@@ -49,6 +51,13 @@ test("clipboard.ps1 is told to restore the clipboard only after the send worked"
   const order = [];
   await run([{ e: { text: block("plan-5d2e") } }], { send: async () => { order.push("send"); return "m"; }, reply: async w => { order.push(w); } });
   assert.deepEqual(order, ["send", "restore"]);
+});
+
+test("while the answers are being sent, the log's last line is the one that --settled reads as a watcher still sending", async () => {
+  const log = [];
+  let lastWhileSending;
+  await run([{ e: { text: block("plan-5d2e") } }], { log: l => log.push(l), send: async () => { lastWhileSending = log.at(-1); return "m"; } });
+  assert.equal(lastWhileSending, SENDING);
 });
 
 test("a failed send tells clipboard.ps1 to keep the answers block on the clipboard, and exits non-zero", async () => {
@@ -258,6 +267,79 @@ test("end during a registration waits for it and ends the record that it makes; 
   assert.deepEqual(later.seen, []);
 });
 
+// A client that has registered as `sid` and whose waits the service holds open, so that `end` is
+// the next thing it sends; `done` answers each POST /decider/<sid>/done in turn.
+async function registeredClient(sid, done) {
+  const log = [], remembered = [], pauses = [];
+  let dones = 0;
+  const { fetch, seen } = fakeFetch(async (m, p) => {
+    if (m === "POST" && p === "/decider") return [200, { ok: true, id: sid }];
+    if (p.endsWith("/wait")) return new Promise(() => {});
+    if (p.endsWith("/done")) return done(++dones);
+    return [404, {}];
+  });
+  const client = serviceClient({ origin: "http://127.0.0.1:1", key: "k", decider, fetch, log: l => log.push(l),
+    remember: s => remembered.push(s), pause: async ms => { pauses.push(ms); } });
+  client.start();
+  await new Promise(r => setTimeout(r, 5));
+  return { client, log, remembered, pauses, seen };
+}
+
+test("end logs that the service ended the record, and forgets the record's id", async () => {
+  const sid = "f".repeat(24);
+  const c = await registeredClient(sid, () => [200, { ok: true }]);
+  await c.client.end(true);
+  assert.deepEqual(c.remembered, [sid, null]);
+  assert.equal(c.log.at(-1), `told the dashboard service that the decider was answered; it ended its record ${sid}`);
+});
+
+test("end asks again when the service answers its done with an error, and stops at the first success", async () => {
+  const sid = "1".repeat(24);
+  const c = await registeredClient(sid, n => n === 1 ? [500, { ok: false }] : [200, { ok: true }]);
+  await c.client.end(false);
+  assert.equal(c.seen.filter(s => s.startsWith(`POST /decider/${sid}/done`)).length, 2);
+  assert.deepEqual(c.pauses, [2000]);
+  assert.deepEqual(c.remembered, [sid, null]);
+  assert.match(c.log.at(-1), /no longer waits; it ended its record/);
+});
+
+test("end asks again when the service does not answer its done", async () => {
+  const sid = "2".repeat(24);
+  const c = await registeredClient(sid, n => { if (n === 1) throw new Error("fetch failed"); return [200, { ok: true }]; });
+  await c.client.end(true);
+  assert.equal(c.seen.filter(s => s.includes("/done")).length, 2);
+  assert.deepEqual(c.remembered, [sid, null]);
+});
+
+test("end that the service never accepts gives up after END_TRIES, says so, and keeps the record's id for --settled", async () => {
+  const sid = "3".repeat(24);
+  const c = await registeredClient(sid, () => [500, { ok: false }]);
+  await c.client.end(true);
+  assert.equal(c.seen.filter(s => s.includes("/done")).length, END_TRIES);
+  assert.deepEqual(c.remembered, [sid]);
+  assert.equal(c.log.at(-1), `could not end the dashboard service's record ${sid} (HTTP 500), so the dashboard may still show this decider as needing a decision; claude-decider.mjs --settled ends it`);
+});
+
+test("end does not ask again when the connection is refused, since no service runs then", async () => {
+  const sid = "5".repeat(24);
+  const refused = () => { throw Object.assign(new Error("fetch failed"), { cause: { code: "ECONNREFUSED" } }); };
+  const c = await registeredClient(sid, refused);
+  await c.client.end(true);
+  assert.equal(c.seen.filter(s => s.includes("/done")).length, 1);
+  assert.deepEqual(c.pauses, []);
+  assert.deepEqual(c.remembered, [sid]);
+  assert.match(c.log.at(-1), /could not end the dashboard service's record 5+ \(fetch failed\)/);
+});
+
+test("end that finds the service has no such record says so, does not ask again, and forgets the id", async () => {
+  const sid = "4".repeat(24);
+  const c = await registeredClient(sid, () => [404, { ok: false }]);
+  await c.client.end(true);
+  assert.equal(c.seen.filter(s => s.includes("/done")).length, 1);
+  assert.deepEqual(c.remembered, [sid, null]);
+  assert.match(c.log.at(-1), /had no record 4+ \(HTTP 404\)/);
+});
+
 test("with no service key, the client sends nothing", async () => {
   const { fetch, seen } = fakeFetch(async () => [200, {}]);
   const client = serviceClient({ origin: "http://127.0.0.1:1", key: null, decider, fetch });
@@ -287,6 +369,52 @@ test("parseArgs takes the watcher's arguments and refuses what is missing", () =
   assert.match(parseArgs(["--name", "plan", "--log", "x"]), /--id/);
   assert.match(parseArgs(["--id", "Bad id", "--name", "plan", "--log", "x"]), /--id/);
   assert.match(parseArgs(["--id", "a", "--name", "plan"]), /--log/);
+});
+
+test("a signal that stops the watcher's process is logged, and it exits with code 3", () => {
+  const proc = new EventEmitter(), log = [], exits = [];
+  logDeath(proc, l => log.push(l), code => { exits.push(code); proc.emit("exit", code); });
+  proc.emit("SIGHUP");
+  assert.deepEqual(log, ["stopped by SIGHUP", "the process exited with code 3"]);
+  assert.deepEqual(exits, [3]);
+});
+
+// Runs `body` in a real Node process whose log is a file, as watcher.mjs's own process logs, and
+// returns the process's exit code and the log's lines without their time and pid.
+function dieInChild(body) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "watcher-death-"));
+  try {
+    const logFile = path.join(dir, "watcher.log");
+    const url = pathToFileURL(path.join(import.meta.dirname, "watcher.mjs")).href;
+    const code = `import fs from "node:fs"; import { logDeath } from ${JSON.stringify(url)};
+      const log = line => fs.appendFileSync(${JSON.stringify(logFile)}, "2026-12-09T21:00:00.000Z [1] " + line + "\\n");
+      logDeath(process, log); log("started"); ${body}`;
+    let status = 0;
+    try { execFileSync(process.execPath, ["--input-type=module", "-e", code], { stdio: "ignore" }); }
+    catch (e) { status = e.status; }
+    return { status, lines: fs.readFileSync(logFile, "utf8").trim().split("\n").map(l => l.replace(/^\S+ \[\d+\] /, "")) };
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
+test("an uncaught error in the watcher's process is logged with its stack before the process exits with code 1", () => {
+  const r = dieInChild(`setTimeout(() => { throw new TypeError("boom"); }, 10);`);
+  assert.equal(r.status, 1);
+  assert.equal(r.lines[0], "started");
+  assert.match(r.lines[1], /^crashed on an uncaught error: TypeError: boom/);
+  assert.equal(r.lines.at(-1), "the process exited with code 1");
+});
+
+test("an unhandled rejection in the watcher's process is logged before the process exits with code 1", () => {
+  const r = dieInChild(`Promise.reject(new Error("no answer"));`);
+  assert.equal(r.status, 1);
+  assert.match(r.lines[1], /^crashed on an unhandled rejection: Error: no answer/);
+  assert.equal(r.lines.at(-1), "the process exited with code 1");
+});
+
+test("a watcher's process that exits by itself ends its log with its exit code", () => {
+  const r = dieInChild(`process.exit(3);`);
+  assert.equal(r.status, 3);
+  assert.deepEqual(r.lines, ["started", "the process exited with code 3"]);
 });
 
 const trial = process.platform === "win32" && process.env.DECIDER_CLIPBOARD_TRIAL === "1";

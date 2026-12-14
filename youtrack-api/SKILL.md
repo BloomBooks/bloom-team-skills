@@ -138,10 +138,21 @@ Start the text with the attribution tag from §1 (the tool server refuses a comm
 Write the JSON to a file, then post it:
 ```bash
 # comment.json: {"text": "[Claude Opus 4.8 from Hatton's machine during preflight]\n\nyour comment text"}
-yt POST "/issues/<issue-id>/comments" @comment.json
+yt POST "/issues/<issue-id>/comments" fields=id @comment.json
 ```
-Before posting, list existing comments and check you are not creating a duplicate (e.g. when
-posting a PR link, `grep -i "github.com.*pull"` the existing comment text first).
+Judge a write by `yt`'s exit status: it exits 0 when the write landed, and prints the error and
+exits 1 when YouTrack refused it. The reply holds only `id`, `$type` and the fields that
+`fields=` names (see §2), so it has no `text`: a check such as `grep text` on it reads a posted
+comment as a failure, and a retry posts it a second time. Never retry a write that exited 0. An
+exit 1 for a timeout or a lost connection leaves the result unknown, since YouTrack may have
+saved the write before the reply was lost: read the card before you retry.
+
+Before posting, list existing comments and check you are not creating a duplicate. For a PR
+link, look for that PR's own URL, never for any PR link, since comments often mention other PRs
+in passing. End the match at the number, so that `pull/89` does not match `pull/8927`:
+```bash
+yt /issues/<issue-id>/comments fields=text | grep -iE "github\.com/<owner>/<repo>/pull/<n>([^0-9]|$)"
+```
 
 **Name another card as plain `BL-12345`, never as a Markdown link or a URL.** YouTrack turns a
 bare id into a link on its own, and it also records the mention on the other card, which then

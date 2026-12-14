@@ -48,7 +48,9 @@ export function statusFile(dir, pr) {
  */
 export const bloomLabel = (pr, card, summary) => {
   const label = [card, "PR " + parsePr(pr).number].filter(Boolean).join(" ");
-  const text = String(summary || "").trim();
+  // The dashboard's summary of a PR can start with its card, which the label already names.
+  let text = String(summary || "").trim();
+  if (card && text.startsWith(card)) text = text.slice(card.length).replace(/^[\s:–-]+/, "");
   return text ? `${label}: ${text}` : label;
 };
 

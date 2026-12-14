@@ -18,7 +18,10 @@
 //     not reached a file yet;
 //   a card finished that day is listed only as finished;
 // - reviewed: the developer commented on, reviewed or merged someone else's PR that day (reviewed.mjs,
-//   which also leaves out comments that agents posted for them), one line per PR.
+//   which also leaves out comments that agents posted for them), one line per PR;
+// - card: the developer tested, closed, commented on or edited a YouTrack card that day
+//   (cardEvents), one line per card. Agents write on YouTrack as the Bot, so this is the
+//   developer's own work in YouTrack.
 // A line is a card when its PR's title or branch, its worktree's branch, or its commit's message
 // names one; a PR that names no card is the line "<repo>#<number>", and other work in a repo is the
 // line "<repo>". Repos are the repos Orca knows in the team's organizations (ORGS). Agents commit under the developer's
@@ -89,8 +92,9 @@ export function lineKey(e, early) {
 }
 /**
  * What a History line's actions add up to, for the words the page shows (row.js, historyVerb):
- * { merged, approved, changes, commented, comments }. acts are [{ act, comments }], where act is
- * "merged", "approved", "changes" (asked for changes) or "commented", and comments counts the
+ * { merged, approved, changes, commented, comments, tested, closed, edited }. acts are
+ * [{ act, comments }], where act is "merged", "approved", "changes" (asked for changes),
+ * "commented", or one of cardEvents' "tested", "closed" and "edited", and comments counts the
  * comments an action posted.
  */
 export function didOf(acts = []) {
@@ -98,7 +102,49 @@ export function didOf(acts = []) {
   return {
     merged: has("merged"), approved: has("approved"), changes: has("changes"),
     commented: has("commented"), comments: acts.reduce((n, x) => n + (x.comments || 0), 0),
+    tested: has("tested"), closed: has("closed"), edited: has("edited"),
   };
+}
+
+// The YouTrack activity categories that cardEvents reads.
+export const CARD_CATEGORIES = "CommentsCategory,CommentTextCategory,DescriptionCategory,CustomFieldCategory";
+const TICKS = /\[[xX]\]/g;
+const ticks = text => (typeof text === "string" ? text.match(TICKS)?.length : 0) || 0;
+/**
+ * The History events ({ kind: "card", id, pr: "", at, act }) for what the developer did on
+ * YouTrack cards, from YouTrack's /activities records of CARD_CATEGORIES with the developer as
+ * author. act.act is:
+ * - "tested": an edit of a comment or the description that ticks a box ("[ ]" to "[x]"), or a
+ *   change of State away from Ready For Testing;
+ * - "closed": any other change of State to Closed;
+ * - "commented": a new comment, or an edit of a comment that ticks no box (act.comments counts the
+ *   new ones);
+ * - "edited": an edit of the description that ticks no box.
+ * Other changes of a field make no event.
+ */
+export function cardEvents(activities = []) {
+  const events = [];
+  for (const a of activities) {
+    const id = a.target?.issue?.idReadable || a.target?.idReadable;
+    if (!id) continue;
+    const at = new Date(a.timestamp).toISOString();
+    const push = (act, comments = 0) => events.push({ kind: "card", id, pr: "", at, act: { act, comments } });
+    const category = a.category?.id;
+    if (category === "CommentsCategory") {
+      const added = [a.added || []].flat().length;
+      if (added) push("commented", added);
+    } else if (category === "CommentTextCategory" || category === "DescriptionCategory") {
+      // Ticking a box in YouTrack's page also records an edit whose text is the same before and after.
+      if (a.added === a.removed) continue;
+      if (ticks(a.added) > ticks(a.removed)) push("tested");
+      else push(category === "DescriptionCategory" ? "edited" : "commented");
+    } else if (category === "CustomFieldCategory" && a.field?.name === "State") {
+      const from = [a.removed || []].flat()[0]?.name, to = [a.added || []].flat()[0]?.name;
+      if (from === "Ready For Testing") push("tested");
+      if (to === "Closed") push("closed");
+    }
+  }
+  return events;
 }
 /**
  * The times a PR was offered for review, from GitHub's { createdAt, isDraft, timelineItems } with
@@ -123,7 +169,7 @@ const normPath = p => String(p || "").replace(/\\/g, "/").replace(/\/+$/, "").to
  * yt(path, params) calls the YouTrack REST API; githubLogin, youtrackLogin and gitName identify
  * the developer; worktrees are gather.mjs's worktree records ({ card, path, base }); repos are
  * the team's repos Orca knows ({ name, slug: "BloomBooks/x", path }); reviewed is
- * reviewedCards' list. Returns [{ date, finished, worked, reviewed }] for the days from
+ * reviewedCards' list. Returns [{ date, finished, worked, reviewed, card }] for the days from
  * historyStart() on that have any activity, newest day first, each list
  * [{ id, url, summary, state, pr, prState, at, beforeStandup, did }] newest first, where at is the
  * latest time that counted, prState is "merged", "draft" or "open" (for a line with a pr),
@@ -279,6 +325,15 @@ export async function standupDays({ yt, githubLogin, youtrackLogin, gitName, wor
     for (const a of r.acts) events.push({ kind: "reviewed", id: r.id, pr: r.pr, at: a.at, title: r.summary, workstream: r.workstream, act: a, who });
   }
 
+  // ---- what the developer did on YouTrack cards: tested, closed, commented on or edited them
+  if (youtrackLogin) {
+    const activities = await yt("/activities", {
+      categories: CARD_CATEGORIES, author: youtrackLogin, start: String(since), $top: "5000",
+      fields: "timestamp,target(idReadable,issue(idReadable)),category(id),field(name),added(name,text),removed(name,text)",
+    }).catch(() => []);
+    events.push(...cardEvents(activities));
+  }
+
   // ---- the cards' titles and States, and whether each is or was the developer's
   const ids = [...new Set(events.map(e => e.id).filter(id => /^BL-\d+$/.test(id)))];
   const issues = new Map(await Promise.all(ids.map(async id =>
@@ -300,7 +355,7 @@ export async function standupDays({ yt, githubLogin, youtrackLogin, gitName, wor
     if (Date.parse(e.at) < since) continue;
     if (e.needsOwnCard && !(await isOwn(e.id))) continue;
     const date = dayOf(e.at);
-    if (!byDay.has(date)) byDay.set(date, { finished: new Map(), worked: new Map(), reviewed: new Map() });
+    if (!byDay.has(date)) byDay.set(date, { finished: new Map(), worked: new Map(), reviewed: new Map(), card: new Map() });
     const list = byDay.get(date)[e.kind];
     const early = beforeStandup(e.at);
     const key = lineKey(e, early);
@@ -336,6 +391,7 @@ export async function standupDays({ yt, githubLogin, youtrackLogin, gitName, wor
       finished: [...d.finished.values()].map(line).sort(newest),
       worked: [...d.worked.values()].map(line).sort(newest),
       reviewed: [...d.reviewed.values()].map(line).sort(newest),
+      card: [...d.card.values()].map(line).sort(newest),
     };
   });
 }
@@ -373,6 +429,6 @@ if (isMain(import.meta.url)) {
   const reviewed = await reviewedCards(yt, dev.github, dev.youtrack.login);
   for (const day of await standupDays({ yt, githubLogin: dev.github, youtrackLogin: dev.youtrack.login, gitName: dev.git, worktrees, repos: teamRepos((await orca("repo", "list")).repos), reviewed })) {
     console.log(day.date);
-    for (const kind of ["finished", "worked", "reviewed"]) for (const c of day[kind]) console.log(`  ${kind.padEnd(9)} ${c.beforeStandup ? "early " : "      "}${c.id.padEnd(22)} ${c.state.padEnd(21)} ${c.summary}`);
+    for (const kind of ["finished", "worked", "reviewed", "card"]) for (const c of day[kind]) console.log(`  ${kind.padEnd(9)} ${c.beforeStandup ? "early " : "      "}${c.id.padEnd(22)} ${c.state.padEnd(21)} ${c.summary}`);
   }
 }

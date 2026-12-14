@@ -7,7 +7,7 @@ import vm from "node:vm";
 
 const context = vm.createContext({});
 vm.runInContext(fs.readFileSync(new URL("./row.js", import.meta.url), "utf8"), context);
-const { claimAgo, claimedBy, daysAgo, historyVerb, nightlyReviewableUrl } = context;
+const { claimAgo, claimedBy, daysAgo, historyVerb, listNote, nightlyReviewableUrl } = context;
 
 test("daysAgo counts calendar days in the viewer's time zone, not 24-hour spans", () => {
   const now = new Date(2026, 11, 3, 9, 0);
@@ -36,6 +36,19 @@ test("historyVerb says what the developer did on a History line", () => {
   assert.equal(historyVerb("finished", did({ merged: true })), "Your PR was merged");
   assert.equal(historyVerb("finished", did({})), "Your PR went to review");
   assert.equal(historyVerb("worked", did({})), "You worked on");
+  assert.equal(historyVerb("card", did({ tested: true, closed: true })), "You tested and closed");
+  assert.equal(historyVerb("card", did({ commented: true, comments: 2, edited: true })), "You commented (2) and edited");
+  assert.equal(historyVerb("card", did({ commented: true, comments: 1 })), "You commented");
+  assert.equal(historyVerb("card", undefined), "You updated");
+});
+
+test("listNote says a list is still being read until the service has read it from GitHub", () => {
+  assert.equal(listNote(null, undefined), "Still reading this list from GitHub…", "not read since the service started");
+  assert.equal(listNote(undefined, undefined), "Still reading this list from GitHub…", "missing from the state");
+  assert.equal(listNote([], undefined), "", "read, and empty");
+  assert.equal(listNote([{ pr: "x" }], undefined), "");
+  assert.match(listNote(null, "rate limited"), /^Couldn't read all of this list: rate limited\./, "a failed read gives its reason");
+  assert.match(listNote([{ pr: "x" }], "rate limited"), /rate limited/);
 });
 
 test("blockingMark: 🚧 with what the PR blocks and why in its tooltip, nothing on a PR that blocks nothing", () => {

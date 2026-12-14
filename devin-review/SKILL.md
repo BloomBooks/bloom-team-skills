@@ -432,9 +432,11 @@ query($owner:String!,$repo:String!,$number:Int!){
     }
   }
 }' --jq '.data.repository.pullRequest.reviewThreads.nodes[]
-  | select(.comments.nodes[0].body | startswith("[Devin]"))
+  | select(.comments.nodes[0].body | test("(^|\\n)\\[Devin\\] "))
   | {threadId:.id, isResolved, commentId:.comments.nodes[0].databaseId, body:.comments.nodes[0].body}'
 ```
+
+The query matches `[Devin] ` at the start of any line, since the attribution tag comes first.
 
 A finding is **already posted** if one of those thread bodies contains the same finding title. Skip posting it again. (Also glance at legacy top-level comments: `gh api repos/<owner>/<repo>/issues/<number>/comments --jq '.[].body' | grep "\[Devin\]"`.)
 
@@ -459,8 +461,12 @@ Snap rule: if `<line>` ∈ `commentable_lines <file>`, use it as-is; else snap t
 
 ```bash
 # Body (Bug shown; use "**Investigate**" for flags). Keep file:line in the body
-# so it's still legible if we fall back.
+# so it's still legible if we fall back. The attribution tag (TEAM-AGENTS.md)
+# comes first, on a line of its own; the [Devin] marker starts the line after
+# the blank line, where the step-5 query looks for it.
 BODY=$(cat <<'EOF'
+<attribution tag>
+
 [Devin] **Bug**: <Title>
 
 <Full description>
@@ -477,7 +483,9 @@ gh api repos/<owner>/<repo>/pulls/<number>/comments \
   -f commit_id="$HEAD_SHA" -f path="<file>" -f subject_type=file -f body="$BODY" \
   || \
 # 3) last resort: top-level issue comment (NOT resolvable) — tag it so step 6 recognizes it
-gh pr comment <number> --repo <owner>/<repo> --body "[Devin] **Bug**: <Title> (\`<file>:<line>\` — outside diff, not resolvable as a thread)
+gh pr comment <number> --repo <owner>/<repo> --body "<attribution tag>
+
+[Devin] **Bug**: <Title> (\`<file>:<line>\` — outside diff, not resolvable as a thread)
 
 <Full description>"
 ```
@@ -511,7 +519,8 @@ thread open and let the decision come back later (see "Recording a developer dec
   # Reply on the thread (needs the REST comment id from the query above)
   gh api repos/<owner>/<repo>/pulls/<number>/comments \
     -F in_reply_to=<commentId> \
-    -f body="[Devin] ✅ Devin now considers this fixed (as of \`$HEAD_SHA\`). Resolving."
+    -f body="$(printf '%s\n\n%s' "<attribution tag>" \
+      "[Devin] ✅ Devin now considers this fixed (as of \`$HEAD_SHA\`). Resolving.")"
 
   # Resolve the thread (needs the GraphQL thread id)
   gh api graphql -f threadId=<threadId> -f query='

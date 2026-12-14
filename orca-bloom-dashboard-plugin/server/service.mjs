@@ -61,7 +61,7 @@ import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { PORT, ORIGIN, serviceDir, dashboardDir, repoDir, dataDir, dataFile, serviceKey, readJsonFile, writeJsonFile, ownEnvironment, orcaRunning, log, TRIAL, trialRefusal } from "./env.mjs";
 import { emptyState, applyHook, applyProgress, applyInterrupt, checkLiveness, openRun, latestRun, sessionsIn, prune, isOpen, SKILLS } from "./runs.mjs";
-import { computeRow, allowAction, orderOf, wantsRow, prSets, prRowTitle, sequenceOf, sequencePosition, sequenceViews, originalBranch, splittingWorktree, cardRows, splitOffCheck, splitOffBrief, originalPrNote, reviewLine, testLine, runnableLines, shownBuilds, withClaims, claimShown, leftReviewRequests, readyForWork, workUpForGrabs, GROUPS, ROW_STATES, IN_REVIEW } from "./rows.mjs";
+import { computeRow, allowAction, orderOf, wantsRow, prSets, prRowTitle, sequenceOf, sequencePosition, sequenceViews, originalBranch, splittingWorktree, cardRows, splitOffCheck, splitOffBrief, originalPrNote, reviewLine, testLine, runnableLines, shownBuilds, mergeRefusal, withClaims, claimShown, leftReviewRequests, readyForWork, workUpForGrabs, GROUPS, ROW_STATES, IN_REVIEW } from "./rows.mjs";
 import { readGit, gitWatcher, checkoutNow, unchanged } from "./git.mjs";
 import { commentRunSteps, WORKING } from "./comment-runs.mjs";
 import { callService } from "../../bloom-services/sources.mjs";
@@ -903,6 +903,7 @@ async function act(b) {
   if (action === "open-change") return { message: await openChange(staleAt(b.path).path, b.file) };
   if (action === "open-commit") return { message: await openCommit(staleAt(b.path).path, b.commit) };
   if (action === "claim" || action === "unclaim") return claimReview(action, String(b.pr || ""));
+  if (action === "merge-pr") return mergeApprovedPr(String(b.pr || ""));
   if (action === "set-board") { writeJsonFile(dataFile("board.json"), { board: String(b.board || "") }); remote = null; gather(true); return {}; }
   if (action === "split-off") return splitOff(String(b.card || ""), Number(b.place), b.front === true);
   if (action === "review-pr") return openReviewPr(String(b.pr || ""), b.front === true);
@@ -1704,6 +1705,21 @@ async function claimReview(action, pr) {
   // A gather already running began before GitHub changed, so another one follows it.
   gather(true, true);
   return { message: claim ? "Claimed" : "Unclaimed" };
+}
+
+// Merge: merges, with a merge commit as the team lands its PRs, a PR that the developer approved
+// and GitHub says can merge now, from its line under "Back with you for review". The line shows
+// it merged at once, and a full gather follows to read the card again.
+async function mergeApprovedPr(pr) {
+  const refusal = mergeRefusal(extras.backForReview, pr);
+  if (refusal) throw new Error(refusal);
+  try { await execFileP("gh", ["pr", "merge", pr, "--merge"], { windowsHide: true, timeout: 120_000 }); }
+  catch (e) { throw new Error("GitHub did not merge it: " + String(e.stderr || e.message).trim().split("\n")[0]); }
+  note(null, `merged ${pr}`);
+  extras = { ...extras, backForReview: extras.backForReview.map(f => f.pr === pr ? { ...f, merged: true, followUp: "merged", readyToMerge: false } : f) };
+  recompute();
+  gather(true, true);
+  return { message: "Merged" };
 }
 
 // ---- test builds -------------------------------------------------------------------------------

@@ -2,18 +2,6 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
 
 ---
 
-## 2026-12-10 — Answered decider forms stayed "Needs your decision" on the dashboard
-
-- **Cut:** Two decider forms for BL-17430 (preflight-9165, watcher 8269036b; picture-copy, watcher 3cdb0e6c) were answered and delivered hours earlier. Each watcher's log ended "told the dashboard service that the decider was answered", but `~/.claude/bloom-dashboard/deciders/` still held both with `answeredAt: null`, so the card read "Needs your decision". `claude-decider.mjs --settled <id>` said only "nothing was listening" and changed nothing; a hand-made `POST /decider/<id>/done` with the service key cleared them. The watcher logs "told" without checking the response, and the ids in the dashboard's files differ from the watcher ids, so a developer cannot tell which file is which.
-- **Idea:** Have the watcher log the status of its `/done` call and retry a non-200; have `--settled <id>` also end the dashboard's form for that watcher.
-- **Context:** BloomDesktop BL-17430, PR 9165; Claude Opus 5.5 following a prompt from John Thomson.
-
-## 2026-12-09 — A decider watcher died silently, so the answers never reached the chat
-
-- **Cut:** The watcher for decider form 336ec39e (preflight-9129) logged "the dashboard service does not answer (fetch failed); carrying on without it" at 21:09 UTC and then nothing more. Its process was gone by the time John pressed Send. The answers sat on the clipboard and never reached the session, and John had to ask where they went. `--settled` then said only "nothing was listening". The session's conversation had been compacted in between, which may or may not be related.
-- **Idea:** Have the watcher log why it exits, whatever the cause, and keep running when the dashboard service drops. Have `--settled` (or the decider page itself) notice a dead watcher and say "your answers are on the clipboard; paste them into the chat".
-- **Context:** BloomDesktop BL-17392, PR 9129; Claude Opus 5.5 from John Thomson's machine during preflight.
-
 ## 2026-12-07 — The preflight report lists decisions with no way to answer them
 
 - **Cut:** John opened the preflight report for PR 9082 and found its open decisions without controls, as `references/report-artifact.md` says it should be ("The page has nothing to fill in"). The decider form that preflight then ran was outside an Orca chat, so it opened as a separate browser page and printed nothing to the session; John answered in the chat instead.
@@ -31,20 +19,6 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
 - **Cut:** `tools.mjs youtrack-upload BL-17296 trace.zip test-failed-1.png` got HTTP 413 from Cloudflare in front of the tool server, because the e2e trace was 172 MB. Nothing was attached, not even the small screenshot, and node then crashed with `Assertion failed: !(handle->flags & UV_HANDLE_CLOSING), file src\win\async.c`. Uploading the screenshot alone worked.
 - **Idea:** Have youtrack-upload check each file's size first, upload the ones that fit and name the ones that don't; and say in `youtrack-api` what the limit is and where a big trace should go instead.
 - **Context:** BloomDesktop BL-17175 (PR 8936), filing the e2e hang as BL-17296; Claude Opus 5.5 from Steve McConnel's machine during youtrack-create-issue.
-
-## 2026-12-02 — BloomLibrary2's install fails in a git worktree, and then every commit fails
-
-- **Cut:** BloomLibrary2's `postinstall` (`husky install && shx rm -rf .git/hooks && shx ln -s ../.husky .git/hooks`) fails in an Orca worktree, where `.git` is a file, not a folder (`ln: ENOENT ... .git/hooks`). pnpm then sees the install as unfinished, so `pnpm build`, `vp run build` and the lint-staged pre-commit hook each re-run the install and die the same way; no commit can be made. Workaround: `pnpm install --frozen-lockfile --ignore-scripts` (husky has already set `core.hooksPath=.husky`).
-- **Idea:** Drop the `.git/hooks` symlink from `postinstall` in BloomLibrary2 (husky's `core.hooksPath` already does the job), or make it skip when `.git` is not a directory.
-- **Context:** BloomLibrary2 PR #634 (branch sentry-release); Claude Opus 5.5 from Andrew Polk's machine during preflight.
-- seen again 2026-10-08: BL-17000-relogin worktree, PR BloomBooks/BloomLibrary2#625. The re-run comes from pnpm's verify-deps-before-run, and `husky install` also rewrites `.husky/.gitignore` each time. Another workaround: `export npm_config_verify_deps_before_run=false pnpm_config_verify_deps_before_run=false` (pnpm 11 needs both), and call `node_modules/.bin/*` directly.
-
-
-## 2026-12-02 — Preflight's PR-link dedup check matches any PR link on the card
-
-- **Cut:** Phase 3 says to check `grep -i "github.com.*pull"` against the card's comments before posting `PR: <url>`. On BL-17169 an earlier comment mentioned a different PR (#8637) in passing, so the check said "already linked" and the new PR would never have been linked on the card. Posting it by hand then put the link on twice: a comment POST without `fields=` returns no `text`, so a `grep -c text` on the response looked like a failure and was retried.
-- **Idea:** Have the check match the PR's own URL (`pull/<n>`), and note in `youtrack-api` that a comment POST should ask for `fields=id` so the response shows whether it worked.
-- **Context:** BloomDesktop BL-17169, PR #8927; Claude Opus 5.5 from Steve McConnel's machine during preflight.
 
 ## 2026-12-01 — The report-chip patch's `clone` + `commit -am` can commit case-collided files
 
@@ -75,12 +49,6 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
 - **Cut:** Two agents ran `devin-review` at the same time from one session (PRs onset/lameta#180 and sillsdev/saymore-plugin#6). Both wrote `poll.sh`, `jobs.json` and `result.json` into the shared scratchpad folder; one overwrote the other's `poll.sh`, and the first agent stopped the other's poll before redoing its own from a subfolder.
 - **Idea:** Have the skill write its working files into `<scratchpad>/devin-<owner>-<repo>-<n>/`.
 - **Context:** preflight of four PRs at once, Claude Opus 5.5 from Hatton's machine during preflight.
-
-## 2026-11-14 — devin-review's thread lookup misses threads that start with the attribution tag
-
-- **Cut:** The skill finds an existing thread for a finding with `startswith("[Devin]")`, but TEAM-AGENTS.md's attribution rule puts `[<model> from <developer>'s machine during <skill>]` on the first line of every post, so the thread the skill itself posted is not found on the next round and could be posted twice.
-- **Idea:** Match the finding's title anywhere in the first comment's body, or put `[Devin]` on the line after the tag and look for it there.
-- **Context:** preflight of onset/lameta#179 and sillsdev/saymore-plugin#5, Claude Opus 5.5 from Hatton's machine during preflight.
 
 ## 2026-11-09 — dev-process-artifacts.md's contents-API snippet reads the wrong arguments
 
@@ -151,20 +119,6 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
   `patch-report-chip.mjs` takes only `ready` or `merged`. I edited the marked span by hand.
 - **Idea:** Accept `draft` too, writing `data-pr-state="draft"` and "Draft PR".
 - **Context:** BL-16822, answering John Thomson's review of PR 8530.
-
-## 2026-12-07 — A node_modules shared into a scratch worktree is deleted along with it
-
-- **Cut:** To compare typecheck errors with master, I made a scratch `git worktree add` of
-  origin/master and ran `ln -s <worktree>/node_modules node_modules` in it from Git Bash. Without
-  native symlinks Git Bash copies the folder instead, and pnpm's top-level packages are junctions
-  into the real `node_modules/.pnpm`, so the copy kept pointing at the real packages.
-  `git worktree remove --force` then deleted through those junctions, emptying `typescript` and
-  others in the real worktree. Plain `pnpm install` said "Already up to date" and then failed with
-  ENOENT; `pnpm install --force --frozen-lockfile` restored it.
-- **Idea:** Add this to `windows-agent-gotchas`: never share a pnpm `node_modules` into a scratch
-  checkout. Run `pnpm install --frozen-lockfile` there instead, or compare against a stash-free
-  WIP commit in the same worktree.
-- **Context:** BL-17152, bloom-image-gallery preflight.
 
 ## 2026-12-11 — Preflight requires Devin, which cannot review a private repository
 

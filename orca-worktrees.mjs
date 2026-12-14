@@ -51,9 +51,10 @@ export function quote(a) {
 // which only a shell runs, and then quote() applies. It runs from the home folder: Node looks for a
 // program in the current folder before PATH, and Orca starts plugin workers in its own install
 // folder, where it would find Orca.exe.
+export const ORCA_TIMEOUT_MS = 120_000;
 export async function orca(...args) {
   const cli = process.env.ORCA_CLI_COMMAND || "orca";
-  const runOpts = { cwd: os.homedir(), maxBuffer: 64 << 20, windowsHide: true, timeout: 120_000 };
+  const runOpts = { cwd: os.homedir(), maxBuffer: 64 << 20, windowsHide: true, timeout: ORCA_TIMEOUT_MS };
   let stdout;
   try {
     ({ stdout } = /\.(cmd|bat)$/i.test(cli)

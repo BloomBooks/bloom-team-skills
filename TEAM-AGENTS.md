@@ -363,6 +363,9 @@ load the `windows-agent-gotchas` skill for the fix before touching the product.
 - `sed -i` broke a script → it eats backslashes; rewrite the file. Seven `<` in `node -e` → shell
   redirection; build the marker by concatenation. `git apply -3` → read `git diff --cached`.
   `git worktree add` under the scratchpad → `Filename too long`; use a short path.
+- Packages emptied (`ENOENT`, though `pnpm install` says "Already up to date") after removing a
+  scratch worktree → never share `node_modules` into a scratch checkout; to repair,
+  `pnpm install --force --frozen-lockfile --config.optimistic-repeat-install=false`.
 - Browser tools: "Script injection timed out" or a `find` waiting for document_idle → the tooling,
   not the page (`javascript_tool` still works; two failures on two pages means stop and say the
   page is unverified). A background tab freezes transitions, focus, clipboard and timers.
