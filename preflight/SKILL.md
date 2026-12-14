@@ -861,7 +861,9 @@ state in step 5. Every push in step 3 sets `devin`, `ci` and `tests` back to `ru
   (`references/lessons.md`). Dispatch a
   **read-only sub-agent on a different model** over the same diff, prompted like the light local
   review in Phase 1. Record it in the reviewer row as "Devin unavailable (<reason>) — substituted
-  <model> sub-agent review" (the reason "no findings in two runs" for the last case), never as
+  <model> sub-agent review of <sha>", with the full sha of the commit that the substitute last
+  reviewed, even on a rerun that changed nothing (the reason "no findings in two runs" for the
+  last case), never as
   "bots quiet": a PR that no third-party reviewer ever looked at is a fact the human reviewer
   needs, and `before-merge-or-peer-review.md` accepts that row in place of Devin.
   `devin-unavailable (private repo)` comes back at step 1 and holds for the whole run: dispatch
