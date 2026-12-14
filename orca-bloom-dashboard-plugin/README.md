@@ -267,6 +267,8 @@ A card in Ready For Code Review whose last PR the developer merged, with no PR s
 follow-up `merged`), is listed under "Merged by you" at the top of the PRs tab, not under "Back
 with you for review". Its line has the card and PR links, a Bloom button that runs the branch that
 the PR merged into (see below), and a flask button that posts `ready-for-testing` with the card.
+The developer either tests the change with the Bloom button and then moves the card to Closed or
+Has Comments in YouTrack, or hands it to the testers untested with the flask.
 The service moves only a card that such a line offers (`readyForTestingRefusal` in
 `server/rows.mjs`) to Ready For Testing, which takes the card off the list.
 
