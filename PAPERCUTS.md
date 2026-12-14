@@ -2,23 +2,11 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
 
 ---
 
-## 2026-12-14 — A branch that conflicts with main blanks the dashboard every two minutes
-
-- **Cut:** The checkout ran on a branch that conflicted with main. `update-team-skills/auto-update.mjs` merged main at every Claude session start (about every two minutes), hit the conflicts and aborted, because a failed merge leaves the day unrecorded. While each merge was under way, the dashboard service restarted onto files with conflict markers, and the dashboard page reloaded a board.html that threw `SyntaxError: Unexpected token '<<'`. The page then stayed black apart from its rail, with no response to clicks, until someone reloaded it by hand. The service log showed only "restarting: its code changed", so the cause took a long hunt to find.
-- **Idea:** Record the day (or back off) when the merge conflicts, since a conflict is not transient, and log it somewhere the dashboard shows. Have the service skip restarts while `.git/MERGE_HEAD` exists. Have the page reload itself when its own script fails to load.
-- **Context:** Branch `dashboard-run-reviewed-prs` (PR 35) behind main's f12f6a5; Claude Opus 5.5 following a prompt from John Thomson.
-
 ## 2026-12-07 — The preflight report lists decisions with no way to answer them
 
 - **Cut:** John opened the preflight report for PR 9082 and found its open decisions without controls, as `references/report-artifact.md` says it should be ("The page has nothing to fill in"). The decider form that preflight then ran was outside an Orca chat, so it opened as a separate browser page and printed nothing to the session; John answered in the chat instead.
 - **Idea:** Give the report the decider's controls (or embed the decider page in it), or put a prominent link from the report's decisions to the live form, so the page a developer opens is where they answer.
 - **Context:** BloomDesktop BL-17269, PR 9082; Claude Opus 5.5 following a prompt from John Thomson.
-
-## 2026-12-07 — Two preflight reports whose names differ only in case show as an uncommitted change forever on Windows
-
-- **Cut:** `dev-process-artifacts` tracks both `deciders/BloomDesktop-BL-16822-inline-4-interactions.html` and `deciders/bloomdesktop-bl-16822-inline-4-interactions.html`. A Windows checkout can hold only one of them, so `git status` always shows the other as modified, with a diff of over 200 lines. It reads as someone's unpublished rewrite of a report, and a session spent a decider question on whether to publish or discard it.
-- **Idea:** Have the preflight report's file name take the repo's name in one fixed case (`report-artifact.md` says `deciders/<sourceRepo>-<branch>.html` and does not say which), and delete the older of each pair that already collides (`git ls-files | sort -f | uniq -di` finds them).
-- **Context:** bloom-team-skills PR 25; Claude Fable 5.2 from Hatton's machine during preflight.
 
 ## 2026-12-03 — youtrack-upload can't attach a Playwright trace (HTTP 413)
 
@@ -55,12 +43,6 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
 - **Cut:** Two agents ran `devin-review` at the same time from one session (PRs onset/lameta#180 and sillsdev/saymore-plugin#6). Both wrote `poll.sh`, `jobs.json` and `result.json` into the shared scratchpad folder; one overwrote the other's `poll.sh`, and the first agent stopped the other's poll before redoing its own from a subfolder.
 - **Idea:** Have the skill write its working files into `<scratchpad>/devin-<owner>-<repo>-<n>/`.
 - **Context:** preflight of four PRs at once, Claude Opus 5.5 from Hatton's machine during preflight.
-
-## 2026-11-09 — dev-process-artifacts.md's contents-API snippet reads the wrong arguments
-
-- **Cut:** The "Republishing one file" snippet builds the request body with `node -e '...const [,,html,msg,sha]=process.argv...' <file> <msg> <sha>`. Under `node -e` the first argument is `process.argv[1]`, not `[2]`, so it opens the commit message as the HTML file and dies with ENOENT. The snippet also has a `#` comment inside the JavaScript, which is a syntax error there. A script file using `process.argv.slice(2)` worked.
-- **Idea:** Replace the inline snippet with a small `.mjs` (or `[,html,msg,sha]` and a `//` comment), in line with TEAM-AGENTS.md's advice against multi-line `node -e`.
-- **Context:** publishing the BL-16859 preflight report, Claude Opus 5.5 from Hatton's machine during preflight.
 
 ## 2026-10-22 — wrangler run inside a repo rewrites that repo
 
@@ -125,15 +107,3 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
   `patch-report-chip.mjs` takes only `ready` or `merged`. I edited the marked span by hand.
 - **Idea:** Accept `draft` too, writing `data-pr-state="draft"` and "Draft PR".
 - **Context:** BL-16822, answering John Thomson's review of PR 8530.
-
-## 2026-12-11 — Preflight requires Devin, which cannot review a private repository
-
-- **Cut:** Preflight says to always run Devin, and that a review page exists for every PR. For
-  BloomBooks/greenhouse, which is private, the unauthenticated review page says "Log in to view this
-  pull request ... is in a private repository", and the jobs API stays `{"jobs":[]}`. Logging in
-  would spend credits, so there was no Devin review, and I substituted a read-only review from an
-  agent on another model, as preflight allows when Devin never produces a review.
-- **Idea:** Have `devin-review` check `gh repo view --json visibility` first and return
-  `devin-unavailable (private repo)` at once, and have preflight name that outcome among those that
-  substitute a reviewer, so that no run waits on a review that cannot start.
-- **Context:** BloomBooks/greenhouse PRs 34 and 35.

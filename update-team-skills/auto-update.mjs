@@ -28,8 +28,10 @@
 // adds no co-author line of its own to commits (attribution.mjs), and, where
 // /update-team-skills set up the Greenhouse worker, pulls its instructions and installs it again.
 //
-// ~/.claude/bloom-team-skills-update.json records the last successful update day; each run's
-// result is appended to ~/.claude/bloom-team-skills-update.log.
+// ~/.claude/bloom-team-skills-update.json records the last day that an update ran to an end, with
+// `problem` and the clone's `head` when merging main conflicted (the dashboard shows the problem
+// while the clone is still at that commit); each run's result is appended to
+// ~/.claude/bloom-team-skills-update.log.
 
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -49,12 +51,18 @@ const claudeMdFile = path.join(claudeDir, "CLAUDE.md");
 
 const today = () => new Date().toISOString().slice(0, 10);
 
+// A day whose merge of main conflicted counts as updated only while the clone is still at the
+// commit where it conflicted: once the developer checks out main or merges by hand, the next
+// session updates again.
 function updatedToday() {
+    let stamp;
     try {
-        return JSON.parse(fs.readFileSync(stampFile, "utf8")).day === today();
+        stamp = JSON.parse(fs.readFileSync(stampFile, "utf8"));
     } catch {
         return false;
     }
+    if (stamp.day !== today()) return false;
+    return !stamp.problem || stamp.head === git("rev-parse", "HEAD").out;
 }
 
 function log(line) {
@@ -72,13 +80,14 @@ function git(...args) {
         windowsHide: true,
         env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
     });
-    return { ok: r.status === 0, out: `${r.stdout ?? ""}${r.stderr ?? ""}`.trim() || String(r.error ?? "") };
+    return { ok: r.status === 0, status: r.status, out:`${r.stdout ?? ""}${r.stderr ?? ""}`.trim() || String(r.error ?? "") };
 }
 
 // On main, a fast-forward pull. On any other branch, origin/main merged into it, since the skills
 // run from whatever this clone has checked out: a developer working on a skill in a branch here
-// would otherwise run last week's versions of every other skill. A merge that conflicts is aborted,
-// leaving the branch as it was. With uncommitted changes to tracked files, nothing is done unless
+// would otherwise run last week's versions of every other skill. A merge that would conflict is not
+// made, leaving the branch as it was, and comes back with `conflict`. With uncommitted changes to
+// tracked files, nothing is done unless
 // `allowDirty` (a developer running /update-team-skills, whose git then refuses a merge that would
 // touch those files); a background run must never touch work in progress.
 function pull({ allowDirty = false } = {}) {
@@ -112,16 +121,22 @@ function mergeMain(branch) {
     if (!fetched.ok) return { ok: false, msg: `fetch of main failed: ${fetched.out.split("\n").slice(-2).join(" ")}` };
     const n = git("rev-list", "--count", "HEAD..origin/main").out;
     if (n === "0") return { ok: true, msg: `on ${branch}, which already has everything in main` };
+    const conflicted = conflicts => ({
+        ok: false,
+        conflict: true,
+        msg: `on ${branch}: merging main conflicts in ${conflicts.join(", ")}, so the branch was left as it was and lacks main's last ${n} commit(s)`,
+    });
+    // A trial merge in git's object store (git 2.38 and later) finds a conflict without writing
+    // conflict markers into the clone's files, which the dashboard service and its pages load.
+    // Exit code 1 is a conflict; any other failure (an older git) leaves it to the real merge.
+    const trial = git("merge-tree", "--write-tree", "--name-only", "--no-messages", "HEAD", "origin/main");
+    if (trial.status === 1) return conflicted(trial.out.split("\n").slice(1).filter(Boolean));
     const r = git("merge", "--no-edit", "--quiet", "origin/main");
     if (r.ok) return { ok: true, msg: `on ${branch}: merged ${n} commit(s) from main, now ${git("rev-parse", "HEAD").out.slice(0, 9)} (not pushed)` };
     const conflicts = git("diff", "--name-only", "--diff-filter=U").out.split("\n").filter(Boolean);
-    if (conflicts.length) git("merge", "--abort");
-    return {
-        ok: false,
-        msg: conflicts.length
-            ? `on ${branch}: merging main conflicts in ${conflicts.join(", ")}, so the merge was undone and the branch lacks main's last ${n} commit(s)`
-            : `on ${branch}: merging main failed: ${r.out.split("\n").slice(-2).join(" ")}`,
-    };
+    if (!conflicts.length) return { ok: false, msg: `on ${branch}: merging main failed: ${r.out.split("\n").slice(-2).join(" ")}` };
+    git("merge", "--abort");
+    return conflicted(conflicts);
 }
 
 function linkNewSkills() {
@@ -248,8 +263,11 @@ async function runNow() {
     const plugins = installDashboard();
     const worker = installGreenhouseWorker();
     log(`${result.msg}${linked.length ? `; linked ${linked.join(", ")}` : ""}${unlinked.length ? `; removed the links of ${unlinked.join(", ")}` : ""}${imported ? `; ${imported}` : ""}${unattributed ? `; ${unattributed}` : ""}${plugins ? `; ${plugins}` : ""}${worker ? `; ${worker}` : ""}`);
-    // A skipped or failed pull leaves the day unrecorded, so the next session tries again.
+    // A skipped or failed pull leaves the day unrecorded, so the next session tries again. A merge
+    // that conflicts would conflict again at every session start, so a conflict records the day
+    // too, with the conflict as the problem that the dashboard shows.
     if (result.ok) fs.writeFileSync(stampFile, JSON.stringify({ day: today() }) + "\n");
+    else if (result.conflict) fs.writeFileSync(stampFile, JSON.stringify({ day: today(), problem: result.msg, head: git("rev-parse", "HEAD").out }) + "\n");
 }
 
 function hookCommand() {

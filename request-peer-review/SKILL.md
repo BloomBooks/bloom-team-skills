@@ -52,7 +52,8 @@ preflight), Step 2 (squash), and Step 3 (make the card accurate).
 
 ## Rules
 
-- Never hand off with failing CI, unanswered bot comments, without Devin having run, without a
+- Never hand off with failing CI, unanswered bot comments, without Devin having run (or the
+  substitute that `before-merge-or-peer-review.md` accepts), without a
   finished walkaround of the code as it stands (`record.mjs --check`), or without
   the tests that came with the change —
   bounce to preflight instead. No exceptions except an explicit user override ("skip the

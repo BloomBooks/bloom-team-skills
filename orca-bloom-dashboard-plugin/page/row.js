@@ -577,9 +577,9 @@ const SOURCE_NAMES = { developer: "Your logins", orca: "Orca", github: "GitHub",
 function drawService(service, connected, lostAt) {
   const chip = document.getElementById("service"), pop = document.getElementById("service-pop");
   const failing = service ? Object.entries(SOURCE_NAMES).filter(([k]) => service.sources[k].error) : [];
-  const tone = !connected ? "down" : service?.codeError || failing.length ? "warn" : "ok";
-  chip.className = "service-chip " + tone;
-  chip.querySelector(".service-label").textContent = !connected ? "Service not answering" : service?.codeError ? "Service: new code does not load" : failing.length ? "Service: " + failing.map(([, n]) => n).join(", ") + " not read" : "Service";
+  const warning = service?.codeError ? "Service: new code does not load" : service?.mergeWaiting ? "Service: waiting for a merge" : failing.length ? "Service: " + failing.map(([, n]) => n).join(", ") + " not read" : service?.updateProblem ? "Service: team skills not updated" : "";
+  chip.className = "service-chip " + (!connected ? "down" : warning ? "warn" : "ok");
+  chip.querySelector(".service-label").textContent = !connected ? "Service not answering" : warning || "Service";
   if (pop.hidden) return;
   const rows = [];
   const row = (k, v, cls) => rows.push(el("dt", {}, k), el("dd", cls ? { class: cls } : {}, v));
@@ -590,6 +590,8 @@ function drawService(service, connected, lostAt) {
     row("Code", `${s.code.branch || "?"} at ${s.code.commit || "?"}` + (s.code.changedAt ? `, files changed ${agoText(s.code.changedAt)}` : ""));
     row("Code folder", s.code.dir);
     if (s.codeError) row("New code", "does not load, so the service still runs the code from before the change: " + s.codeError, "bad");
+    if (s.mergeWaiting) row("Merge", "a merge or rebase is under way in the code folder, so the service will take up the changed files once it is settled or aborted", "warn");
+    if (s.updateProblem) row("Team skills", `not updated on ${s.updateProblem.day}: ${s.updateProblem.problem}. Merge main into the code folder's branch and settle the conflicts, or check out main.`, "warn");
     for (const [k, name] of Object.entries(SOURCE_NAMES)) {
       const x = s.sources[k];
       row(name, x.error ? `failed: ${x.error}` + (x.at ? ` (last good read ${agoText(x.at)})` : "") : x.at ? "read " + agoText(x.at) : "not read yet", x.error ? "bad" : "");

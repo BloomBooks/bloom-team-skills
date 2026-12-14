@@ -331,11 +331,17 @@ error, never another session.
 - **Changed code**: the service watches this checkout. A changed `.mjs` file restarts it onto the
   new code, after `service.mjs --check-only` shows that the code loads; when it does not load, the
   service keeps running and the indicator says so. A changed page file reloads the open pages, and
-  a changed plugin file has Orca reload the plugin. This is how a daily pull takes effect.
+  a changed plugin file has Orca reload the plugin. This is how a daily pull takes effect. While a
+  merge or rebase that stopped on conflicts is under way in the checkout (git's `MERGE_HEAD`,
+  `rebase-merge` or `rebase-apply`), its files hold conflict markers, so each of these waits until
+  it is settled or aborted, and the indicator says so. A page whose own script fails to load (a
+  syntax error, a script file that could not be fetched) says so and reloads itself after 5 s
+  (`server/page-guard.mjs`).
 - **Killed**: the Orca plugin starts it again after three failed requests. Run records are on
   disk, and the first check after a start ends the runs whose sessions have gone.
 - **The Service indicator** in the page's top bar is green when every source answered its last
-  read, amber when one did not or new code does not load, red when the page has lost the service.
+  read, amber when one did not, new code does not load, a merge holds up new code, or the day's
+  update of this clone could not merge main into its branch; red when the page has lost the service.
   Pressing it lists each source with the age of its last read, the branch, commit and folder of
   the code that runs, hook and plugin traffic, the prose model with today's calls and tokens, and
   Restart service.

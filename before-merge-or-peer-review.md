@@ -24,6 +24,12 @@ Check all of the following. **Any failure → go no further** (see "Not clean" b
 - **Devin has run against HEAD**: use the `devin-review` skill's no-browser signals (a
   `devin-ai-integration` post covering HEAD, or the caller's durable marker — see the
   `personal-board` skill's Devin marker if available). Never go on without Devin having run.
+  The one exception is a PR where preflight substituted a reviewer for Devin (a private
+  repository, for one; preflight Phase 4 step 5): there, preflight's latest report, which the
+  PR description's `Preflight report:` line links (or preflight's PR comment, when a person
+  wrote the description), has a "Devin unavailable (<reason>) — substituted <model> sub-agent
+  review of <sha>" row whose commit is HEAD or has HEAD's tree (`git rev-parse <sha>^{tree}`
+  equals `git rev-parse HEAD^{tree}`, as after Step 2's squash).
 - **Mergeable** with the base branch.
 - **A finished walkaround has read this code**: `node "$HOME/.claude/skills/walkaround/record.mjs"
   --check`, from the worktree, exits 0. It exits 1 when no walkaround record matches the code as
@@ -226,14 +232,16 @@ lives at a stable public URL (`deciders/<sourceRepo>-<branch>.html` in
 `BloomBooks/dev-process-artifacts`) and is linked from the PR description, so people keep
 opening it later — and its header chip still says "Draft PR". Patch that one chip in place; do
 not re-render the report (its decisions, gate results, and reviewer outcomes must stay exactly
-as preflight left them). `<state>` is `ready` or `merged`, as the skill says.
+as preflight left them). `<state>` is `ready` or `merged`, as the skill says. The report's file
+name is lower-cased, except for a report published before that rule, so the script finds it
+under any case (see the Naming section of `dev-process-artifacts.md`).
 
 ```bash
 DPA=<any working dir>/dev-process-artifacts
 git clone --depth 1 https://github.com/BloomBooks/dev-process-artifacts "$DPA" 2>/dev/null \
   || git -C "$DPA" pull --ff-only
-F="$DPA/deciders/<sourceRepo>-<branch>.html"
-node <bloom-team-skills clone>/patch-report-chip.mjs "$F" <state>
+F=$(git -C "$DPA" -c core.quotePath=false ls-files deciders | LC_ALL=C awk -v p="deciders/<sourceRepo>-<branch>.html" 'tolower($0)==tolower(p)')
+node <bloom-team-skills clone>/patch-report-chip.mjs "$DPA/$F" <state>
 git -C "$DPA" commit -am "PR <n> (<sourceRepo> <branch>) is <ready for review|merged>" && git -C "$DPA" push
 ```
 
@@ -243,10 +251,10 @@ the new text (the Pages deploy takes ~1 min — see `dev-process-artifacts.md` b
 Cases where there is nothing to patch — note each in the report and move on, never guess at
 unmarked HTML:
 
-- **No such file** (the push to `dev-process-artifacts` failed and preflight published a
-  private Anthropic Artifact instead, or no report was ever published) → nothing to do. The one
-  exception: if that private artifact came from *this* session and you still have its local
-  file, correct the chip there and redeploy to the same `url`.
+- **No such file**, so `ls-files` printed nothing (the push to `dev-process-artifacts` failed and
+  preflight published a private Anthropic Artifact instead, or no report was ever published) →
+  nothing to do. The one exception: if that private artifact came from *this* session and you
+  still have its local file, correct the chip there and redeploy to the same `url`.
 - **`NO MARKERS`** (published before this convention) → say in the report that the published
   report still shows "Draft PR" and that re-running `preflight` would refresh it. Do not
   attempt a blind text substitution on the page.
