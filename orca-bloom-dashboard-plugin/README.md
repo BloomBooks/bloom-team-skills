@@ -269,8 +269,12 @@ with you for review". Its line has the card and PR links, a Bloom button that ru
 the PR merged into (see below), and a flask button that posts `ready-for-testing` with the card.
 The developer either tests the change with the Bloom button and then moves the card to Closed or
 Has Comments in YouTrack, or hands it to the testers untested with the flask.
-The service moves only a card that such a line offers (`readyForTestingRefusal` in
-`server/rows.mjs`) to Ready For Testing, which takes the card off the list.
+The service moves only a card that such a line offers, and that YouTrack, read at the click, still
+has in Ready For Code Review (`readyForTestingRefusal` in `server/rows.mjs`), to Ready For Testing,
+which takes the card off the list. A card that a teammate has moved since the gather stays where
+they put it. A card whose PR the developer merged without commenting or reviewing is listed here
+too, but never under "Back with you for review" (`cardsUnderReview` and `backFollowUps` in
+`server/reviewed.mjs`).
 
 "Back with you for review" comes from the full gather, which finds the developer's reviews through
 GitHub's search, and that search can take minutes to learn of a review just submitted. So the

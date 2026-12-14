@@ -639,14 +639,19 @@ export function mergeRefusal(backForReview, pr) {
 /**
  * Why the Ready For Testing button may not move `card` to Ready For Testing, or "" when it may: a
  * full gather must have judged the card, from all its PRs, as one whose last PR the developer merged
- * (followUp "merged"). A carried line (withCarried) judged one PR only, so it does not count.
+ * (followUp "merged"). A carried line (withCarried) judged one PR only, so it does not count. The
+ * card must also still be in Ready For Code Review in YouTrack: a teammate may have moved it since
+ * the gather, and the button must not undo that.
  *   backForReview  the gathered lines, or null when they have not been read
  *   carried        the carried lines, [{ line }]
+ *   state          the card's State in YouTrack, read just now
  */
-export function readyForTestingRefusal(backForReview, carried, card) {
-  if ((backForReview || []).some(f => f.id === card && f.followUp === "merged")) return "";
-  if (carried.some(c => c.line.id === card)) return `the dashboard is still reading ${card}'s PRs from GitHub; try again in a minute`;
-  return `the dashboard does not list ${card || "that card"} as one whose last PR you merged; press Refresh`;
+export function readyForTestingRefusal(backForReview, carried, card, state) {
+  if (!(backForReview || []).some(f => f.id === card && f.followUp === "merged")) {
+    if (carried.some(c => c.line.id === card)) return `the dashboard is still reading ${card}'s PRs from GitHub; try again in a minute`;
+    return `the dashboard does not list ${card || "that card"} as one whose last PR you merged; press Refresh`;
+  }
+  return state === "Ready For Code Review" ? "" : `${card} is in ${state || "no State"} in YouTrack now, not Ready For Code Review, so it was left there`;
 }
 
 /**

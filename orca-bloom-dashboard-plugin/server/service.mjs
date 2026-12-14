@@ -1802,7 +1802,9 @@ async function mergeApprovedPr(pr) {
 // Ready For Testing: moves a card whose last PR the developer merged, from its line under "Merged
 // by you", to Ready For Testing, for the testers. The card's lines leave the list at once, and a full gather follows.
 async function moveToTesting(card) {
-  const refusal = readyForTestingRefusal(extras.backForReview, carried, card);
+  const answer = await (await callService("youtrack", `/issues/${encodeURIComponent(card)}?fields=customFields(name,value(name))`)).json();
+  const state = answer.customFields?.find(f => f.name === "State")?.value?.name ?? "";
+  const refusal = readyForTestingRefusal(extras.backForReview, carried, card, state);
   if (refusal) throw new Error(refusal);
   await setCardState(card, "Ready For Testing");
   carried = carried.filter(c => c.line.id !== card);

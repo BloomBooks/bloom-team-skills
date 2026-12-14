@@ -583,10 +583,12 @@ test("runTarget: an open PR runs itself, a merged one the branch it went into, o
 test("readyForTestingRefusal: the flask moves only a card that a full gather judged, from all its PRs, as one whose last PR you merged", () => {
   const back = [{ id: "BL-1", followUp: "merged" }, { id: "BL-2", followUp: "approved" }];
   const carried = [{ line: { id: "BL-4", followUp: "merged" } }];
-  assert.equal(readyForTestingRefusal(back, carried, "BL-1"), "");
-  assert.match(readyForTestingRefusal(back, carried, "BL-2"), /BL-2 as one whose last PR you merged/);
-  assert.match(readyForTestingRefusal(back, carried, "BL-4"), /still reading BL-4's PRs/, "a carried line judged one PR only");
-  assert.match(readyForTestingRefusal(null, [], "BL-1"), /press Refresh/);
+  const review = "Ready For Code Review";
+  assert.equal(readyForTestingRefusal(back, carried, "BL-1", review), "");
+  assert.match(readyForTestingRefusal(back, carried, "BL-1", "Has Comments"), /BL-1 is in Has Comments in YouTrack now/, "a teammate moved the card after the gather");
+  assert.match(readyForTestingRefusal(back, carried, "BL-2", review), /BL-2 as one whose last PR you merged/);
+  assert.match(readyForTestingRefusal(back, carried, "BL-4", review), /still reading BL-4's PRs/, "a carried line judged one PR only");
+  assert.match(readyForTestingRefusal(null, [], "BL-1", review), /press Refresh/);
 });
 
 test("withCarried: a carried line replaces its PR's gathered line, or comes first when the gather has none", () => {

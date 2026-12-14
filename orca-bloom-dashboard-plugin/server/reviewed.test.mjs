@@ -1,7 +1,7 @@
 // Tests for the rules of "Back with you for review" in reviewed.mjs. Run: node --test "orca-bloom-dashboard-plugin/**/*.test.mjs"
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cardFollowUps, cardPrs, cardReviewers, cardsUnderReview, foundByBranch, graphqlBatches, addJustHandled, isAssignee, leftLine, mergedByMe, somePrs, prFacts, readyToMerge, workerOwner } from "./reviewed.mjs";
+import { backFollowUps, cardFollowUps, cardPrs, cardReviewers, cardsUnderReview, foundByBranch, graphqlBatches, addJustHandled, isAssignee, leftLine, mergedByMe, somePrs, prFacts, readyToMerge, workerOwner } from "./reviewed.mjs";
 import { emojisByPriority, grabbable, grabOrder } from "./up-for-grabs.mjs";
 
 const ME = "johnthomson";
@@ -341,22 +341,32 @@ test("mergedByMe: when GitHub times out on a request, it asks again in halves in
   assert.equal(found.length, 6, "every search's merge is found");
 });
 
-test("cardsUnderReview: a card in Ready For Code Review counts once the developer commented or reviewed, not for a merge alone", () => {
-  const line = (id, said, state = "Ready For Code Review") => ({ id, state, said, pr: id + "-pr" });
+test("cardsUnderReview: a card in Ready For Code Review counts once the developer commented, reviewed or merged, and keeps a line that said something", () => {
+  const line = (id, said, more = {}) => ({ id, state: "Ready For Code Review", said, mergedByMe: false, pr: id + "-pr", ...more });
   const cards = cardsUnderReview([
     line("BL-1", false),
     line("BL-2", true),
-    line("BL-3", false), line("BL-3", true),
-    line("BL-4", true, "Ready For Testing"),
+    line("BL-3", false, { mergedByMe: true }), line("BL-3", true),
+    line("BL-4", true, { state: "Ready For Testing" }),
+    line("BL-5", false, { mergedByMe: true }),
   ]);
-  assert.deepEqual([...cards.keys()], ["BL-2", "BL-3"]);
+  assert.deepEqual([...cards.keys()], ["BL-2", "BL-3", "BL-5"]);
   assert.equal(cards.get("BL-3").said, true);
+  assert.equal(cards.get("BL-5").said, false, "a card the developer only merged");
 });
 
-test("foundByBranch: a card's PRs that the search by title missed, unless the developer only merged them", () => {
-  const line = (id, pr, said) => ({ id, pr, said });
-  const reviewed = [line("BL-1", "a", true), line("BL-1", "b", false), line("BL-1", "c", true), line("BL-2", "d", true)];
-  assert.deepEqual(foundByBranch(reviewed, "BL-1", new Set(["a"])).map(r => r.pr), ["c"]);
+test("backFollowUps: a card the developer only merged shows only as merged by them, never as one to review", () => {
+  const prs = [merged(1, ME, "2026-11-02T00:00:00Z")];
+  assert.deepEqual(backFollowUps({ said: false }, prs, ME).map(f => f.followUp), ["merged"]);
+  const open = [merged(1, ME, "2026-11-02T00:00:00Z"), pr(2, { requested: [ME] })];
+  assert.deepEqual(backFollowUps({ said: false }, open, ME), [], "an open PR is not the merger's to review");
+  assert.deepEqual(backFollowUps({ said: true }, open, ME).map(f => f.followUp), ["new"]);
+});
+
+test("foundByBranch: a card's PRs that the search by title missed, which the developer commented on, reviewed or merged", () => {
+  const line = (id, pr, said, mergedByMe = false) => ({ id, pr, said, mergedByMe });
+  const reviewed = [line("BL-1", "a", true), line("BL-1", "b", false), line("BL-1", "c", true), line("BL-1", "e", false, true), line("BL-2", "d", true)];
+  assert.deepEqual(foundByBranch(reviewed, "BL-1", new Set(["a"])).map(r => r.pr), ["c", "e"]);
 });
 
 // Claimed reviews (claims.mjs): a PR whose every request is an unanswered claim may come back.

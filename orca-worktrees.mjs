@@ -473,7 +473,7 @@ export async function updateToBranch(wt, branch) {
   ]);
   if (!lacks) return { updated: false, fact: null };
   if (own) return { updated: false, fact: `This worktree has commits that ${theirs} does not, so it was left as it is, not moved to ${branch}'s latest commit.` };
-  try { await git(wt, "reset", "--keep", theirs); }
+  try { await git(wt, "merge", "--ff-only", theirs); }
   catch (e) { return { updated: false, fact: `This worktree was not moved to ${branch}'s latest commit: git refused (${String(e.stderr || e.message).trim().split("\n")[0]}).` }; }
   return { updated: true, fact: null };
 }

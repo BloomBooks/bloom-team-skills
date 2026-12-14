@@ -286,7 +286,7 @@ export async function reviewedCards(yt, githubLogin, youtrackLogin, justHandled 
   const last = l => l.myActs.at(-1).at;
   const recent = l => Date.parse(last(l)) >= since;
   const line = (l, more) => ({
-    pr: l.url, merged: l.merged, commentedAt: last(l), acts: l.myActs, said: l.mine.length > 0, author: l.author, owner: l.owner, byWorker: l.byWorker, workstream: l.workstream,
+    pr: l.url, merged: l.merged, mergedByMe: l.merged && l.mergedBy === me, commentedAt: last(l), acts: l.myActs, said: l.mine.length > 0, author: l.author, owner: l.owner, byWorker: l.byWorker, workstream: l.workstream,
     mergedByOther: l.merged && l.mergedBy !== me ? l.mergedByName : "", ...more,
   });
   for (const l of lines) {
@@ -316,23 +316,36 @@ export function addJustHandled(found, urls) {
 }
 
 /**
- * The cards in Ready For Code Review whose PRs the developer commented on or reviewed (said), from
- * reviewedCards' lines: Map id -> the first such line. Merging one of a card's PRs alone does not
- * make the developer its reviewer.
+ * The cards in Ready For Code Review whose PRs the developer commented on, reviewed (said) or
+ * merged, from reviewedCards' lines: Map id -> the first line that said something, else the first
+ * merge. Merging one of a card's PRs alone does not make the developer its reviewer, so
+ * backForReview shows such a card only as "Merged by you".
  */
 export function cardsUnderReview(reviewed) {
   const cards = new Map();
-  for (const r of reviewed) if (r.state === READY_FOR_REVIEW && r.said && !cards.has(r.id)) cards.set(r.id, r);
+  for (const r of reviewed) {
+    if (r.state !== READY_FOR_REVIEW || !(r.said || r.mergedByMe)) continue;
+    if (!cards.has(r.id) || (r.said && !cards.get(r.id).said)) cards.set(r.id, r);
+  }
   return cards;
 }
 
 /**
+ * What the card of cardsUnderReview's line `card` needs from the developer `me`, judged by
+ * cardFollowUps from all its PRs `prs`: everything, when the developer commented or reviewed;
+ * otherwise (they only merged) only "merged", for the testing hand-off.
+ */
+export function backFollowUps(card, prs, me) {
+  return cardFollowUps(prs, me).filter(f => card.said || f.followUp === "merged");
+}
+
+/**
  * reviewedCards' lines for card `id` whose PRs the search by title (cardPrs) did not find (`known`,
- * their URLs): PRs that name the card only in their branch. They are the card's PRs too, when the
- * developer commented on or reviewed them; one they only merged shows in History, not here.
+ * their URLs): PRs that name the card only in their branch, which the developer commented on,
+ * reviewed or merged.
  */
 export function foundByBranch(reviewed, id, known) {
-  return reviewed.filter(r => r.id === id && r.said && !known.has(r.pr));
+  return reviewed.filter(r => r.id === id && (r.said || r.mergedByMe) && !known.has(r.pr));
 }
 
 /**
@@ -360,7 +373,7 @@ export async function backForReview(reviewed, githubLogin) {
     }
     const prs = found.filter(p => p.cards.includes(id));
     const commentedAt = prs.flatMap(p => p.mine).sort().at(-1) || card.commentedAt;
-    return cardFollowUps(prs, me).map(f => backLine(card, f, commentedAt));
+    return backFollowUps(card, prs, me).map(f => backLine(card, f, commentedAt));
   }));
   const out = perCard.flat();
   const rank = { approved: 0, responded: 0, new: 1, forgot: 2, merged: 2 };

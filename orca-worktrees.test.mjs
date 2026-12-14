@@ -264,12 +264,14 @@ test("updateToBranch: a worktree at the branch's latest commit stays; one behind
   assert.equal(r.head(), r.theirs());
 }));
 
-test("updateToBranch: uncommitted changes that the move does not touch are kept", inPrRepos(async r => {
-  fs.writeFileSync(path.join(r.wt, "g.txt"), "untracked");
+test("updateToBranch: uncommitted changes that the move does not touch are kept, staged and unstaged alike", inPrRepos(async r => {
+  fs.writeFileSync(path.join(r.wt, "g.txt"), "staged");
   r.git(r.wt, "add", "g.txt");
+  fs.writeFileSync(path.join(r.wt, "g.txt"), "later");
   r.push("2");
   assert.deepEqual(await updateToBranch(r.wt, "fix"), { updated: true, fact: null });
-  assert.equal(fs.readFileSync(path.join(r.wt, "g.txt"), "utf8"), "untracked");
+  assert.equal(fs.readFileSync(path.join(r.wt, "g.txt"), "utf8"), "later");
+  assert.equal(r.git(r.wt, "show", ":g.txt").trim(), "staged", "the staged version stays in the index");
 }));
 
 test("updateToBranch: changes that the move would overwrite, or commits of the worktree's own, keep it where it is, and say so", inPrRepos(async r => {
