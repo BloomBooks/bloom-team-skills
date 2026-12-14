@@ -80,8 +80,9 @@ Navigating to the results page both triggers a review (if none exists yet) and s
 the PR's `github.com/<owner>/<repo>/pull/<n>` URL and swap the host to `devinreview.com` — that is
 the review page. A repo does **not** need a Devin GitHub app, a CI workflow, or any prior Devin
 comment for this to work. So Devin should **never** be reported as "not configured / not installed
-/ not available" for a repo — if it has a GitHub PR, it has a Devin review page. The only thing
-that varies per repo is how the review gets *triggered* (next section).
+/ not available" for a public repo — if it has a GitHub PR, it has a Devin review page. The only
+thing that varies per repo is how the review gets *triggered* (next section). A private repo is
+the one exception: see Procedure §0.
 
 ## Triggering a review
 
@@ -262,6 +263,21 @@ plain English for a normal engineer — not a dense status line that reads like 
 ## Procedure
 
 > ⚠️ **Do NOT post `@devin review` (or any `@devin` mention) to GitHub.** That is *not* how this skill triggers Devin, and this repo has no Devin GitHub app to respond to it — the mention goes nowhere and no review runs. Devin is triggered **only** by loading the `app.devin.ai` results page (step 1, or the CI re-run). If all you have done is post a `@devin review` comment, you have **not** run this skill.
+
+### 0. Check that the repository is public
+
+```bash
+gh repo view <owner>/<repo> --json visibility --jq .visibility
+```
+
+In a private repository (BloomBooks/greenhouse, for one) the unauthenticated review page says "Log
+in to view this pull request ... is in a private repository", and the jobs API stays
+`{"jobs":[]}`: no review ever starts, and logging in would spend on-demand credits. So when this
+prints anything but `PUBLIC`, stop here: load no page, poll nothing, post nothing to the PR (no
+"Consulted Devin" comment and no "Devin review" link, since there is no review to point at).
+Return the outcome **`devin-unavailable (private repo)`**, with the visibility that `gh`
+printed, so that the caller substitutes a different reviewer (see `preflight`) rather than
+believing the bots were quiet.
 
 ### 1. Navigate to the Review Page
 

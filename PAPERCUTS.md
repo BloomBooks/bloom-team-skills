@@ -113,15 +113,3 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
   `patch-report-chip.mjs` takes only `ready` or `merged`. I edited the marked span by hand.
 - **Idea:** Accept `draft` too, writing `data-pr-state="draft"` and "Draft PR".
 - **Context:** BL-16822, answering John Thomson's review of PR 8530.
-
-## 2026-12-11 — Preflight requires Devin, which cannot review a private repository
-
-- **Cut:** Preflight says to always run Devin, and that a review page exists for every PR. For
-  BloomBooks/greenhouse, which is private, the unauthenticated review page says "Log in to view this
-  pull request ... is in a private repository", and the jobs API stays `{"jobs":[]}`. Logging in
-  would spend credits, so there was no Devin review, and I substituted a read-only review from an
-  agent on another model, as preflight allows when Devin never produces a review.
-- **Idea:** Have `devin-review` check `gh repo view --json visibility` first and return
-  `devin-unavailable (private repo)` at once, and have preflight name that outcome among those that
-  substitute a reviewer, so that no run waits on a review that cannot start.
-- **Context:** BloomBooks/greenhouse PRs 34 and 35.
