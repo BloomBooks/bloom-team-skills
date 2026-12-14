@@ -191,16 +191,16 @@ for (const command of ["parse-public", "parse"]) {
 }
 
 /** Writes a small screenshot into a new folder that the test deletes when it ends, and returns its
- * path; `bigFile` adds a file in the same folder that is too big for the tool server. */
+ * path; `bigFile(size)` adds a file of that size in the same folder, by default too big for the tool server. */
 function uploadFiles(t) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "upload-"));
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
     const shot = path.join(dir, "shot.png");
     fs.writeFileSync(shot, "png bytes");
-    const bigFile = () => {
+    const bigFile = (size = 101_000_000) => {
         const trace = path.join(dir, "trace.zip");
         fs.writeFileSync(trace, "");
-        fs.truncateSync(trace, 101_000_000);
+        fs.truncateSync(trace, size);
         return trace;
     };
     return { dir, shot, bigFile };
@@ -214,7 +214,7 @@ test("youtrack-upload attaches the files that fit and names the one that is too 
     const trace = bigFile();
     const sent = await withToolServer(() => attached("shot.png", "1"), async () => {
         await assert.rejects(sourceCommands["youtrack-upload"](["BL-1", trace, shot]), (error) => {
-            assert.match(error.message, /trace\.zip was not attached: the file is 101 MB, and the tool server takes no request over 100 MB/);
+            assert.match(error.message, /trace\.zip was not attached: the file is 101.0 MB, and the tool server takes no request over 100 MB/);
             assert.match(error.message, /attached shot\.png \(id 1\) to BL-1/);
             return true;
         });
@@ -249,7 +249,7 @@ test("youtrack-upload prints each attached file when every one fits", async (t) 
 test("attach refuses a file that is too big for the tool server, without sending it", async (t) => {
     const trace = uploadFiles(t).bigFile();
     const sent = await withToolServer(() => attached("trace.zip", "1"), async () => {
-        await assert.rejects(sourceCommands.attach(["BL-1", trace]), /the file is 101 MB, and the tool server takes no request over 100 MB/);
+        await assert.rejects(sourceCommands.attach(["BL-1", trace]), /the file is 101.0 MB, and the tool server takes no request over 100 MB/);
     });
     assert.equal(sent.length, 0);
 });
@@ -257,11 +257,31 @@ test("attach refuses a file that is too big for the tool server, without sending
 test("attach sends a file over 100 MB when it calls the service directly, since no tool server stands in the way", async (t) => {
     const trace = uploadFiles(t).bigFile();
     const requests = [];
+    // BLOOM_BOT_WORKER_URL, when the shell sets it, sends requests to the tool server instead.
+    const workerUrl = process.env.BLOOM_BOT_WORKER_URL;
+    delete process.env.BLOOM_BOT_WORKER_URL;
     configure({ direct: async (request) => { requests.push(request); return Response.json({ id: "1", name: "trace.zip" }); } });
     try {
         assert.equal(await sourceCommands.attach(["BL-1", trace]), "attached trace.zip (id 1) to BL-1");
     } finally {
         configure();
+        if (workerUrl !== undefined) process.env.BLOOM_BOT_WORKER_URL = workerUrl;
     }
     assert.equal(requests.length, 1);
+});
+
+test("attach sends a file just under 100 MB whose request, framing and all, fits", async (t) => {
+    const trace = uploadFiles(t).bigFile(100_000_000 - 1000);
+    const sent = await withToolServer(() => attached("trace.zip", "1"), async () => {
+        assert.equal(await sourceCommands.attach(["BL-1", trace]), "attached trace.zip (id 1) to BL-1");
+    });
+    assert.equal(sent.length, 1);
+});
+
+test("attach refuses a file under 100 MB whose multipart framing takes the request over, without sending it", async (t) => {
+    const trace = uploadFiles(t).bigFile(100_000_000 - 10);
+    const sent = await withToolServer(() => attached("trace.zip", "1"), async () => {
+        await assert.rejects(sourceCommands.attach(["BL-1", trace]), /the request, with the file's multipart framing, is 100\.0 MB, and the tool server takes no request over 100 MB/);
+    });
+    assert.equal(sent.length, 0);
 });

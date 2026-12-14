@@ -97,7 +97,6 @@ const BOOK_MAX_BYTES = 300 * 1024 * 1024;
 // Cloudflare, in front of the tool server, answers HTTP 413 to a request body over 100 MB, so a
 // file to attach must fit in one request with the multipart framing around it.
 const UPLOAD_MAX_BYTES = 100_000_000;
-const UPLOAD_OVERHEAD_BYTES = 64 * 1024;
 // The S3 bucket that Bloom uploads Bloom Library's books to (BloomS3Client.cs's
 // ProductionBucketName), the only one that `book` downloads from.
 const BOOK_BUCKETS = ["BloomLibraryBooks"];
@@ -362,15 +361,18 @@ async function postWhenFilesAreReady(message, hasFiles) {
     }
 }
 
-/** Attaches one file to a card, or to one of its comments, and returns a line saying so. A file too
- * big for the tool server is refused before it is read into memory. */
+/** Attaches one file to a card, or to one of its comments, and returns a line saying so. A request
+ * too big for the tool server is refused before it is sent, and a file that is too big on its own
+ * before it is even read into memory. */
 async function attachFile(issueId, name, commentId) {
     const file = sendableFile(name);
-    const size = fs.statSync(file).size;
-    if (!callsDirectly() && size + UPLOAD_OVERHEAD_BYTES > UPLOAD_MAX_BYTES) {
-        throw new Error(`the file is ${Math.round(size / 1_000_000)} MB, and the tool server takes no request over ${UPLOAD_MAX_BYTES / 1_000_000} MB`
-            + " (youtrack-api's SKILL.md says where a bigger file goes)");
-    }
+    const refuseOver = (bytes, what) => {
+        if (!callsDirectly() && bytes > UPLOAD_MAX_BYTES) {
+            throw new Error(`${what} is ${(bytes / 1_000_000).toFixed(1)} MB, and the tool server takes no request over ${UPLOAD_MAX_BYTES / 1_000_000} MB`
+                + " (youtrack-api's SKILL.md says where a bigger file goes)");
+        }
+    };
+    refuseOver(fs.statSync(file).size, "the file");
     // A multipart/form-data body, the way YouTrack takes attachments. YouTrack shows an image inline
     // only when the upload says it is one.
     const form = new FormData();
@@ -379,6 +381,7 @@ async function attachFile(issueId, name, commentId) {
     // Response serializes the form as multipart/form-data and names its boundary in the type.
     const multipart = new Response(form);
     const bodyBytes = new Uint8Array(await multipart.arrayBuffer());
+    refuseOver(bodyBytes.length, "the request, with the file's multipart framing,");
     const target = `/issues/${encodeURIComponent(issueId)}${commentId ? `/comments/${encodeURIComponent(commentId)}` : ""}/attachments?fields=id,name`;
     const added = await serviceJson("youtrack", target, { method: "POST", bodyBytes, contentType: multipart.headers.get("Content-Type") });
     return (Array.isArray(added) ? added : [added]).map((a) => `attached ${a.name} (id ${a.id}) to ${issueId}${commentId ? ` comment ${commentId}` : ""}`).join("\n");
