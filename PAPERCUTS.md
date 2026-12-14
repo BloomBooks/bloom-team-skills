@@ -2,6 +2,12 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
 
 ---
 
+## 2026-12-14 — A branch that conflicts with main blanks the dashboard every two minutes
+
+- **Cut:** The checkout ran on a branch that conflicted with main. `update-team-skills/auto-update.mjs` merged main at every Claude session start (about every two minutes), hit the conflicts and aborted, because a failed merge leaves the day unrecorded. While each merge was under way, the dashboard service restarted onto files with conflict markers, and the dashboard page reloaded a board.html that threw `SyntaxError: Unexpected token '<<'`. The page then stayed black apart from its rail, with no response to clicks, until someone reloaded it by hand. The service log showed only "restarting: its code changed", so the cause took a long hunt to find.
+- **Idea:** Record the day (or back off) when the merge conflicts, since a conflict is not transient, and log it somewhere the dashboard shows. Have the service skip restarts while `.git/MERGE_HEAD` exists. Have the page reload itself when its own script fails to load.
+- **Context:** Branch `dashboard-run-reviewed-prs` (PR 35) behind main's f12f6a5; Claude Opus 5.5 following a prompt from John Thomson.
+
 ## 2026-12-07 — The preflight report lists decisions with no way to answer them
 
 - **Cut:** John opened the preflight report for PR 9082 and found its open decisions without controls, as `references/report-artifact.md` says it should be ("The page has nothing to fill in"). The decider form that preflight then ran was outside an Orca chat, so it opened as a separate browser page and printed nothing to the session; John answered in the chat instead.
