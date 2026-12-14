@@ -62,7 +62,7 @@ export async function writeProse(facts) {
   return { ...answer, at: Date.now(), model, digest: digestOf(facts) };
 }
 
-const STANDING_SYSTEM = `You summarize where one software card stands, for a release checklist. You are given the card's id, title, State, assignee, whether its code already shipped in an earlier build, and its latest comments, oldest first. Answer with one JSON object and nothing else: {"standing": string}.
+const STANDING_SYSTEM = `You summarize where one software card stands, for a release checklist. You are given the card's id, title, State, assignee and latest comments, oldest first. Answer with one JSON object and nothing else: {"standing": string}.
 
 "standing": one plain sentence of at most 25 words saying what the card is waiting on and who has it, taken only from the given facts. Name people as the comments do. When the comments say nothing useful, say what the State and assignee say.`;
 
@@ -77,11 +77,11 @@ export function parseStanding(text) {
 
 /**
  * Asks the model where a release-readiness card stands (release-readiness/readiness.mjs's
- * versionCardsNotWaiting entry: id, summary, state, assignee, alreadyPublished, latestComments).
+ * versionCardsNotWaiting entry: id, summary, state, assignee, latestComments).
  * Returns the sentence; throws when the call fails.
  */
 export async function writeStanding(card) {
-  const facts = { id: card.id, title: card.summary, state: card.state, assignee: card.assignee, shippedInEarlierBuild: card.alreadyPublished, latestComments: card.latestComments };
+  const facts = { id: card.id, title: card.summary, state: card.state, assignee: card.assignee, latestComments: card.latestComments };
   return askModel(STANDING_SYSTEM, "standing-system.txt", facts, parseStanding);
 }
 

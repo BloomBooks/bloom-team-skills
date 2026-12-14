@@ -21,7 +21,7 @@
 // TeamCity is read as a guest, GitHub through `gh`. YouTrack is read through the team's tool
 // server (bloom-services), so no token is needed.
 import { execFileSync } from "node:child_process";
-import { pathToFileURL } from "node:url";
+import { isMain } from "../is-main.mjs";
 import { callService, configure } from "../bloom-services/sources.mjs";
 
 // The repos released by merging a branch: `from` is the one that deploys continuously (alpha),
@@ -213,8 +213,21 @@ function playerConsumers(betaVersion) {
 const ids = (text) => [...new Set(text.match(CARD_ID) ?? [])];
 const firstLine = (comment) => comment.split("\n")[0];
 
-// The script runs only when node runs it, so a test can import followEntry.
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();
+/**
+ * The version's unresolved cards that no waiting change names, split by whether an earlier build of
+ * the config carried a commit that names them: `notInYet` never went into a build; `shippedOpen`
+ * did, and stays open only until someone tests or closes it.
+ */
+export function splitVersionCards(cards, pendingIds, publishedIds) {
+    const notWaiting = cards.filter((c) => !pendingIds.includes(c.id));
+    return {
+        notInYet: notWaiting.filter((c) => !publishedIds.has(c.id)),
+        shippedOpen: notWaiting.filter((c) => publishedIds.has(c.id)).map(({ id, summary, state, assignee }) => ({ id, summary, state, assignee })),
+    };
+}
+
+// The script runs only when node runs it, so a test can import its functions.
+if (isMain(import.meta.url)) await main();
 
 async function main() {
 configure();
@@ -239,11 +252,8 @@ for (const config of target ? [] : await publishConfigs()) {
     const { pending, published } = await changes(config.id);
     const { holdingUp, resolvedAndWaiting, changesWithoutCard, pendingChangeCount, pendingIds } = await waiting(pending);
     const publishedIds = new Set(ids(published.map((c) => c.comment).join("\n")));
-    const notWaiting = (await versionCards(config.version)).filter((c) => !pendingIds.includes(c.id));
-    for (const c of notWaiting) {
-        c.alreadyPublished = publishedIds.has(c.id);
-        c.latestComments = await latestComments(c.id);
-    }
+    const { notInYet, shippedOpen } = splitVersionCards(await versionCards(config.version), pendingIds, publishedIds);
+    for (const c of notInYet) c.latestComments = await latestComments(c.id);
     report.push({
         config: config.name,
         configId: config.id,
@@ -254,7 +264,8 @@ for (const config of target ? [] : await publishConfigs()) {
         holdingUp,
         resolvedAndWaiting,
         changesWithoutCard,
-        versionCardsNotWaiting: notWaiting,
+        versionCardsNotWaiting: notInYet,
+        versionCardsShippedOpen: shippedOpen,
     });
 }
 console.log(JSON.stringify(report, (k, v) => (k === "pendingIds" ? undefined : v), 1));

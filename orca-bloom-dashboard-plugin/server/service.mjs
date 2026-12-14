@@ -65,6 +65,8 @@ import { computeRow, allowAction, orderOf, wantsRow, prSets, prRowTitle, sequenc
 import { readGit, gitWatcher, checkoutNow, unchanged } from "./git.mjs";
 import { commentRunSteps, WORKING } from "./comment-runs.mjs";
 import { callService } from "../../bloom-services/sources.mjs";
+import { quickRead, applyQuick } from "./quick-check.mjs";
+import { yt } from "./gather.mjs";
 import { writeProse, writeStanding, writeReleaseNotes, digestOf, proseUsage, config, llmDir, SETTLE_MS } from "./prose.mjs";
 import { addDecider, getDecider, deciderPage, answerDecider, waitForAnswers, waitingDeciders, dropDecider, endDecider, isAbandoned } from "./deciders.mjs";
 import { cardOf, questionOf, agentState, readProgress, progressDir } from "./row-facts.mjs";
@@ -362,6 +364,7 @@ function gather(full, after = false) {
   // board.json: no file means "pick the current version's board", "" means every board.
   const board = boardWanted();
   gatheringFor = { full: !!full, board };
+  const startedAt = Date.now();
   gathering = (async () => {
     const tmp = dataFile(`gather-${process.pid}.json`);
     try {
@@ -379,7 +382,8 @@ function gather(full, after = false) {
       for (const c of next.cards) { const was = remote?.cards.find(x => x.id === c.id); if (was && was.state !== c.state) note(null, `${c.id}: State ${was.state} -> ${c.state}`); }
       // A PR for several cards has an entry for each (gather.mjs, openPrs); note each change once.
       for (const p of new Map(next.prs.map(p => [p.url, p])).values()) { const was = remote?.prs.find(x => x.url === p.url); if (was && (was.isDraft !== p.isDraft || was.checks !== p.checks || was.mergeable !== p.mergeable)) note(null, `${p.card || "PR " + p.number}: PR ${p.number} is ${p.isDraft ? "draft" : "ready"}, ${p.mergeable}, CI ${p.checks || "none"}`); }
-      remote = next;
+      // A quick check that ended while this gather ran read newer facts than this gather began with.
+      remote = lastQuick && lastQuick.at > startedAt ? applyQuick(next, lastQuick.facts, dev.youtrack.login).next : next;
       boards = next.boards || boards;
       if (full) { extras = { standup: next.standup, backForReview: next.backForReview, upForGrabs: next.upForGrabs, blocking: next.blocking, staleWorktrees: next.staleWorktrees, unavailable: next.unavailable, at: now }; removedWorktrees.clear(); }
       for (const c of claims.values()) if (claimShown({ reviewRequests: remote.reviewRequests, upForGrabs: extras.upForGrabs }, c) || now - c.at > CLAIM_MS) claims.delete(c.pr);
@@ -439,18 +443,46 @@ async function readReview(kind, pr) {
 }
 
 // ---- everything ------------------------------------------------------------------------------
-// The top bar's Refresh: a full gather, Orca, every row's git, and every PR's review marks and
-// comments, answered once all of them have been read. A gather already running may be a core one,
-// so the full one starts after it.
+// The top bar's Refresh, in three steps that each show on the page as they end: the quick check (about a
+// second), a core gather (about 6 s), then a full gather (about half a minute) with the rows' review
+// marks, the sequence chain and the nightly. The page's button waits only for the quick check.
 async function refreshAll() {
   const prs = [...new Set([...rowsNow, ...inReviewNow].map(r => r.pr).filter(Boolean))];
-  const reads = pool(prs.flatMap(pr => [["comments", pr], ["review", pr]]), 4, ([kind, pr]) => readReview(kind, pr));
-  if (gathering) await gathering;
-  await Promise.all([gather(true), readPs(), reads, readChain(), readNightlyNow(), ...[...rowsNow, ...inReviewNow].map(r => r.key && refreshGit(r.key))]);
-  // All of it was just read, so the timer starts over from now.
+  const local = Promise.all([readPs(), ...[...rowsNow, ...inReviewNow].map(r => r.key && refreshGit(r.key))]);
+  try { await quickCheck(); }
+  catch (e) { log("quick check failed: " + e.message); }
+  (async () => {
+    if (gathering) await gathering;
+    await gather(false);
+    const reads = pool(prs.flatMap(pr => [["comments", pr], ["review", pr]]), 4, ([kind, pr]) => readReview(kind, pr));
+    await Promise.all([gather(true), local, reads, readChain(), readNightlyNow()]);
+    // All of it was just read, so the timer starts over from now.
+    const now = Date.now();
+    due.git = now;
+    for (const pr of prs) { reviewDue.set("comments " + pr, now); reviewDue.set("review " + pr, now); }
+  })().catch(e => log("refresh failed: " + e.message));
+}
+
+// The quick check (quick-check.mjs): the cards and PRs that the page shows, read by id, and the
+// developer's open PRs, review requests and assigned cards, read by name, put into the last gather.
+// lastQuick keeps its facts, so that a gather that began before it does not undo it.
+let lastQuick = null;
+async function quickCheck() {
+  if (!remote || !dev.github || !dev.youtrack?.login) { log("quick check skipped: " + (!remote ? "no gather yet" : "the developer's logins are not known yet")); return; }
+  const startedAt = Date.now();
+  const facts = await quickRead(remote, dev, yt);
+  // A gather may have ended during the read; the facts go into whatever it left.
+  const { next, notes } = applyQuick(remote, facts, dev.youtrack.login);
+  for (const n of notes) note(null, "quick check: " + n);
   const now = Date.now();
-  due.git = now;
-  for (const pr of prs) { reviewDue.set("comments " + pr, now); reviewDue.set("review " + pr, now); }
+  log(`quick check read ${facts.issues.length} cards, ${facts.prs.length} PRs and ${facts.reviewRequests.length} review requests in ${now - startedAt} ms`);
+  lastQuick = { facts, at: now };
+  remote = next;
+  for (const c of claims.values()) if (claimShown({ reviewRequests: remote.reviewRequests, upForGrabs: extras.upForGrabs }, c)) claims.delete(c.pr);
+  sources.github = { at: now, error: "" }; sources.youtrack = { at: now, error: "" };
+  sources.gather.at = now;
+  cacheDirty = true;
+  recompute();
 }
 
 // ---- one card ----------------------------------------------------------------------------------

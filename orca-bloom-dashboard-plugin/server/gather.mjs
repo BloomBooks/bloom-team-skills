@@ -52,7 +52,7 @@ async function orca(...args) {
   }
 }
 // YouTrack, through the team's tool server (bloom-services), as the Bot account.
-async function yt(path, params) {
+export async function yt(path, params) {
   return (await callService("youtrack", `${path}?${new URLSearchParams(params)}`)).json();
 }
 const field = (issue, name) => issue.customFields?.find(c => c.name === name)?.value?.name ?? null;
@@ -103,9 +103,9 @@ export async function readyColumns(names) {
   return out;
 }
 
-const FIELDS = "idReadable,summary,updated,resolved,customFields(name,value(name,login)),tags(name)";
+export const FIELDS = "idReadable,summary,updated,resolved,customFields(name,value(name,login)),tags(name)";
 // youtrackLogin is the developer's; a card assigned to someone else gets no row (rows.mjs, wantsRow).
-function cardFrom(i, youtrackLogin) {
+export function cardFrom(i, youtrackLogin) {
   const id = i.idReadable;
   const assignee = i.customFields?.find(c => c.name === "Assignee")?.value?.login ?? null;
   return {

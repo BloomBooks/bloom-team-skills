@@ -59,9 +59,11 @@ It prints one entry per config, release first:
 - `changesWithoutCard`: waiting commits that name no card (Crowdin merges, branch merges, tooling).
 - `versionCardsNotWaiting`: unresolved cards on any board whose summary starts with the version's
   prefix (`[6.5]`, `[6.5 regression]`) and that no waiting change names, leaving out the "Issues
-  We'll Live With for now" board, whose cards are parked. `alreadyPublished` is
-  true when an earlier build of this config already carried a commit that names it, and
-  `latestComments` are its last few comments.
+  We'll Live With for now" board, whose cards are parked, and that no earlier build of this config
+  carried a commit for. `latestComments` are each card's last few comments.
+- `versionCardsShippedOpen`: the same kind of card, but an earlier build already carried a commit
+  that names it. Its code is out; the tester often leaves such a card in Ready For Testing until
+  they have told the person waiting for it.
 
 ## Report
 
@@ -75,8 +77,8 @@ holds it up" or "N cards hold it up", and when it last published. Then:
 3. **Resolved and waiting**: one line of card ids.
 4. **Not in yet**: the `versionCardsNotWaiting` cards. These don't hold up the publish; they are
    work still aimed at the version. Read each card's `latestComments` and give one line on where
-   it stands (what it's waiting on, who has it). Mark `alreadyPublished` cards as shipped in an
-   earlier build and awaiting test or closing.
+   it stands (what it's waiting on, who has it).
+5. **Already shipped, card still open**: one line of the `versionCardsShippedOpen` card ids.
 
 Say once that a commit which never names its card can't be matched, so a card with code waiting
 under another name shows up as not in yet.
