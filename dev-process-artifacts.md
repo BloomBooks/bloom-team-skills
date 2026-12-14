@@ -103,6 +103,17 @@ part nobody agrees on: two preflight runs minutes apart wrote both `BloomDesktop
 `bloomdesktop-BL-16741-…`. Git tracks those as two paths; **Windows cannot**, so both map to one
 file and the repo can no longer be checked out cleanly.
 
+A page published before this rule keeps the name it has. Before you write a page, look for it
+under any case:
+`git -C "$DPA" -c core.quotePath=false ls-files deciders pr-screenshots | LC_ALL=C awk -v p="<path>" 'tolower($0)==tolower(p)'`.
+It compares whole names literally, so a `.` in a branch name matches only a `.`; `grep -ix` reads
+a `.` as any character, `grep -Fix` crashes Git for Windows' grep, and a `:(icase)` pathspec also
+matches files inside a folder of that name. `core.quotePath=false` keeps a name with non-ASCII
+letters as it is, where `ls-files` would otherwise quote and escape it, and `LC_ALL=C` makes awk
+lower-case only ASCII letters, so that it never folds one branch's `İmage` into another's `image`.
+When the lookup prints a path in another case, write to that path, so that the links to it stay
+valid and no case-variant sibling appears beside it.
+
 **If a case-variant sibling of your target path already exists, do not try to fix it with a
 working tree.** A fresh `--depth 1` clone comes out dirty on the losing path on Windows and
 nothing settles it — `git checkout -- <path>` leaves it modified, and `git pull --rebase` refuses

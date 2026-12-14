@@ -14,12 +14,6 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
 - **Idea:** Give the report the decider's controls (or embed the decider page in it), or put a prominent link from the report's decisions to the live form, so the page a developer opens is where they answer.
 - **Context:** BloomDesktop BL-17269, PR 9082; Claude Opus 5.5 following a prompt from John Thomson.
 
-## 2026-12-07 — Two preflight reports whose names differ only in case show as an uncommitted change forever on Windows
-
-- **Cut:** `dev-process-artifacts` tracks both `deciders/BloomDesktop-BL-16822-inline-4-interactions.html` and `deciders/bloomdesktop-bl-16822-inline-4-interactions.html`. A Windows checkout can hold only one of them, so `git status` always shows the other as modified, with a diff of over 200 lines. It reads as someone's unpublished rewrite of a report, and a session spent a decider question on whether to publish or discard it.
-- **Idea:** Have the preflight report's file name take the repo's name in one fixed case (`report-artifact.md` says `deciders/<sourceRepo>-<branch>.html` and does not say which), and delete the older of each pair that already collides (`git ls-files | sort -f | uniq -di` finds them).
-- **Context:** bloom-team-skills PR 25; Claude Fable 5.2 from Hatton's machine during preflight.
-
 ## 2026-12-03 — youtrack-upload can't attach a Playwright trace (HTTP 413)
 
 - **Cut:** `tools.mjs youtrack-upload BL-17296 trace.zip test-failed-1.png` got HTTP 413 from Cloudflare in front of the tool server, because the e2e trace was 172 MB. Nothing was attached, not even the small screenshot, and node then crashed with `Assertion failed: !(handle->flags & UV_HANDLE_CLOSING), file src\win\async.c`. Uploading the screenshot alone worked.
