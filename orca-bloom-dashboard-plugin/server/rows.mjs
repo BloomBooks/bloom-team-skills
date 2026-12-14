@@ -19,6 +19,7 @@
 //   review             preflight is valid and the developer has files left to review
 //   handoff-ready      nothing is left before request-peer-review
 import { HAND_OFF, isOpen } from "./runs.mjs";
+import { baseTarget } from "../../orca-worktrees.mjs";
 
 export const IN_REVIEW = "Ready For Code Review";
 export const ROW_STATES = ["In Progress", "Has Comments"];
@@ -587,6 +588,40 @@ export function reviewLine(lists, pr) {
     ?? (lists.backForReview || []).find(f => f.pr === pr && REVIEW_FOLLOW_UPS.includes(f.followUp))
     ?? null;
 }
+/**
+ * What a line's Bloom button builds and runs: the PR, or, once the PR has merged, the branch that
+ * it merged into (baseTarget in orca-worktrees.mjs), so that a reviewer tests the code as it is now
+ * on master. Null when the line gives no branch for a merged PR.
+ */
+export const runTarget = f => f.merged ? baseTarget(f.pr, f.base) : f.pr;
+/**
+ * The lines whose PR the developer can run (the Bloom button): every line under "Yours to review",
+ * and every line under "Back with you for review", whatever its next step, since a reviewer may
+ * want to run a PR they approved or are waiting on, or test what they merged. A PR under "Review up
+ * for grabs" gets the button once the developer claims it, which moves it to "Yours to review".
+ *   lists  as for reviewLine
+ */
+export function runnableLines(lists) {
+  return [...(lists.reviewRequests || []), ...(lists.backForReview || []).filter(runTarget)];
+}
+/** The line of runnableLines whose runTarget is `target` (a PR's URL, or a branch's), or null. */
+export function testLine(lists, target) {
+  return target ? runnableLines(lists).find(f => runTarget(f) === target) ?? null : null;
+}
+/**
+ * What the page shows of test builds: target -> the build's view for each target in `runnable`
+ * that has a build, { state: "none" } for the rest of `runnable`, and the view of a build that is
+ * still running whatever its target, so that its button can show the build's output. A finished
+ * build of a target that the developer can no longer run (a PR that merged, say) is left out, since
+ * its button's click would be refused.
+ *   runnable  the runTargets of runnableLines that can be built
+ *   saved     { pr: view }, each build's status as test-build.mjs's buildView gives it
+ */
+export function shownBuilds(runnable, saved) {
+  const out = Object.fromEntries(runnable.map(pr => [pr, { state: "none" }]));
+  for (const [pr, view] of Object.entries(saved)) if (pr in out || view.state === "building") out[pr] = view;
+  return out;
+}
 
 /**
  * Why the Merge button may not merge `pr`, or "" when it may: the PR must be a line under "Back
@@ -600,6 +635,45 @@ export function mergeRefusal(backForReview, pr) {
   if (!line.readyToMerge) return `GitHub does not say ${pr} can merge now (${line.mergeState || "no merge state"}); press Refresh`;
   return "";
 }
+
+/**
+ * Why the Ready For Testing button may not move `card` to Ready For Testing, or "" when it may: a
+ * full gather must have judged the card, from all its PRs, as one whose last PR the developer merged
+ * (followUp "merged"). A carried line (withCarried) judged one PR only, so it does not count. The
+ * card must also still be in Ready For Code Review in YouTrack: a teammate may have moved it since
+ * the gather, and the button must not undo that.
+ *   backForReview  the gathered lines, or null when they have not been read
+ *   carried        the carried lines, [{ line }]
+ *   state          the card's State in YouTrack, read just now
+ */
+export function readyForTestingRefusal(backForReview, carried, card, state) {
+  if (!(backForReview || []).some(f => f.id === card && f.followUp === "merged")) {
+    if (carried.some(c => c.line.id === card)) return `the dashboard is still reading ${card}'s PRs from GitHub; try again in a minute`;
+    return `the dashboard does not list ${card || "that card"} as one whose last PR you merged; press Refresh`;
+  }
+  return state === "Ready For Code Review" ? "" : `${card} is in ${state || "no State"} in YouTrack now, not Ready For Code Review, so it was left there`;
+}
+
+/**
+ * "Back with you for review" with the lines that the service carries (`carried`, [{ line }]) for PRs
+ * that it learned of before a full gather could judge them: one that left "Yours to review", a
+ * claimed one that the developer reviewed before GitHub listed the request (reviewed.mjs,
+ * leftLine), or one that the Merge button merged. A carried line takes the place of the gathered
+ * line of its PR, or goes first when the gather has none.
+ *   backForReview  the gathered lines, or null when they have not been read
+ */
+export function withCarried(backForReview, carried) {
+  if (!carried.length) return backForReview;
+  const mine = new Set(carried.map(c => c.line.pr));
+  return [...carried.map(c => c.line), ...(backForReview || []).filter(f => !mine.has(f.pr))];
+}
+/**
+ * The carried lines (`carried`, [{ line, at }], `at` being when the service learned of the PR) that
+ * a full gather which began at `began` did not judge: the ones carried after it began. The service
+ * gives each full gather the PRs it carries (gather.mjs, `known`), so a gather that began later has
+ * judged each of them from all of its card's PRs, and its answer replaces the carried line.
+ */
+export const keptCarried = (carried, began) => carried.filter(c => c.at > began);
 
 /**
  * The review lists with the claims and unclaims that GitHub has taken, ahead of the gathers that
@@ -629,11 +703,14 @@ export function withClaims(lists, claims) {
   return { ...lists, reviewRequests, upForGrabs };
 }
 /**
- * Whether gathered lists ({ reviewRequests, upForGrabs }) already show a claim or unclaim
- * ({ pr, claimed }), so that withClaims no longer needs to apply it.
+ * Whether lists ({ reviewRequests, upForGrabs, backForReview }) already show a claim or unclaim
+ * ({ pr, claimed }), so that withClaims no longer needs to apply it. A claim whose PR is back with
+ * you is over too: the developer has reviewed or merged the PR, though GitHub may never have listed
+ * the request.
  */
 export function claimShown(lists, { pr, claimed }) {
   const listed = l => !!l?.some(f => f.pr === pr);
+  if (claimed && listed(lists.backForReview)) return true;
   return claimed ? !!lists.reviewRequests?.some(f => f.pr === pr && f.claimed) && !listed(lists.upForGrabs) : !!lists.reviewRequests && !listed(lists.reviewRequests);
 }
 

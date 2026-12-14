@@ -86,3 +86,6 @@ you ask for, so the rules below are yours to keep.
   to be added to the BloomBooks organization.
 - "<NAME> is not among the bot's service tokens yet": the tool server doesn't hold that service's
   token. Say so; the bot's maintainer adds it.
+- "the tool server takes no request over 100 MB": Cloudflare, in front of the tool server, refuses
+  a bigger request body. Send less; for a file to attach to a card, youtrack-api's SKILL.md says
+  where a bigger one goes.

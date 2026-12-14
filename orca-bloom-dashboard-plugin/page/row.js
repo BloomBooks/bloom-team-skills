@@ -15,6 +15,28 @@ function el(tag, attrs, ...kids) {
   return e;
 }
 
+// A drawing function that holds a redraw back while a mouse button is down on `target` (the
+// document) and does the latest one just after it is released. A redraw replaces the lines'
+// buttons, and a button replaced between mouse-down and mouse-up gets no click. That happens most on
+// a window's first click: the click gives the window focus, the focus has the service read again at
+// once, and its new state arrives while the button is held. `later` runs a function after the
+// release's click has been handled. A release that the document never hears of (the button let go
+// outside the window) counts as one when the window loses focus or the pointer moves over the
+// document with no button down, so that redraws never stay held.
+function drawWhenReleased(target, later = f => setTimeout(f, 0)) {
+  let held = false, waiting = null;
+  const release = () => {
+    held = false;
+    if (waiting) { const draw = waiting; waiting = null; later(draw); }
+  };
+  target.addEventListener("pointerdown", () => { held = true; }, true);
+  target.addEventListener("pointerup", release, true);
+  target.addEventListener("pointercancel", release, true);
+  target.addEventListener("pointermove", e => { if (held && !e.buttons) release(); }, true);
+  (target.defaultView || target).addEventListener("blur", () => { if (held) release(); });
+  return draw => { if (held) waiting = draw; else draw(); };
+}
+
 // The note above a list that the service reads from GitHub, or "" for none. `reason` says why the
 // last read could not get all of the list. `items` is null while the service has not read the
 // list at all, as after it starts with no cache; it fills the list when its first read ends.
@@ -577,9 +599,9 @@ const SOURCE_NAMES = { developer: "Your logins", orca: "Orca", github: "GitHub",
 function drawService(service, connected, lostAt) {
   const chip = document.getElementById("service"), pop = document.getElementById("service-pop");
   const failing = service ? Object.entries(SOURCE_NAMES).filter(([k]) => service.sources[k].error) : [];
-  const tone = !connected ? "down" : service?.codeError || failing.length ? "warn" : "ok";
-  chip.className = "service-chip " + tone;
-  chip.querySelector(".service-label").textContent = !connected ? "Service not answering" : service?.codeError ? "Service: new code does not load" : failing.length ? "Service: " + failing.map(([, n]) => n).join(", ") + " not read" : "Service";
+  const warning = service?.codeError ? "Service: new code does not load" : service?.mergeWaiting ? "Service: waiting for a merge" : failing.length ? "Service: " + failing.map(([, n]) => n).join(", ") + " not read" : service?.updateProblem ? "Service: team skills not updated" : "";
+  chip.className = "service-chip " + (!connected ? "down" : warning ? "warn" : "ok");
+  chip.querySelector(".service-label").textContent = !connected ? "Service not answering" : warning || "Service";
   if (pop.hidden) return;
   const rows = [];
   const row = (k, v, cls) => rows.push(el("dt", {}, k), el("dd", cls ? { class: cls } : {}, v));
@@ -590,6 +612,8 @@ function drawService(service, connected, lostAt) {
     row("Code", `${s.code.branch || "?"} at ${s.code.commit || "?"}` + (s.code.changedAt ? `, files changed ${agoText(s.code.changedAt)}` : ""));
     row("Code folder", s.code.dir);
     if (s.codeError) row("New code", "does not load, so the service still runs the code from before the change: " + s.codeError, "bad");
+    if (s.mergeWaiting) row("Merge", "a merge or rebase is under way in the code folder, so the service will take up the changed files once it is settled or aborted", "warn");
+    if (s.updateProblem) row("Team skills", `not updated on ${s.updateProblem.day}: ${s.updateProblem.problem}. Merge main into the code folder's branch and settle the conflicts, or check out main.`, "warn");
     for (const [k, name] of Object.entries(SOURCE_NAMES)) {
       const x = s.sources[k];
       row(name, x.error ? `failed: ${x.error}` + (x.at ? ` (last good read ${agoText(x.at)})` : "") : x.at ? "read " + agoText(x.at) : "not read yet", x.error ? "bad" : "");

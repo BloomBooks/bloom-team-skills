@@ -264,9 +264,48 @@ merged". Its label comes from GitHub's `mergeStateStatus`: when that lets the PR
 (`readyToMerge`), the line has a Merge button, which posts `merge-pr`. The service merges only a PR
 that such a line offers (`mergeRefusal` in `server/rows.mjs`), with `gh pr merge --merge`.
 
+A card in Ready For Code Review whose last PR the developer merged, with no PR still open (the
+follow-up `merged`), is listed under "Merged by you" at the top of the PRs tab, not under "Back
+with you for review". Its line has the card and PR links, a Bloom button that runs the branch that
+the PR merged into (see below), and a flask button that posts `ready-for-testing` with the card.
+The developer either tests the change with the Bloom button and then moves the card to Closed or
+Has Comments in YouTrack, or hands it to the testers untested with the flask.
+The service moves only a card that such a line offers, and that YouTrack, read at the click, still
+has in Ready For Code Review (`readyForTestingRefusal` in `server/rows.mjs`), to Ready For Testing,
+which takes the card off the list. A card that a teammate has moved since the gather stays where
+they put it. A card whose PR the developer merged without commenting or reviewing is listed here
+too, but never under "Back with you for review" (`cardsUnderReview` and `backFollowUps` in
+`server/reviewed.mjs`).
+
+"Back with you for review" comes from the full gather, which finds the developer's reviews through
+GitHub's search, and that search can take minutes to learn of a review just submitted. So the
+service keeps the PRs that the developer has just reviewed or merged (`handled` in
+`server/service.mjs`): a PR that leaves "Yours to review" (`leftReviewRequests`), a PR claimed from
+the dashboard that GitHub never listed as a request before the developer reviewed it, and a PR
+merged with the Merge button. Each full gather for the next 30 minutes reads those PRs by URL
+(`gather.mjs --known`, `addJustHandled` in `server/reviewed.mjs`) and judges their cards from all
+their PRs, as it judges every card. Until the gather that follows has done so, the service
+carries a line for each such PR, judged from that PR alone (`somePrs` and `leftLine` in
+`server/reviewed.mjs`): `withCarried` in `server/rows.mjs` adds the carried lines to the list, and
+`keptCarried` drops each one at the first full gather that began after it was carried. A claim ends
+once its PR is back with you (`claimShown`). So a PR that the developer approves and merges on
+GitHub moves within a minute from "Yours to review" to "Merged by you", without a gap. The flask
+does not act on a carried line, which knows nothing of the card's other PRs; it says to try again
+in a minute.
+
 A reviewer can also run a PR. The service lists, in the state's `testBuilds`, each BloomDesktop PR
-that a line under "Yours to review" offers, or a line under "Back with you for review" that has an
-Orca button, and the page draws a Bloom button on those lines. A PR under "Review up for grabs" gets
+that a line under "Yours to review" or "Back with you for review" offers (`runnableLines` and
+`shownBuilds` in `server/rows.mjs`), and the page draws a Bloom button on those lines. A line whose
+PR has merged runs the branch that the PR merged into instead, usually master (`runTarget`): its
+button is labelled with the branch, and its build target is the branch's URL on GitHub
+(`baseTarget` in `../../orca-worktrees.mjs`), such as
+`https://github.com/BloomBooks/BloomDesktop/tree/master`. The branch is built in an Orca worktree
+that the dashboard keeps for it, `test-build-master` (`ensureBranchWorktree`), made with no agent
+in it when Orca has none. Each click fetches the branch and moves that worktree to its latest
+commit (`updateToBranch`), keeping uncommitted changes that the move does not touch; a worktree with
+commits of its own, or with changes that the move would overwrite, stays where it is, and the
+click's message says why. A build that is still running keeps its button; a finished build of a
+target that no line offers any more (a PR that merged, say) does not. A PR under "Review up for grabs" gets
 the button once the developer claims it, because the claim moves its line to "Yours to review". The
 Bloom button posts `test-pr`, and the service decides what the click does (`testPr` in
 `server/service.mjs`). While the PR's test build runs, it shows the build's terminal tab with
@@ -330,11 +369,17 @@ error, never another session.
 - **Changed code**: the service watches this checkout. A changed `.mjs` file restarts it onto the
   new code, after `service.mjs --check-only` shows that the code loads; when it does not load, the
   service keeps running and the indicator says so. A changed page file reloads the open pages, and
-  a changed plugin file has Orca reload the plugin. This is how a daily pull takes effect.
+  a changed plugin file has Orca reload the plugin. This is how a daily pull takes effect. While a
+  merge or rebase that stopped on conflicts is under way in the checkout (git's `MERGE_HEAD`,
+  `rebase-merge` or `rebase-apply`), its files hold conflict markers, so each of these waits until
+  it is settled or aborted, and the indicator says so. A page whose own script fails to load (a
+  syntax error, a script file that could not be fetched) says so and reloads itself after 5 s
+  (`server/page-guard.mjs`).
 - **Killed**: the Orca plugin starts it again after three failed requests. Run records are on
   disk, and the first check after a start ends the runs whose sessions have gone.
 - **The Service indicator** in the page's top bar is green when every source answered its last
-  read, amber when one did not or new code does not load, red when the page has lost the service.
+  read, amber when one did not, new code does not load, a merge holds up new code, or the day's
+  update of this clone could not merge main into its branch; red when the page has lost the service.
   Pressing it lists each source with the age of its last read, the branch, commit and folder of
   the code that runs, hook and plugin traffic, the prose model with today's calls and tokens, and
   Restart service.

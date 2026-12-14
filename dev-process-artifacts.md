@@ -103,6 +103,17 @@ part nobody agrees on: two preflight runs minutes apart wrote both `BloomDesktop
 `bloomdesktop-BL-16741-…`. Git tracks those as two paths; **Windows cannot**, so both map to one
 file and the repo can no longer be checked out cleanly.
 
+A page published before this rule keeps the name it has. Before you write a page, look for it
+under any case:
+`git -C "$DPA" -c core.quotePath=false ls-files deciders pr-screenshots | LC_ALL=C awk -v p="<path>" 'tolower($0)==tolower(p)'`.
+It compares whole names literally, so a `.` in a branch name matches only a `.`; `grep -ix` reads
+a `.` as any character, `grep -Fix` crashes Git for Windows' grep, and a `:(icase)` pathspec also
+matches files inside a folder of that name. `core.quotePath=false` keeps a name with non-ASCII
+letters as it is, where `ls-files` would otherwise quote and escape it, and `LC_ALL=C` makes awk
+lower-case only ASCII letters, so that it never folds one branch's `İmage` into another's `image`.
+When the lookup prints a path in another case, write to that path, so that the links to it stay
+valid and no case-variant sibling appears beside it.
+
 **If a case-variant sibling of your target path already exists, do not try to fix it with a
 working tree.** A fresh `--depth 1` clone comes out dirty on the losing path on Windows and
 nothing settles it — `git checkout -- <path>` leaves it modified, and `git pull --rebase` refuses
@@ -143,17 +154,15 @@ sibling path a card already links to:
 
 ```bash
 P="repos/BloomBooks/dev-process-artifacts/contents/deciders/<name>.html"
-SHA=$(gh api "$P" --jq .sha 2>/dev/null)          # empty on a first publish
-# Build the request body in a FILE and pass it with --input. Passing the base64 as a
-# command-line argument (-f content="$(base64 ...)") fails on any real report: a 25 KB page
-# is a ~33 KB argument and Git Bash rejects the call with "gh: Argument list too long".
-node -e '
-const fs=require("fs");const [,,html,msg,sha]=process.argv;
-const body={message:msg,content:fs.readFileSync(html).toString("base64")};
-if(sha) body.sha=sha;                              # sha is required to overwrite, omitted to create
-fs.writeFileSync("body.json",JSON.stringify(body));
-' "<local-report>.html" "Publish <name> report for <sourceRepo> <branch/PR>" "$SHA"
-gh api -X PUT "$P" --input body.json
+# On a first publish gh prints GitHub's 404 JSON on stdout and fails; || makes SHA empty.
+SHA=$(gh api "$P" --jq .sha 2>/dev/null) || SHA=""
+# Pipe the request body to --input -. Passing the base64 as a command-line argument
+# (-f content="$(base64 ...)") fails on any real report: a 25 KB page is a ~33 KB argument
+# and Git Bash rejects the call with "gh: Argument list too long".
+# contents-api-body.mjs sits beside this file (reach it through this file's real path).
+node "<bloom-team-skills clone>/contents-api-body.mjs" "<local-report>.html" \
+  "Publish <name> report for <sourceRepo> <branch/PR>" "$SHA" \
+  | gh api -X PUT "$P" --input -
 ```
 
 Use the clone route above when you are pushing several files at once (a report plus its

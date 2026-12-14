@@ -2,35 +2,17 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
 
 ---
 
+## 2026-12-14 — devin-review: Devin errors with "git provider rate limit"
+
+- **Cut:** Since about 18:00 UTC on 2026-12-14, Devin review jobs have ended with `status: errored` and "Devin Review could not finish: git provider rate limit", in at least six sessions (Greenhouse workers, BL-17460 in bloom-core-supabase and BloomLibrary2, bloom-image-gallery PR 36). A re-trigger errored the same way. The limit is on Devin's side, so nothing visible tells how big it is or when it resets: the message has no numbers, the jobs API sends no rate-limit headers, and the developer's own GitHub quota was nearly full. `devin-review` treats `error_message` as a generic failure; it does not say this one is transient, or when to fall back to a substitute reviewer.
+- **Idea:** In `devin-review`, name this error as an outcome of its own, `devin-unavailable (rate limit)`: re-trigger once after a few minutes, then let preflight substitute a reviewer, as for a large PR.
+- **Context:** bloom-image-gallery PR 36 preflight, Claude Opus 5.5 from Andrew Polk's machine during preflight.
+
 ## 2026-12-07 — The preflight report lists decisions with no way to answer them
 
 - **Cut:** John opened the preflight report for PR 9082 and found its open decisions without controls, as `references/report-artifact.md` says it should be ("The page has nothing to fill in"). The decider form that preflight then ran was outside an Orca chat, so it opened as a separate browser page and printed nothing to the session; John answered in the chat instead.
 - **Idea:** Give the report the decider's controls (or embed the decider page in it), or put a prominent link from the report's decisions to the live form, so the page a developer opens is where they answer.
 - **Context:** BloomDesktop BL-17269, PR 9082; Claude Opus 5.5 following a prompt from John Thomson.
-
-## 2026-12-07 — Two preflight reports whose names differ only in case show as an uncommitted change forever on Windows
-
-- **Cut:** `dev-process-artifacts` tracks both `deciders/BloomDesktop-BL-16822-inline-4-interactions.html` and `deciders/bloomdesktop-bl-16822-inline-4-interactions.html`. A Windows checkout can hold only one of them, so `git status` always shows the other as modified, with a diff of over 200 lines. It reads as someone's unpublished rewrite of a report, and a session spent a decider question on whether to publish or discard it.
-- **Idea:** Have the preflight report's file name take the repo's name in one fixed case (`report-artifact.md` says `deciders/<sourceRepo>-<branch>.html` and does not say which), and delete the older of each pair that already collides (`git ls-files | sort -f | uniq -di` finds them).
-- **Context:** bloom-team-skills PR 25; Claude Fable 5.2 from Hatton's machine during preflight.
-
-## 2026-12-03 — youtrack-upload can't attach a Playwright trace (HTTP 413)
-
-- **Cut:** `tools.mjs youtrack-upload BL-17296 trace.zip test-failed-1.png` got HTTP 413 from Cloudflare in front of the tool server, because the e2e trace was 172 MB. Nothing was attached, not even the small screenshot, and node then crashed with `Assertion failed: !(handle->flags & UV_HANDLE_CLOSING), file src\win\async.c`. Uploading the screenshot alone worked.
-- **Idea:** Have youtrack-upload check each file's size first, upload the ones that fit and name the ones that don't; and say in `youtrack-api` what the limit is and where a big trace should go instead.
-- **Context:** BloomDesktop BL-17175 (PR 8936), filing the e2e hang as BL-17296; Claude Opus 5.5 from Steve McConnel's machine during youtrack-create-issue.
-
-## 2026-12-01 — The report-chip patch's `clone` + `commit -am` can commit case-collided files
-
-- **Cut:** `before-merge-or-peer-review.md`'s "Correcting the published preflight report's PR-state chip" clones `dev-process-artifacts` and runs `git commit -am`. On Windows the clone warns that `deciders/BloomDesktop-BL-16741-…` / `bloomdesktop-BL-16741-…` (and the BL-16822 pair) collided, and one of each pair shows as modified, so `-a` can commit one file's content over the other. This time the commit held only the report (checked afterwards), but nothing in the procedure guards it. `dev-process-artifacts.md` already says to use the contents API for exactly this case.
-- **Idea:** Have the chip step fetch the file through the contents API, patch it, and PUT it back (no working tree), or at least `git add` only the one path; and merge or delete the two collided pairs.
-- **Context:** BloomDesktop BL-17190, PR #8900, Claude Opus 5.5 from John Thomson's machine during merge-without-peer-review.
-
-## 2026-11-30 — A short (8.3) path makes FullName-based relative paths garbage, and a backup script deleted its backup
-
-- **Cut:** The Claude scratchpad path comes in 8.3 form (`C:\Users\JOHNTH~1\...`), but `Get-ChildItem` returns `FullName` in long form, so `$_.FullName.Substring($shortPath.Length)` gives a wrong relative path. A hand-rolled "copy changed files aside, check out master's, run a test, copy them back" script failed every `Copy-Item` and then ran its `Remove-Item` of the backup folder, losing uncommitted work. (`git checkout <rev> -- files` also staged master's versions.)
-- **Idea:** Add to `windows-agent-gotchas`: normalize both sides with `(Resolve-Path x).Path` or `[IO.Path]::GetFullPath`; and to test a branch against base code, commit first (or `git stash push -m <tag>`) and use `git worktree`, never a hand-rolled backup folder.
-- **Context:** BloomDesktop BL-17118, PR #8887; Claude Opus 5.5 following a prompt from John Thomson. The work was recovered from the session.
 
 ## 2026-11-19 — The `yarn` on PATH ignores `packageManager` and migrates a yarn 1 project to Yarn 4
 
@@ -50,23 +32,11 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
 - **Idea:** Have the skill write its working files into `<scratchpad>/devin-<owner>-<repo>-<n>/`.
 - **Context:** preflight of four PRs at once, Claude Opus 5.5 from Hatton's machine during preflight.
 
-## 2026-11-09 — dev-process-artifacts.md's contents-API snippet reads the wrong arguments
-
-- **Cut:** The "Republishing one file" snippet builds the request body with `node -e '...const [,,html,msg,sha]=process.argv...' <file> <msg> <sha>`. Under `node -e` the first argument is `process.argv[1]`, not `[2]`, so it opens the commit message as the HTML file and dies with ENOENT. The snippet also has a `#` comment inside the JavaScript, which is a syntax error there. A script file using `process.argv.slice(2)` worked.
-- **Idea:** Replace the inline snippet with a small `.mjs` (or `[,html,msg,sha]` and a `//` comment), in line with TEAM-AGENTS.md's advice against multi-line `node -e`.
-- **Context:** publishing the BL-16859 preflight report, Claude Opus 5.5 from Hatton's machine during preflight.
-
 ## 2026-10-22 — wrangler run inside a repo rewrites that repo
 
 - **Cut:** wrangler 4.152, run in a folder that has no `wrangler.jsonc`, configures the project it finds there for Workers. `wrangler pages project create` does this too, because it now hands Pages over to Workers. Run in a lameta checkout, it added `wrangler` to `package.json`, changed `pnpm-lock.yaml` and `vite.config.ts`, and ran `pnpm install`, which removed 128 packages. The command then failed with `ERR_PNPM_IGNORED_BUILDS`, and the only hint about the changes was in its log file.
 - **Idea:** Add to the `windows-agent-gotchas` list in TEAM-AGENTS.md: run wrangler with `--cwd <folder outside the repo>` or `--config <file>`, and run `git status` afterwards.
 - **Context:** lameta, Claude Opus 5.5 while writing the `share-lameta-alpha` skill.
-
-## 2026-10-12 — add-human-test-ideas' "test-ideas" substring search can pick a human-facing reply
-
-- **Cut:** `add-human-test-ideas` finds its comment by the substring `test-ideas` and updates the most recent match. On BL-16741 a later reply ("I rewrote the test-ideas comment above") matched too, so the most recent match was that reply, not the test-ideas comment. Caught only because the anchored edits failed.
-- **Idea:** Match comments whose body starts with the marker line (`<!-- test-ideas -->` or the older `<!-- bloom-test-ideas -->`), not any comment containing the word.
-- **Context:** BloomDesktop PR 8463, Claude Opus 5.5 during preflight.
 
 ## 2026-07-23 — nx test runner hangs with no output; direct vitest is instant
 
@@ -119,15 +89,3 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
   `patch-report-chip.mjs` takes only `ready` or `merged`. I edited the marked span by hand.
 - **Idea:** Accept `draft` too, writing `data-pr-state="draft"` and "Draft PR".
 - **Context:** BL-16822, answering John Thomson's review of PR 8530.
-
-## 2026-12-11 — Preflight requires Devin, which cannot review a private repository
-
-- **Cut:** Preflight says to always run Devin, and that a review page exists for every PR. For
-  BloomBooks/greenhouse, which is private, the unauthenticated review page says "Log in to view this
-  pull request ... is in a private repository", and the jobs API stays `{"jobs":[]}`. Logging in
-  would spend credits, so there was no Devin review, and I substituted a read-only review from an
-  agent on another model, as preflight allows when Devin never produces a review.
-- **Idea:** Have `devin-review` check `gh repo view --json visibility` first and return
-  `devin-unavailable (private repo)` at once, and have preflight name that outcome among those that
-  substitute a reviewer, so that no run waits on a review that cannot start.
-- **Context:** BloomBooks/greenhouse PRs 34 and 35.

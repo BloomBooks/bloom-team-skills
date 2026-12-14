@@ -350,7 +350,7 @@ phase says "each reviewer" and means this list:
  omitted. The walkaround (Phase 1) gets a row of its own, written from the walkaround's report
  in this run: what it changed, what went to the decision report, or "nothing to change". With no
  walkaround run on this PR's checkout in this run, the row says "not run", never a result.
-2. **Devin** — available for **every** GitHub PR via its review page
+2. **Devin** — available for **every** GitHub PR in a public repository via its review page
  (`https://devinreview.com/<owner>/<repo>/pull/<n>`, alias of `app.devin.ai/review/…` —
  literally the PR's `github.com` URL with the host swapped). It needs **no GitHub app, no CI
  workflow, and no prior comment** to be usable; the absence of a `devin-ai-integration`
@@ -359,6 +359,8 @@ phase says "each reviewer" and means this list:
  BloomDesktop auto-triggers Devin on push via `pr-automation.yml`; on any other repo you
  trigger it yourself by loading the review URL. **Always run Devin.** All Devin mechanics —
  triggering, waiting, gathering, mirroring findings — go through the **`devin-review`** skill.
+ In a private repository `devin-review` returns `devin-unavailable (private repo)` at once; see
+ Phase 4 step 5.
 3. **Comment-posting review bots detected on this repo** (e.g. Greptile, CodeRabbit). Detect
  via a prior review/comment from the bot, a check context in `gh pr checks <n>`, or a config
  file (`.greptile*` / `.coderabbit*`). They trigger themselves on push.
@@ -853,13 +855,20 @@ state in step 5. Every push in step 3 sets `devin`, `ci` and `tests` back to `ru
   - **On timeout:** record "timed out after N min" (for Devin, re-trigger once as you give
   up). Late results get folded in on a re-run.
   - **When Devin never produces a review at all** — `devin-review` returns
-  `devin-unavailable (large PR)`, or two runs on this PR have now ended without findings —
-  **stop re-triggering and substitute a reviewer instead.** Each re-trigger costs another full
-  wait, and on a big PR it has never yet produced findings (`references/lessons.md`). Dispatch a
+  any `devin-unavailable (<reason>)` outcome (`private repo`, `large PR`), or two runs on this PR
+  have now ended without findings — **stop re-triggering and substitute a reviewer instead.**
+  Each re-trigger costs another full wait, and on a big PR it has never yet produced findings
+  (`references/lessons.md`). Dispatch a
   **read-only sub-agent on a different model** over the same diff, prompted like the light local
-  review in Phase 1. Record it in the reviewer row as "Devin unavailable (PR too large) —
-  substituted <model> sub-agent review", never as "bots quiet": a PR that no third-party reviewer
-  ever looked at is a fact the human reviewer needs.
+  review in Phase 1. Record it in the reviewer row as "Devin unavailable (<reason>) — substituted
+  <model> sub-agent review of <sha>", with the full sha of the commit that the substitute last
+  reviewed, even on a rerun that changed nothing (the reason "no findings in two runs" for the
+  last case), never as
+  "bots quiet": a PR that no third-party reviewer ever looked at is a fact the human reviewer
+  needs, and `before-merge-or-peer-review.md` accepts that row in place of Devin.
+  `devin-unavailable (private repo)` comes back at step 1 and holds for the whole run: dispatch
+  the substitute then, so that it overlaps CI and the bots, don't call `devin-review` again, and
+  after a fix push have the substitute read only what changed since the commit it reviewed.
 6. New findings fixed → re-cycle from step 3 (bounded; note if capped). Otherwise, with every
  reviewer terminal and the related tests green, proceed to Phase 5.
 
@@ -886,7 +895,7 @@ report. Do this before the test-ideas refresh, which is grounded in the same und
 - **Refresh the QA test-ideas comment (idempotent).** If a ticket id was found in Phase 0 and the tracker is  
  reachable, invoke the **`add-human-test-ideas`** skill against this branch's change  
 and post the result to the card. This runs on **every** preflight, so rely on that skill's  
-**update-in-place** default (it finds its own marked comment via `test-ideas` and rewrites  
+**update-in-place** default (it finds its own marked comment and rewrites  
 it) — do **not** let it stack a fresh comment each run just because preflight ran again. (The  
 skill may still *choose* to add a new "round 2" comment when history matters — e.g. testers  
 already worked the old notes and only part needs retesting; that deliberate case is fine, blind  
