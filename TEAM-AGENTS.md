@@ -366,6 +366,9 @@ load the `windows-agent-gotchas` skill for the fix before touching the product.
 - Packages emptied (`ENOENT`, though `pnpm install` says "Already up to date") after removing a
   scratch worktree → never share `node_modules` into a scratch checkout; to repair,
   `pnpm install --force --frozen-lockfile --config.optimistic-repeat-install=false`.
+- A relative path cut from `FullName` is garbage, or every `Copy-Item` of a script fails → the
+  root came in 8.3 form (`JOHNTH~1`) and the listing in long form; compare with
+  `(Get-Item $root).FullName`.
 - Browser tools: "Script injection timed out" or a `find` waiting for document_idle → the tooling,
   not the page (`javascript_tool` still works; two failures on two pages means stop and say the
   page is unverified). A background tab freezes transitions, focus, clipboard and timers.

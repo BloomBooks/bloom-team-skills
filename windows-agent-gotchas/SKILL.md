@@ -1,6 +1,6 @@
 ---
 name: windows-agent-gotchas
-description: Diagnose a tooling failure on a Windows dev machine under Claude Code that presents as a bug in the code or the repo — a subprocess that "can't find" a file in its own cwd, a node -e that prints nothing, a heredoc-written script with impossible syntax errors, a module that won't resolve from a scratch directory, a .cmd shim that rejects arguments, a browser screenshot tool that times out, a background tab whose CSS or focus seems dead, mojibake seen only through a formatter, a backgrounded command that shows no output for minutes, npm -C serving the wrong root, sed -i or a heredoc corrupting a script, a Filename-too-long worktree, a port that won't bind though nothing holds it, a pnpm install that does nothing after a rebase, packages emptied when a scratch worktree was removed. Use when the symptom matches a line of the "Tooling traps" index in TEAM-AGENTS.md, before changing any product code.
+description: Diagnose a tooling failure on a Windows dev machine under Claude Code that presents as a bug in the code or the repo — a subprocess that "can't find" a file in its own cwd, a node -e that prints nothing, a heredoc-written script with impossible syntax errors, a module that won't resolve from a scratch directory, a .cmd shim that rejects arguments, a browser screenshot tool that times out, a background tab whose CSS or focus seems dead, mojibake seen only through a formatter, a backgrounded command that shows no output for minutes, npm -C serving the wrong root, sed -i or a heredoc corrupting a script, a Filename-too-long worktree, a port that won't bind though nothing holds it, a pnpm install that does nothing after a rebase, packages emptied when a scratch worktree was removed, a relative path cut from FullName that is garbage because the root was an 8.3 short path. Use when the symptom matches a line of the "Tooling traps" index in TEAM-AGENTS.md, before changing any product code.
 ---
 
 # Windows and Claude Code tooling gotchas
@@ -56,6 +56,18 @@ every time. Splitting one 38-file PR into an eleven-branch stack hit three of th
   `pnpm install` then says "Already up to date" and the build fails with `ENOENT`. `--force`
   alone does not get past that check (see the pnpm section below); `pnpm install --force
   --frozen-lockfile --config.optimistic-repeat-install=false` puts the packages back.
+- **A path can come in its short (8.3) form, and a file listing gives the long one.** `$env:TEMP`,
+  and so the agent scratchpad, is often `C:\Users\JOHNTH~1\AppData\Local\Temp`, while
+  `Get-ChildItem` returns each `FullName` as `C:\Users\JohnThomson\...`. So
+  `$_.FullName.Substring($root.Length)` cuts at the wrong place and gives a garbage relative path,
+  and every `Copy-Item` built from it fails. `Resolve-Path` and Node's `path.resolve` keep the short
+  form, so they do not help. Take the root's long form from the file system before comparing:
+  `(Get-Item $root).FullName` in PowerShell, `fs.realpathSync.native(root)` in Node.
+- **To run a test against the base branch's code, never copy your changes aside and copy them
+  back.** A hand-rolled backup script that hit the short-path trap above failed every
+  `Copy-Item`, then ran its `Remove-Item` of the backup folder, and the uncommitted work was gone.
+  `git checkout <rev> -- <files>` also stages the base's versions, which the next commit picks up.
+  Commit (or `git stash push -m <tag>`) and use a worktree, as the `node_modules` item says.
 
 The general rule behind the `sed -i` and conflict-marker items: a string that passes through a heredoc, a shell, and then
 a second language is escaped three times, and the diagnosis always points at the innermost layer.
