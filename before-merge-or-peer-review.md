@@ -265,7 +265,8 @@ unmarked HTML:
   still have its local file, correct the chip there and redeploy to the same `url`.
 - **Several files**, so `M` has a line for each of two or more names that differ only in
   case → do not pick one by its place in the list. Take the line whose path is the one in the
-  PR description's `Preflight report:` URL, and patch that file (`read -r F SHA <<< "<that
+  `Preflight report:` URL (in the PR description, or in a PR comment where preflight put it
+  because a person wrote the description), and patch that file (`read -r F SHA <<< "<that
   line>"`). When the URL names none of them, patch nothing, and say in the report which names
   there are.
 - **`NO MARKERS`** (published before this convention) → say in the report that the published
