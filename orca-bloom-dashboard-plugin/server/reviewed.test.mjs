@@ -8,7 +8,7 @@ const ME = "johnthomson";
 // A prFacts record with the given differences: an open PR by hatton that nobody has commented on.
 const pr = (number, more = {}) => ({
   url: "https://github.com/BloomBooks/BloomDesktop/pull/" + number, number, cards: ["BL-1"], author: "hatton",
-  draft: false, merged: false, closed: false, mergedAt: "", mergedBy: "", requested: [], people: {}, mine: [], authorAt: "", ...more,
+  draft: false, merged: false, closed: false, mergedAt: "", mergedBy: "", requested: [], mine: [], authorAt: "", ...more,
 });
 const merged = (number, by, at, more = {}) => pr(number, { merged: true, closed: true, mergedBy: by, mergedAt: at, ...more });
 const verdicts = prs => cardFollowUps(prs, ME).map(f => `${f.pr.number} ${f.followUp}`);
