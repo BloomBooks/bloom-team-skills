@@ -8,12 +8,6 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
 - **Idea:** Give the report the decider's controls (or embed the decider page in it), or put a prominent link from the report's decisions to the live form, so the page a developer opens is where they answer.
 - **Context:** BloomDesktop BL-17269, PR 9082; Claude Opus 5.5 following a prompt from John Thomson.
 
-## 2026-12-01 — The report-chip patch's `clone` + `commit -am` can commit case-collided files
-
-- **Cut:** `before-merge-or-peer-review.md`'s "Correcting the published preflight report's PR-state chip" clones `dev-process-artifacts` and runs `git commit -am`. On Windows the clone warns that `deciders/BloomDesktop-BL-16741-…` / `bloomdesktop-BL-16741-…` (and the BL-16822 pair) collided, and one of each pair shows as modified, so `-a` can commit one file's content over the other. This time the commit held only the report (checked afterwards), but nothing in the procedure guards it. `dev-process-artifacts.md` already says to use the contents API for exactly this case.
-- **Idea:** Have the chip step fetch the file through the contents API, patch it, and PUT it back (no working tree), or at least `git add` only the one path; and merge or delete the two collided pairs.
-- **Context:** BloomDesktop BL-17190, PR #8900, Claude Opus 5.5 from John Thomson's machine during merge-without-peer-review.
-
 ## 2026-11-19 — The `yarn` on PATH ignores `packageManager` and migrates a yarn 1 project to Yarn 4
 
 - **Cut:** On Hatton's machine `yarn` resolves to the vite-plus shim (`C:\Users\hatto\.vite-plus\bin\yarn.exe`). In a package whose package.json says `"packageManager": "yarn@1.22.19"`, `yarn install` ran Yarn 4.18.1, printed "Migrated your project to the latest Yarn version", rewrote `yarn.lock` and added `.yarnrc.yml` and `.yarn/`. `corepack yarn ...` honors the field and runs yarn 1.

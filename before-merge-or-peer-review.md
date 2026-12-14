@@ -236,22 +236,29 @@ as preflight left them). `<state>` is `ready` or `merged`, as the skill says. Th
 name is lower-cased, except for a report published before that rule, so the script finds it
 under any case (see the Naming section of `dev-process-artifacts.md`).
 
+Patch through the contents API, not a clone (see "Republishing one file" in
+`dev-process-artifacts.md`).
+
 ```bash
-DPA=<any working dir>/dev-process-artifacts
-git clone --depth 1 https://github.com/BloomBooks/dev-process-artifacts "$DPA" 2>/dev/null \
-  || git -C "$DPA" pull --ff-only
-F=$(git -C "$DPA" -c core.quotePath=false ls-files deciders | LC_ALL=C awk -v p="deciders/<sourceRepo>-<branch>.html" 'tolower($0)==tolower(p)')
-node <bloom-team-skills clone>/patch-report-chip.mjs "$DPA/$F" <state>
-git -C "$DPA" commit -am "PR <n> (<sourceRepo> <branch>) is <ready for review|merged>" && git -C "$DPA" push
+R=repos/BloomBooks/dev-process-artifacts
+read -r F SHA < <(gh api "$R/git/trees/main?recursive=1" --jq '.tree[] | .path + "\t" + .sha' \
+  | LC_ALL=C awk -F'\t' -v p="deciders/<sourceRepo>-<branch>.html" 'tolower($1)==tolower(p)')
+# Stop here when F is empty: see "No such file" below.
+# Read the blob at that sha, so that the PUT below is refused (409) if the file changes meanwhile.
+gh api -H "Accept: application/vnd.github.raw" "$R/git/blobs/$SHA" > "<scratch dir>/report.html"
+OUT=$(node <bloom-team-skills clone>/patch-report-chip.mjs "<scratch dir>/report.html" <state>); echo "$OUT"
+[ "$OUT" = patched ] && node <bloom-team-skills clone>/contents-api-body.mjs "<scratch dir>/report.html" \
+  "PR <n> (<sourceRepo> <branch>) is <ready for review|merged>" "$SHA" \
+  | gh api -X PUT "$R/contents/$F" --input - --jq .commit.sha
 ```
 
-`patch-report-chip.mjs` sits beside this file. Then confirm the live URL returns 200 and serves
-the new text (the Pages deploy takes ~1 min — see `dev-process-artifacts.md` beside this file).
+`patch-report-chip.mjs` and `contents-api-body.mjs` sit beside this file. Then confirm the live URL returns 200 and serves the new text
+(the Pages deploy takes ~1 min — see `dev-process-artifacts.md` beside this file).
 
 Cases where there is nothing to patch — note each in the report and move on, never guess at
 unmarked HTML:
 
-- **No such file**, so `ls-files` printed nothing (the push to `dev-process-artifacts` failed and
+- **No such file**, so `F` is empty (the push to `dev-process-artifacts` failed and
   preflight published a private Anthropic Artifact instead, or no report was ever published) →
   nothing to do. The one exception: if that private artifact came from *this* session and you
   still have its local file, correct the chip there and redeploy to the same `url`.
