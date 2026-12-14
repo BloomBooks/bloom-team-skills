@@ -24,6 +24,12 @@ Check all of the following. **Any failure → go no further** (see "Not clean" b
 - **Devin has run against HEAD**: use the `devin-review` skill's no-browser signals (a
   `devin-ai-integration` post covering HEAD, or the caller's durable marker — see the
   `personal-board` skill's Devin marker if available). Never go on without Devin having run.
+  The one exception is a PR where preflight substituted a reviewer for Devin (a private
+  repository, for one; preflight Phase 4 step 5): there, preflight's latest report, which the
+  PR description's `Preflight report:` line links (or preflight's PR comment, when a person
+  wrote the description), has a "Devin unavailable (<reason>) — substituted <model> sub-agent
+  review of <sha>" row whose commit is HEAD or has HEAD's tree (`git rev-parse <sha>^{tree}`
+  equals `git rev-parse HEAD^{tree}`, as after Step 2's squash).
 - **Mergeable** with the base branch.
 - **A finished walkaround has read this code**: `node "$HOME/.claude/skills/walkaround/record.mjs"
   --check`, from the worktree, exits 0. It exits 1 when no walkaround record matches the code as
