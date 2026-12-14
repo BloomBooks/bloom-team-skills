@@ -358,7 +358,7 @@ const backLines = () => withCarried(extras.backForReview ?? null, carried);
 // The review lists as the page shows them now: with those claims, and with each claim's age, so that
 // a stale claim of the developer's goes to the top of "Yours to review" and a PR that others claimed
 // shows under "Review up for grabs" only once their claims are stale (claims.mjs, claimAges).
-const reviewLists = () => claimAges(withClaims({ reviewRequests: remote?.reviewRequests ?? null, upForGrabs: extras.upForGrabs ?? null }, [...claims.values()]), Date.now());
+const reviewLists = () => claimAges(withClaims({ reviewRequests: remote?.reviewRequests ?? null, upForGrabs: extras.upForGrabs ?? null, backForReview: backLines() }, [...claims.values()]), Date.now());
 function gather(full, after = false) {
   if (gathering) {
     if (after || (full && !gatheringFor.full) || boardWanted() !== gatheringFor.board) gatherAgain = { full: !!full || !!gatherAgain?.full };
@@ -383,6 +383,10 @@ function gather(full, after = false) {
       const now = Date.now();
       const left = leftReviewRequests(remote?.reviewRequests, next.reviewRequests);
       if (left.length) { note(null, `left Yours to review: ${left.join(", ")}`); carryLeft(left.map(pr => remote.reviewRequests.find(f => f.pr === pr)), next.cards); }
+      // A PR claimed from the dashboard shows under "Yours to review" before GitHub's search lists the
+      // request, and the developer can review or merge it before it ever does, so it never leaves.
+      const unlisted = [...claims.values()].filter(c => c.claimed && !next.reviewRequests?.some(f => f.pr === c.pr) && !backLines()?.some(f => f.pr === c.pr));
+      if (unlisted.length) carryLeft(unlisted.map(c => c.line), next.cards);
       if (!full && left.length) gatherAgain = { full: true };
       for (const c of next.cards) { const was = remote?.cards.find(x => x.id === c.id); if (was && was.state !== c.state) note(null, `${c.id}: State ${was.state} -> ${c.state}`); }
       // A PR for several cards has an entry for each (gather.mjs, openPrs); note each change once.
@@ -391,7 +395,7 @@ function gather(full, after = false) {
       boards = next.boards || boards;
       if (full) carried = keptCarried(carried, next.backForReview, began, next.cards);
       if (full) { extras = { standup: next.standup, backForReview: next.backForReview, upForGrabs: next.upForGrabs, blocking: next.blocking, staleWorktrees: next.staleWorktrees, unavailable: next.unavailable, at: now }; removedWorktrees.clear(); }
-      for (const c of claims.values()) if (claimShown({ reviewRequests: remote.reviewRequests, upForGrabs: extras.upForGrabs }, c) || now - c.at > CLAIM_MS) claims.delete(c.pr);
+      for (const c of claims.values()) if (claimShown({ reviewRequests: remote.reviewRequests, upForGrabs: extras.upForGrabs }, c) || backLines()?.some(f => f.pr === c.pr) || now - c.at > CLAIM_MS) claims.delete(c.pr);
       if (board === null && next.board) writeJsonFile(dataFile("board.json"), { board: next.board });
       sources.github = { at: now, error: "" }; sources.youtrack = { at: now, error: "" };
       sources.gather.at = now;
@@ -418,16 +422,17 @@ function gather(full, after = false) {
 // A PR that left "Yours to review" because the developer reviewed or merged it has its line under
 // "Back with you for review" at once (reviewed.mjs, leftLine), read from GitHub for that PR alone:
 // the full gather finds such a PR through GitHub's search, which can take minutes to learn of the
-// review. `lines` are the lines that left, and `cards` the gathered cards, for their State. A PR
-// under "Yours to review" is usually on someone else's card, which the gathered cards seldom hold,
-// so the State of such a card is read from YouTrack.
+// review. `lines` are the PRs' lines under "Yours to review", and `cards` the gathered cards, for
+// their State. A PR under "Yours to review" is usually on someone else's card, which the gathered
+// cards seldom hold, so the State of such a card is read from YouTrack, once the PR turns out to be
+// reviewed.
 async function carryLeft(lines, cards) {
   for (const l of lines) {
+    if (!/^BL-\d+$/.test(l.id || "")) continue;
     try {
       const pr = await onePr(l.pr, dev.github || "");
-      const state = cards.find(c => c.id === l.id)?.state ?? (/^BL-\d+$/.test(l.id) ? await cardState(l.id) : "");
-      const line = pr && /^BL-\d+$/.test(l.id) && state === IN_REVIEW ? leftLine({ id: l.id, url: l.url, summary: l.summary, state }, pr, (dev.github || "").toLowerCase()) : null;
-      if (!line) continue;
+      const line = pr && leftLine({ id: l.id, url: l.url, summary: l.summary, state: IN_REVIEW }, pr, (dev.github || "").toLowerCase());
+      if (!line || (cards.find(c => c.id === l.id)?.state ?? await cardState(l.id)) !== IN_REVIEW) continue;
       carried = [...carried.filter(c => c.line.pr !== line.pr), { line, at: Date.now() }];
       note(null, `${l.id}: ${line.pr} is back with you (${line.followUp})`);
     } catch (e) { log(`could not read ${l.pr} after it left Yours to review: ${e.message}`); }

@@ -682,8 +682,10 @@ export function keptCarried(carried, gathered, began, cards = []) {
  * "Yours to review" as claimed; an unclaim takes it out of "Yours to review", and the full gather
  * puts it back under "Review up for grabs" when the card still belongs there. A claimed line drops
  * the claims of other people that it carried under "Review up for grabs" (a "Take over"), and is
- * the developer's own claim, made at the claim's time.
- *   lists   { reviewRequests, upForGrabs }, each a list of lines or null
+ * the developer's own claim, made at the claim's time. A claim whose PR has a line under "Back with
+ * you for review" is over: the developer has reviewed or merged the PR since, so it is not theirs
+ * to review any more, though GitHub never listed the request.
+ *   lists   { reviewRequests, upForGrabs, backForReview }, each a list of lines or null
  *   claims  [{ pr, claimed, line, at }], one per PR; line is the PR's line when it was claimed, at
  *           the time of the claim (ms)
  */
@@ -691,6 +693,7 @@ export function withClaims(lists, claims) {
   let { reviewRequests, upForGrabs } = lists;
   const without = (l, pr) => l && l.filter(f => f.pr !== pr);
   for (const c of claims) {
+    if (lists.backForReview?.some(f => f.pr === c.pr)) { upForGrabs = without(upForGrabs, c.pr); continue; }
     if (c.claimed) {
       upForGrabs = without(upForGrabs, c.pr);
       if (reviewRequests && !reviewRequests.some(f => f.pr === c.pr && f.claimed)) {

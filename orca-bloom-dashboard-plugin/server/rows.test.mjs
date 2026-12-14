@@ -630,6 +630,17 @@ test("mergeRefusal: Merge acts only on a PR you approved that GitHub says can me
   assert.match(mergeRefusal(null, pr(1)), /as one you approved/);
 });
 
+test("withClaims: a claim ends once its PR is back with you, reviewed or merged before GitHub listed the request", () => {
+  // BL-17203: claimed at 20:57:37, merged 21 s later; GitHub's search never listed the request.
+  const pr = n => "https://github.com/BloomBooks/BloomDesktop/pull/" + n;
+  const line = { id: "BL-17203", pr: pr(9026), summary: "spans" };
+  const lists = { reviewRequests: [], upForGrabs: [line], backForReview: [{ id: "BL-17203", pr: pr(9026), followUp: "merged" }] };
+  const shown = withClaims(lists, [{ pr: pr(9026), claimed: true, line, at: 1 }]);
+  assert.deepEqual(shown.reviewRequests, [], "not under Yours to review, so the page shows its merged line");
+  assert.deepEqual(shown.upForGrabs, [], "nor up for grabs, as an older full gather had it");
+  assert.deepEqual(withClaims({ ...lists, backForReview: [] }, [{ pr: pr(9026), claimed: true, line, at: 1 }]).reviewRequests.map(f => f.pr), [pr(9026)], "until then the claim shows");
+});
+
 test("withClaims: a claim or unclaim shows in the review lists before a gather reads it", () => {
   const pr = n => "https://github.com/BloomBooks/BloomDesktop/pull/" + n;
   const grab = { id: "BL-2", pr: pr(2), summary: "two" };
