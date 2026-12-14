@@ -640,8 +640,8 @@ function reviewOrcaButton(pr) {
   return b;
 }
 // The test builds, from the service (server/service.mjs, testBuilds): PR -> { state: "none" |
-// "building" | "ready" | "failed", step, reason, commit, startedAt, endedAt }, for each PR that has
-// a build and each PR whose line gets a Bloom button.
+// "building" | "ready" | "failed", step, reason, commit, startedAt, endedAt }, as rows.mjs's
+// shownBuilds gives it: each PR whose line gets a Bloom button, and each build still running.
 let testBuilds = {};
 const clock = at => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 // Bloom's icon (BloomIcon.svg in BloomDesktop's src/BloomBrowserUI), drawn in the button's colour.
@@ -745,11 +745,13 @@ function renderRequests(items) {
   document.getElementById("claimed-list").replaceChildren(...stale.map(requestLine));
   document.getElementById("claimed").hidden = !stale.length;
 }
-// A PR that asks for the developer's review is listed only under "Yours to review". The PRs that
-// the developer approved show again on My Work, under "Approved by you, not merged".
+// A PR that asks for the developer's review is listed only under "Yours to review". Every line
+// whose PR the service lets the developer run has a Bloom button (bloomButton gives null for the
+// rest); only the lines whose next step is the review have the Orca button. The PRs that the
+// developer approved show again on My Work, under "Approved by you, not merged".
 function renderBack(items) {
   const backLine = f => lineItem(f, f.commentedAt, "You last commented",
-    REVIEW_NEXT.has(f.followUp) ? [f.followUp === "approved" && f.readyToMerge ? mergePrButton(f.pr) : null, bloomButton(f.pr), reviewOrcaButton(f.pr)] : null);
+    [f.followUp === "approved" && f.readyToMerge ? mergePrButton(f.pr) : null, bloomButton(f.pr), REVIEW_NEXT.has(f.followUp) ? reviewOrcaButton(f.pr) : null]);
   const shown = (items || []).filter(f => !requestedPrs.has(f.pr));
   const ul = document.getElementById("back-list");
   ul.replaceChildren(...shown.map(backLine));
