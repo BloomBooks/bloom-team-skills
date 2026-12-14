@@ -189,3 +189,79 @@ for (const command of ["parse-public", "parse"]) {
         assert.equal(sent[0].init.headers.Authorization, undefined);
     });
 }
+
+/** Writes a small screenshot into a new folder that the test deletes when it ends, and returns its
+ * path; `bigFile` adds a file in the same folder that is too big for the tool server. */
+function uploadFiles(t) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "upload-"));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const shot = path.join(dir, "shot.png");
+    fs.writeFileSync(shot, "png bytes");
+    const bigFile = () => {
+        const trace = path.join(dir, "trace.zip");
+        fs.writeFileSync(trace, "");
+        fs.truncateSync(trace, 101_000_000);
+        return trace;
+    };
+    return { dir, shot, bigFile };
+}
+
+/** YouTrack's answer to an upload, as the tool server forwards it. */
+const attached = (name, id) => new Response(JSON.stringify({ id, name }), { headers: { "Bloom-Bot-Forwarded": "yes" } });
+
+test("youtrack-upload attaches the files that fit and names the one that is too big, without sending it", async (t) => {
+    const { shot, bigFile } = uploadFiles(t);
+    const trace = bigFile();
+    const sent = await withToolServer(() => attached("shot.png", "1"), async () => {
+        await assert.rejects(sourceCommands["youtrack-upload"](["BL-1", trace, shot]), (error) => {
+            assert.match(error.message, /trace\.zip was not attached: the file is 101 MB, and the tool server takes no request over 100 MB/);
+            assert.match(error.message, /attached shot\.png \(id 1\) to BL-1/);
+            return true;
+        });
+    });
+    assert.equal(sent.length, 1);
+    assert.match(new TextDecoder().decode(sent[0].init.body), /filename="shot\.png"/);
+});
+
+test("youtrack-upload sends each file on its own, so one that the tool server refuses keeps no other off the card", async (t) => {
+    const { dir, shot } = uploadFiles(t);
+    const other = path.join(dir, "other.png");
+    fs.writeFileSync(other, "more png bytes");
+    const sent = await withToolServer((url, init) => new TextDecoder().decode(init.body).includes('filename="shot.png"')
+        ? new Response("<html>413 Request Entity Too Large</html>", { status: 413 })
+        : attached("other.png", "2"), async () => {
+        await assert.rejects(sourceCommands["youtrack-upload"](["BL-1", shot, other]), (error) => {
+            assert.match(error.message, /shot\.png was not attached: the tool server takes no request over 100 MB \(Cloudflare answered HTTP 413/);
+            assert.match(error.message, /attached other\.png \(id 2\) to BL-1/);
+            return true;
+        });
+    });
+    assert.equal(sent.length, 2);
+});
+
+test("youtrack-upload prints each attached file when every one fits", async (t) => {
+    const { shot } = uploadFiles(t);
+    await withToolServer(() => attached("shot.png", "1"), async () => {
+        assert.equal(await sourceCommands["youtrack-upload"](["BL-1", shot]), "attached shot.png (id 1) to BL-1");
+    });
+});
+
+test("attach refuses a file that is too big for the tool server, without sending it", async (t) => {
+    const trace = uploadFiles(t).bigFile();
+    const sent = await withToolServer(() => attached("trace.zip", "1"), async () => {
+        await assert.rejects(sourceCommands.attach(["BL-1", trace]), /the file is 101 MB, and the tool server takes no request over 100 MB/);
+    });
+    assert.equal(sent.length, 0);
+});
+
+test("attach sends a file over 100 MB when it calls the service directly, since no tool server stands in the way", async (t) => {
+    const trace = uploadFiles(t).bigFile();
+    const requests = [];
+    configure({ direct: async (request) => { requests.push(request); return Response.json({ id: "1", name: "trace.zip" }); } });
+    try {
+        assert.equal(await sourceCommands.attach(["BL-1", trace]), "attached trace.zip (id 1) to BL-1");
+    } finally {
+        configure();
+    }
+    assert.equal(requests.length, 1);
+});

@@ -278,7 +278,16 @@ starts with `<!doctype html>`. The `sign` parameter authorizes the request; no h
 ```bash
 node ~/.claude/skills/bloom-services/tools.mjs youtrack-upload <issue-id> screenshot.png
 ```
-It takes several files at once and prints the ones the card now lists.
+It takes several files at once, sends each in a request of its own, and prints a line for each
+file that it attached. Cloudflare, in front of the tool server, refuses a request over 100 MB, so
+`youtrack-upload` sends no file over 100 MB. It attaches the others, names each file that it could
+not attach, with the reason, and exits with code 1.
+
+A Playwright trace of an e2e run often passes 100 MB. Such a trace does not go on the card.
+Instead, attach the small files that show the failure (the screenshot, `error-context.md`, the
+run's log), and say on the card where the trace is: for a run on GitHub Actions, link the run's
+artifact that holds it; for a run on your machine, give the trace's path and the machine, so that
+a developer can ask for it.
 
 ### Uploading an image or video is only half the job — INLINE it
 

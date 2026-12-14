@@ -21,7 +21,8 @@
 //   attachment <issue id> <name> [<path>]                saves the attachment to ./.card/<name>, or to
 //                                                        <path> inside the working directory, such
 //                                                        as a file a test in a checkout reads
-//   youtrack-upload <issue id> <file> [<file>...]        attaches files (pictures, videos) to a card
+//   youtrack-upload <issue id> <file> [<file>...]        attaches files (pictures, videos) to a card,
+//                                                        each up to 100 MB, and names any it could not
 //   attach <issue id> <file> [comment id]                uploads a file from the working directory to
 //                                                        the card, or to one of its comments
 //   sentry <api path>                                    a GET on Sentry's API
@@ -93,6 +94,10 @@ const SLACK_MARKDOWN_MAX_CHARS = 12_000;
 // The files that a Slack image block shows.
 const SLACK_IMAGE_TYPES = [".png", ".jpg", ".jpeg", ".gif"];
 const BOOK_MAX_BYTES = 300 * 1024 * 1024;
+// Cloudflare, in front of the tool server, answers HTTP 413 to a request body over 100 MB, so a
+// file to attach must fit in one request with the multipart framing around it.
+const UPLOAD_MAX_BYTES = 100_000_000;
+const UPLOAD_OVERHEAD_BYTES = 64 * 1024;
 // The S3 bucket that Bloom uploads Bloom Library's books to (BloomS3Client.cs's
 // ProductionBucketName), the only one that `book` downloads from.
 const BOOK_BUCKETS = ["BloomLibraryBooks"];
@@ -169,6 +174,9 @@ async function fetchWithTimeout(url, init = {}, timeoutMs = 120_000) {
     }
 }
 
+/** Whether requests go straight to the services through `direct`, not through the tool server. */
+const callsDirectly = () => Boolean(settings.direct && !settings.workerUrl && !process.env.BLOOM_BOT_WORKER_URL);
+
 /** Sends a request to one of the tool server's services ("youtrack", "sentry", "slack", "notion",
  * "cloudflare", "contentful", "mixpanel", "parse") and returns the checked Response. Scripts in the team skills and the
  * bot's jobs call it too, for the services they use themselves. */
@@ -179,7 +187,7 @@ export async function callService(service, apiPath, { method = "GET", body, body
     const headers = { Accept: "application/json" };
     if (sent !== undefined) headers["Content-Type"] = contentType || "application/json";
     const where = `${service} ${method} ${apiPath}`;
-    if (settings.direct && !settings.workerUrl && !process.env.BLOOM_BOT_WORKER_URL) {
+    if (callsDirectly()) {
         return check(await settings.direct({ service, method, path: apiPath, headers, body: sent }), where, service);
     }
     const server = workerUrl();
@@ -203,6 +211,7 @@ export async function callService(service, apiPath, { method = "GET", body, body
     } catch {
         error = undefined;
     }
+    if (response.status === 413) throw new Error(`the tool server takes no request over ${UPLOAD_MAX_BYTES / 1_000_000} MB (Cloudflare answered HTTP 413 to ${where})`);
     throw new Error(error ?? `the tool server (${server}) answered HTTP ${response.status}: ${text.slice(0, 300)}`);
 }
 
@@ -353,17 +362,26 @@ async function postWhenFilesAreReady(message, hasFiles) {
     }
 }
 
-/** Files as a multipart/form-data body, the way YouTrack takes attachments: [bytes, its Content-Type
- * with the boundary]. YouTrack shows an image inline only when the upload says it is one. */
-async function multipartFiles(files) {
-    const form = new FormData();
-    for (const file of files) {
-        const type = UPLOAD_TYPES[path.extname(file).toLowerCase()] ?? "application/octet-stream";
-        form.append("file", new Blob([fs.readFileSync(file)], { type }), path.basename(file));
+/** Attaches one file to a card, or to one of its comments, and returns a line saying so. A file too
+ * big for the tool server is refused before it is read into memory. */
+async function attachFile(issueId, name, commentId) {
+    const file = sendableFile(name);
+    const size = fs.statSync(file).size;
+    if (!callsDirectly() && size + UPLOAD_OVERHEAD_BYTES > UPLOAD_MAX_BYTES) {
+        throw new Error(`the file is ${Math.round(size / 1_000_000)} MB, and the tool server takes no request over ${UPLOAD_MAX_BYTES / 1_000_000} MB`
+            + " (youtrack-api's SKILL.md says where a bigger file goes)");
     }
+    // A multipart/form-data body, the way YouTrack takes attachments. YouTrack shows an image inline
+    // only when the upload says it is one.
+    const form = new FormData();
+    const type = UPLOAD_TYPES[path.extname(file).toLowerCase()] ?? "application/octet-stream";
+    form.append("file", new Blob([fs.readFileSync(file)], { type }), path.basename(file));
     // Response serializes the form as multipart/form-data and names its boundary in the type.
     const multipart = new Response(form);
-    return [new Uint8Array(await multipart.arrayBuffer()), multipart.headers.get("Content-Type")];
+    const bodyBytes = new Uint8Array(await multipart.arrayBuffer());
+    const target = `/issues/${encodeURIComponent(issueId)}${commentId ? `/comments/${encodeURIComponent(commentId)}` : ""}/attachments?fields=id,name`;
+    const added = await serviceJson("youtrack", target, { method: "POST", bodyBytes, contentType: multipart.headers.get("Content-Type") });
+    return (Array.isArray(added) ? added : [added]).map((a) => `attached ${a.name} (id ${a.id}) to ${issueId}${commentId ? ` comment ${commentId}` : ""}`).join("\n");
 }
 
 /** Renders Slack messages as "time | ts | who | text" lines, naming each person once looked up. */
@@ -627,23 +645,27 @@ export const sourceCommands = {
     async "youtrack-upload"(args) {
         const [issueId, ...names] = args;
         if (!/^[A-Z]+-\d+$/.test(issueId ?? "") || names.length === 0) throw new Error("usage: youtrack-upload <issue id> <file> [<file>...]");
-        const [bodyBytes, contentType] = await multipartFiles(names.map(sendableFile));
-        await callService("youtrack", `/issues/${issueId}/attachments?fields=id`, { method: "POST", bodyBytes, contentType });
-        // YouTrack's reply names only one of several files, so list what the card now has.
-        const list = await serviceJson("youtrack", `/issues/${issueId}/attachments?fields=name,size&$top=200`);
-        const wanted = new Set(names.map((n) => path.basename(n)));
-        return list.filter((a) => wanted.has(a.name)).map((a) => `${issueId} has ${a.name} (${a.size} bytes)`).join("\n")
-            || `uploaded, but ${issueId} lists none of ${[...wanted].join(", ")}`;
+        // Each file goes in a request of its own, so a file that the tool server refuses (too big, or
+        // missing) keeps none of the others off the card.
+        const lines = [];
+        let refused = false;
+        for (const name of names) {
+            try {
+                lines.push(await attachFile(issueId, name));
+            } catch (error) {
+                lines.push(`${name} was not attached: ${error.message}`);
+                refused = true;
+            }
+        }
+        if (refused) throw new Error(lines.join("\n"));
+        return lines.join("\n");
     },
     async attach(args) {
         const [issueId, fileArg, commentId] = args;
         if (!/^[A-Z]+-\d+$/.test(issueId ?? "")) throw new Error(`expected a card id such as BL-1234, got ${issueId}`);
         if (!fileArg) throw new Error("usage: attach <issue id> <file> [comment id]");
         if (commentId !== undefined && !/^[\w.-]+$/.test(commentId)) throw new Error(`expected a comment id such as 4-12345, got ${commentId}`);
-        const [bodyBytes, contentType] = await multipartFiles([sendableFile(fileArg)]);
-        const target = `/issues/${encodeURIComponent(issueId)}${commentId ? `/comments/${encodeURIComponent(commentId)}` : ""}/attachments?fields=id,name,url`;
-        const added = await serviceJson("youtrack", target, { method: "POST", bodyBytes, contentType });
-        return (Array.isArray(added) ? added : [added]).map((a) => `attached ${a.name} (id ${a.id}) to ${issueId}${commentId ? ` comment ${commentId}` : ""}`).join("\n");
+        return attachFile(issueId, fileArg, commentId);
     },
     async sentry(args) {
         const data = await serviceJson("sentry", apiPath(args[0]));
