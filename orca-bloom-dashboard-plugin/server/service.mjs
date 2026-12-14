@@ -91,6 +91,8 @@ import { canTest, statusFile, bloomArgs, buildView, runsBuild, startBloom, BLOOM
 import { CHAIN_REPO, CHAIN_MODEL, MERGE_UP_DONE_FILE, liveVersions, chainSteps, mergeUpName, mergeUpWorktree, mergeUpOffer, mergeUpBrief } from "./version-chain.mjs";
 import { VIEWER_REPO, FIX_MODEL, FIX_DONE_FILE, FIX_RUN_NAME, nextPatch, versionsOf, withBump, checkScripts, fixWorktree, releaseView, fixBrief } from "./bloompub-release.mjs";
 import os from "node:os";
+import { mergeUnderWay, makeSettler, readUpdateProblem } from "./merge-hold.mjs";
+import { headScript } from "./page-guard.mjs";
 
 const execFileP = promisify(execFile);
 const args = process.argv.slice(2);
@@ -714,10 +716,19 @@ function buildRows(now = Date.now()) {
   return { rows, inReview, deciders };
 }
 
+// The day's update of this clone, which update-team-skills/auto-update.mjs records, read at most
+// once a minute.
+const updateStampFile = path.join(os.homedir(), ".claude", "bloom-team-skills-update.json");
+let updateProblem = null, updateReadAt = 0;
+function teamSkillsUpdateProblem() {
+  if (Date.now() - updateReadAt > 60_000) { updateProblem = readUpdateProblem(updateStampFile, code.commit); updateReadAt = Date.now(); }
+  return updateProblem;
+}
 function status() {
   const p = proseUsage();
   return {
     pid: process.pid, startedAt, port: PORT, code, title: windowTitle(), codeError, assets, visible: visible(), workerConnected: workerConnected(), orcaPid,
+    mergeWaiting: mergeUnderWay(code.gitDir), updateProblem: teamSkillsUpdateProblem(),
     sources: { ...sources, llm: p }, openRuns: runs.runs.filter(isOpen).length, sessions: Object.values(runs.sessions).filter(s => !s.endedAt).length,
   };
 }
@@ -813,34 +824,39 @@ const watchProgress = () => watchFolder(progressDir(), readProgressRecords);
 // The branch and commit of the checkout, and when any of its files last changed, for the page's
 // service indicator. A change to a module restarts the service onto the new code once that code
 // loads (--check-only); a change to a page file reloads the open pages; a change to the plugin
-// has Orca reload it.
-const code = { branch: "", commit: "", changedAt: 0, dir: repoDir };
+// has Orca reload it. Each of these waits until a merge or rebase that is under way in the
+// checkout has ended (merge-hold.mjs), since its files hold conflict markers until then.
+const code = { branch: "", commit: "", changedAt: 0, dir: repoDir, gitDir: "" };
 async function readCode() {
   const g = (...a) => execFileP("git", ["-C", repoDir, ...a], { windowsHide: true }).then(r => r.stdout.trim(), () => "");
-  [code.branch, code.commit] = await Promise.all([g("rev-parse", "--abbrev-ref", "HEAD"), g("rev-parse", "--short", "HEAD")]);
+  [code.branch, code.commit, code.gitDir] = await Promise.all([g("rev-parse", "--abbrev-ref", "HEAD"), g("rev-parse", "--short", "HEAD"), g("rev-parse", "--absolute-git-dir")]);
   recompute();
 }
-let restartTimer = null, restarting = false;
+const whenSettled = makeSettler({
+  underWay: () => mergeUnderWay(code.gitDir),
+  onWait: () => { log("a merge or rebase is under way in the code folder, so the service takes up its changed files once it ends"); recompute(); },
+  onEnd: () => { log("the merge or rebase in the code folder ended"); readCode(); },
+});
+let restarting = false;
+function reloadPages() { assets = Date.now(); recompute(); }
 function watchCode() {
   const onChange = (dir, file) => {
     const name = String(file || "").replace(/\\/g, "/");
     if (!name || /(^|\/)(node_modules|\.git)\//.test(name) || /\.test\.mjs$/.test(name) || /~$|\.tmp$/.test(name)) return;
     code.changedAt = Date.now();
-    if (/\.(html|css|js|png)$/.test(name)) { assets = Date.now(); recompute(); }
+    if (/\.(html|css|js|png)$/.test(name)) whenSettled(reloadPages);
     // What Orca itself loads: the manifest, the worker with what it imports, and the panel.
-    if (dir === dashboardDir && /^(orca-plugin\.json|worker\.ts|worker-env\.mjs|panel[^/]*|page\/(row\.js|dashboard\.css))$/.test(name)) reloadPluginSoon();
-    else if (/\.mjs$/.test(name)) { clearTimeout(restartTimer); restartTimer = setTimeout(restartOntoNewCode, 1500); }
+    if (dir === dashboardDir && /^(orca-plugin\.json|worker\.ts|worker-env\.mjs|panel[^/]*|page\/(row\.js|dashboard\.css))$/.test(name)) whenSettled(reloadPlugin);
+    else if (/\.mjs$/.test(name)) whenSettled(restartOntoNewCode);
   };
   for (const [dir, recursive] of [[dashboardDir, true], [repoDir, false], [path.join(repoDir, "bloom-services"), true]]) {
     try { fs.watch(dir, { recursive, persistent: false }, (e, f) => onChange(dir, f)); } catch (e) { log(`could not watch ${dir}: ${e.message}`); }
   }
 }
-let pluginTimer = null;
-function reloadPluginSoon() {
+function reloadPlugin() {
   // Orca's development plugins include the one that the developer's own service serves.
   if (TRIAL) return;
-  clearTimeout(pluginTimer);
-  pluginTimer = setTimeout(() => orca("plugin", "dev", "reload").then(() => log("asked Orca to reload its development plugins"), e => log("plugin reload: " + String(e.message).split("\n")[0])), 1500);
+  orca("plugin", "dev", "reload").then(() => log("asked Orca to reload its development plugins"), e => log("plugin reload: " + String(e.message).split("\n")[0]));
 }
 async function restartOntoNewCode() {
   try {
@@ -1906,7 +1922,7 @@ function readBody(req, limit = 4 << 20) {
 const json = text => { try { return JSON.parse(text || "{}"); } catch { return {}; } };
 function page(file = "board.html") {
   const html = fs.readFileSync(path.join(dashboardDir, "page", file), "utf8");
-  return html.replace(/<head[^>]*>/i, m => `${m}<script>window.DASHBOARD_TOKEN=${JSON.stringify(TOKEN)};window.DASHBOARD_ASSETS=${assets};</script>`);
+  return html.replace(/<head[^>]*>/i, m => m + headScript(TOKEN, assets));
 }
 // A request from one of the service's own pages carries the token that the page was served with.
 // What the rail shows of the plan's week beside My Worker. A service that has not read the plan's
