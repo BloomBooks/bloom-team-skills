@@ -107,3 +107,20 @@ test("drawWhenReleased holds a redraw while a mouse button is down, then does on
   handlers.pointercancel();
   assert.equal(later.length, 1, "a release with nothing waiting draws nothing");
 });
+
+test("drawWhenReleased: a release that the document never hears of counts once the window loses focus or the pointer moves with no button down", () => {
+  const handlers = {};
+  const target = { addEventListener: (type, fn) => { handlers[type] = fn; } };
+  const later = [];
+  const draw = drawWhenReleased(target, f => later.push(f));
+  handlers.pointerdown();
+  draw(() => {});
+  handlers.pointermove({ buttons: 1 });
+  assert.equal(later.length, 0, "still held while the button is down");
+  handlers.pointermove({ buttons: 0 });
+  assert.equal(later.length, 1, "released outside the window, then back over it");
+  handlers.pointerdown();
+  draw(() => {});
+  handlers.blur();
+  assert.equal(later.length, 2, "the window lost focus while held");
+});

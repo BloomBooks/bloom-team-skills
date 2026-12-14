@@ -254,7 +254,9 @@ test("baseTarget and parseBranch: the branch that a PR merges into, as a build t
   assert.equal(baseTarget("https://github.com/BloomBooks/BloomDesktop", "master"), null);
   assert.equal(parseBranch(pr), null);
   assert.equal(branchWorktreeName("master"), "test-build-master");
-  assert.equal(branchWorktreeName("release/6.5"), "test-build-release-6.5");
+  assert.match(branchWorktreeName("release/6.5"), /^test-build-release-6\.5-[0-9a-f]{6}$/);
+  assert.notEqual(branchWorktreeName("release/6.5"), branchWorktreeName("release-6.5"), "two branches never share a worktree");
+  assert.equal(branchWorktreeName("release-6.5"), "test-build-release-6.5");
 });
 
 test("updateToBranch: a worktree at the branch's latest commit stays; one behind it moves up", inPrRepos(async r => {
@@ -287,4 +289,11 @@ test("updateToBranch: changes that the move would overwrite, or commits of the w
   const own = await updateToBranch(r.wt, "fix");
   assert.equal(own.updated, false);
   assert.match(own.fact, /commits that origin\/fix does not/);
+}));
+
+test("updateToBranch: a worktree with commits of its own says so even when it has all of the branch's", inPrRepos(async r => {
+  r.commitLocal("mine");
+  const own = await updateToBranch(r.wt, "fix");
+  assert.equal(own.updated, false);
+  assert.match(own.fact, /commits that origin\/fix does not, so it was left as it is\.$/);
 }));

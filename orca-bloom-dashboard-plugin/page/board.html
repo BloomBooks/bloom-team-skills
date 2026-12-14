@@ -359,7 +359,7 @@ function show(state) {
   renderCrowdin(state.crowdin);
   renderChain(state.chain);
   renderNightly(state.nightly);
-  document.getElementById("prs-empty").hidden = !["back", "requests", "grabs"].every(id => document.getElementById(id).hidden);
+  document.getElementById("prs-empty").hidden = !["merged", "back", "requests", "grabs"].every(id => document.getElementById(id).hidden);
   showCount("work-count", state.rows.length, "cards of yours in progress or with comments");
   showPrsCount(state);
   renderService();

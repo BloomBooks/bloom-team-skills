@@ -16,7 +16,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawn, execFileSync } from "node:child_process";
 import { isMain } from "../../is-main.mjs";
-import { parsePr, parseBranch } from "../../orca-worktrees.mjs";
+import { branchKey, parsePr, parseBranch } from "../../orca-worktrees.mjs";
 import { checkoutNow, unchanged } from "./git.mjs";
 import { writeJsonFile } from "./env.mjs";
 
@@ -39,7 +39,7 @@ export function statusFile(dir, target) {
   const p = parsePr(target), b = parseBranch(target);
   if (!p && !b) throw new Error("not a GitHub PR or branch: " + target);
   return p ? path.join(dir, `${p.repo.replace("/", "-")}-${p.number}.json`)
-    : path.join(dir, `${b.repo.replace("/", "-")}-branch-${b.branch.replace(/\//g, "-")}.json`);
+    : path.join(dir, `${b.repo.replace("/", "-")}-branch-${branchKey(b.branch)}.json`);
 }
 
 /**

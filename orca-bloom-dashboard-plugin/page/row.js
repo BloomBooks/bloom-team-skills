@@ -20,7 +20,9 @@ function el(tag, attrs, ...kids) {
 // buttons, and a button replaced between mouse-down and mouse-up gets no click. That happens most on
 // a window's first click: the click gives the window focus, the focus has the service read again at
 // once, and its new state arrives while the button is held. `later` runs a function after the
-// release's click has been handled.
+// release's click has been handled. A release that the document never hears of (the button let go
+// outside the window) counts as one when the window loses focus or the pointer moves over the
+// document with no button down, so that redraws never stay held.
 function drawWhenReleased(target, later = f => setTimeout(f, 0)) {
   let held = false, waiting = null;
   const release = () => {
@@ -30,6 +32,8 @@ function drawWhenReleased(target, later = f => setTimeout(f, 0)) {
   target.addEventListener("pointerdown", () => { held = true; }, true);
   target.addEventListener("pointerup", release, true);
   target.addEventListener("pointercancel", release, true);
+  target.addEventListener("pointermove", e => { if (held && !e.buttons) release(); }, true);
+  (target.defaultView || target).addEventListener("blur", () => { if (held) release(); });
   return draw => { if (held) waiting = draw; else draw(); };
 }
 

@@ -7,6 +7,7 @@
 //
 // Each function reports what it did through the function given to setLog (nothing by default).
 import { exec, execFile, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -433,9 +434,15 @@ export async function ensurePrWorktree({ pr, card = null, title = "", setup }) {
   return { path: existing.path, created: false, updated, fact };
 }
 
+// A name for `branch` that can be part of a file name or a branch name: the branch itself, or, when
+// it has a "/", the branch with "-" for each "/" and a short hash of the exact name, so that
+// "release/6.5" and "release-6.5" never share a name.
+export const branchKey = branch => !branch.includes("/") ? branch
+  : branch.replace(/\//g, "-") + "-" + createHash("sha1").update(branch).digest("hex").slice(0, 6);
+
 // The name of the Orca worktree, and of its branch, that the test builds of `branch` use, such as
 // "test-build-master". The dashboard owns that worktree: nobody works in it.
-export const branchWorktreeName = branch => "test-build-" + branch.replace(/\//g, "-");
+export const branchWorktreeName = branch => "test-build-" + branchKey(branch);
 
 // Makes sure that Orca has a worktree of `repo` ("owner/name") at origin's latest commit of
 // `branch`, for test builds of that branch (one that PRs merge into, such as master). When Orca has
@@ -471,8 +478,8 @@ export async function updateToBranch(wt, branch) {
     git(wt, "rev-list", "--count", `${theirs}..HEAD`).then(n => n !== "0"),
     git(wt, "rev-list", "--count", `HEAD..${theirs}`).then(n => n !== "0"),
   ]);
+  if (own) return { updated: false, fact: `This worktree has commits that ${theirs} does not, so it was left as it is${lacks ? `, not moved to ${branch}'s latest commit` : ""}.` };
   if (!lacks) return { updated: false, fact: null };
-  if (own) return { updated: false, fact: `This worktree has commits that ${theirs} does not, so it was left as it is, not moved to ${branch}'s latest commit.` };
   try { await git(wt, "merge", "--ff-only", theirs); }
   catch (e) { return { updated: false, fact: `This worktree was not moved to ${branch}'s latest commit: git refused (${String(e.stderr || e.message).trim().split("\n")[0]}).` }; }
   return { updated: true, fact: null };

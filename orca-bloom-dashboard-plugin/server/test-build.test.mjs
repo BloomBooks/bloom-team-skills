@@ -160,7 +160,9 @@ test("a branch that a merged PR went into can be built too, with a status file a
   assert.equal(canTest(master), true);
   assert.equal(canTest("https://github.com/BloomBooks/bloom-player/tree/master"), false);
   assert.equal(statusFile("d", master), path.join("d", "bloombooks-bloomdesktop-branch-master.json"));
-  assert.equal(statusFile("d", "https://github.com/BloomBooks/BloomDesktop/tree/release/6.5"), path.join("d", "bloombooks-bloomdesktop-branch-release-6.5.json"));
+  const tree = "https://github.com/BloomBooks/BloomDesktop/tree/";
+  assert.equal(statusFile("d", tree + "release-6.5"), path.join("d", "bloombooks-bloomdesktop-branch-release-6.5.json"));
+  assert.notEqual(statusFile("d", tree + "release/6.5"), statusFile("d", tree + "release-6.5"), "two branches never share a build");
   assert.notEqual(statusFile("d", master), statusFile("d", "https://github.com/BloomBooks/BloomDesktop/pull/1"));
   assert.throws(() => statusFile("d", "https://github.com/BloomBooks/BloomDesktop"), /not a GitHub PR or branch/);
   assert.deepEqual(branchArgs("master", "1a2b3c4d5e6f"), ["--label", "master at 1a2b3c4", "--automation"]);
