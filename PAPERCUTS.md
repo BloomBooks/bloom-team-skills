@@ -8,12 +8,6 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
 - **Idea:** Give the report the decider's controls (or embed the decider page in it), or put a prominent link from the report's decisions to the live form, so the page a developer opens is where they answer.
 - **Context:** BloomDesktop BL-17269, PR 9082; Claude Opus 5.5 following a prompt from John Thomson.
 
-## 2026-12-03 — youtrack-upload can't attach a Playwright trace (HTTP 413)
-
-- **Cut:** `tools.mjs youtrack-upload BL-17296 trace.zip test-failed-1.png` got HTTP 413 from Cloudflare in front of the tool server, because the e2e trace was 172 MB. Nothing was attached, not even the small screenshot, and node then crashed with `Assertion failed: !(handle->flags & UV_HANDLE_CLOSING), file src\win\async.c`. Uploading the screenshot alone worked.
-- **Idea:** Have youtrack-upload check each file's size first, upload the ones that fit and name the ones that don't; and say in `youtrack-api` what the limit is and where a big trace should go instead.
-- **Context:** BloomDesktop BL-17175 (PR 8936), filing the e2e hang as BL-17296; Claude Opus 5.5 from Steve McConnel's machine during youtrack-create-issue.
-
 ## 2026-12-01 — The report-chip patch's `clone` + `commit -am` can commit case-collided files
 
 - **Cut:** `before-merge-or-peer-review.md`'s "Correcting the published preflight report's PR-state chip" clones `dev-process-artifacts` and runs `git commit -am`. On Windows the clone warns that `deciders/BloomDesktop-BL-16741-…` / `bloomdesktop-BL-16741-…` (and the BL-16822 pair) collided, and one of each pair shows as modified, so `-a` can commit one file's content over the other. This time the commit held only the report (checked afterwards), but nothing in the procedure guards it. `dev-process-artifacts.md` already says to use the contents API for exactly this case.

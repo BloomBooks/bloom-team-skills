@@ -18,5 +18,7 @@ try {
     console.log(await sourceCommands[command](commandArgs, body));
 } catch (error) {
     console.error(error.message);
-    process.exit(1);
+    // process.exit() while fetch's connections are still closing crashes node on Windows with
+    // "Assertion failed: !(handle->flags & UV_HANDLE_CLOSING)"; an exit code lets them close first.
+    process.exitCode = 1;
 }
