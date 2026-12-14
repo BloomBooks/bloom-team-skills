@@ -1,7 +1,7 @@
 // Tests for the rules of "Back with you for review" in reviewed.mjs. Run: node --test "orca-bloom-dashboard-plugin/**/*.test.mjs"
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cardFollowUps, cardPrs, cardReviewers, cardsUnderReview, foundByBranch, graphqlBatches, isAssignee, mergedByMe, prFacts, readyToMerge, workerOwner } from "./reviewed.mjs";
+import { cardFollowUps, cardPrs, cardReviewers, cardsUnderReview, foundByBranch, graphqlBatches, isAssignee, leftLine, mergedByMe, onePr, prFacts, readyToMerge, workerOwner } from "./reviewed.mjs";
 import { emojisByPriority, grabbable, grabOrder } from "./up-for-grabs.mjs";
 
 const ME = "johnthomson";
@@ -397,4 +397,30 @@ test("grabOrder then claimAges: a stale claimed PR comes back in its normal prio
   const shown = claimAges({ upForGrabs: grabOrder(lines, []) }, Date.parse("2026-12-02T09:00:00.000Z")).upForGrabs;
   assert.deepEqual(shown.map(l => l.pr), ["human", "worker-blocker-claimed", "worker"]);
   assert.equal(shown[1].claims[0].stale, true);
+});
+
+test("leftLine: a PR that left Yours to review is back with you at once when you merged or approved it", () => {
+  // BL-17274: claimed, then approved and merged on GitHub within a minute, while GitHub's search did not know of the review yet.
+  const card = { id: "BL-17274", url: "https://issues.bloomlibrary.org/youtrack/issue/BL-17274", summary: "Read-only collection", state: "Ready For Code Review" };
+  const mine = ["2026-12-14T20:06:19.000Z"];
+  const done = leftLine(card, merged(9031, ME, "2026-12-14T20:06:35Z", { mine, myVerdict: "approved", base: "master" }), ME);
+  assert.deepEqual([done.id, done.followUp, done.merged, done.base, done.commentedAt], ["BL-17274", "merged", true, "master", mine[0]]);
+  assert.equal(leftLine(card, pr(9031, { mine, myVerdict: "approved", authorAt: "2026-12-14T19:00:00.000Z" }), ME).followUp, "approved");
+  assert.equal(leftLine(card, merged(9031, ME, "2026-12-14T20:06:35Z"), ME).followUp, "merged", "merged with no review of yours");
+  assert.equal(leftLine(card, merged(9031, "hatton", "2026-12-14T20:06:35Z", { mine }), ME), null, "someone else's merge is theirs to follow through");
+  assert.equal(leftLine(card, pr(9031), ME), null, "you neither reviewed nor merged it: the request was taken back");
+});
+
+test("onePr: reads one PR by its URL, with the branch it merges into, and null for no PR", async () => {
+  let query = "";
+  const ask = async q => { query = q; return { data: { p: { pullRequest: {
+    url: "https://github.com/BloomBooks/BloomDesktop/pull/9031", number: 9031, title: "BL-17274 Fix", headRefName: "BL-17274-fix", baseRefName: "master",
+    merged: true, closed: true, mergedAt: "2026-12-14T20:06:35Z", mergedBy: { login: "JohnThomson" }, author: { login: "bloom-greenhouse" },
+    comments: { nodes: [] }, reviews: { nodes: [] }, commits: { nodes: [] },
+  } } } }; };
+  const f = await onePr("https://github.com/BloomBooks/BloomDesktop/pull/9031", "JohnThomson", ask);
+  assert.match(query, /repository\(owner: "BloomBooks", name: "BloomDesktop"\) \{ pullRequest\(number: 9031\)/);
+  assert.deepEqual([f.base, f.merged, f.mergedBy, f.cards], ["master", true, "johnthomson", ["BL-17274"]]);
+  assert.equal(await onePr("https://example.com/x", "JohnThomson", ask), null);
+  assert.equal(await onePr("https://github.com/BloomBooks/BloomDesktop/pull/1", "JohnThomson", async () => ({ data: { p: { pullRequest: null } } })), null);
 });

@@ -61,7 +61,7 @@ import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { PORT, ORIGIN, serviceDir, dashboardDir, repoDir, dataDir, dataFile, serviceKey, readJsonFile, writeJsonFile, ownEnvironment, orcaRunning, log, TRIAL, trialRefusal } from "./env.mjs";
 import { emptyState, applyHook, applyProgress, applyInterrupt, checkLiveness, openRun, latestRun, sessionsIn, prune, isOpen, SKILLS } from "./runs.mjs";
-import { computeRow, allowAction, orderOf, wantsRow, prSets, prRowTitle, sequenceOf, sequencePosition, sequenceViews, originalBranch, splittingWorktree, cardRows, splitOffCheck, splitOffBrief, originalPrNote, reviewLine, testLine, runnableLines, shownBuilds, mergeRefusal, withClaims, claimShown, leftReviewRequests, readyForWork, workUpForGrabs, GROUPS, ROW_STATES, IN_REVIEW } from "./rows.mjs";
+import { computeRow, allowAction, orderOf, wantsRow, prSets, prRowTitle, sequenceOf, sequencePosition, sequenceViews, originalBranch, splittingWorktree, cardRows, splitOffCheck, splitOffBrief, originalPrNote, reviewLine, testLine, runnableLines, runTarget, shownBuilds, mergeRefusal, readyForTestingRefusal, withCarried, keptCarried, withClaims, claimShown, leftReviewRequests, readyForWork, workUpForGrabs, GROUPS, ROW_STATES, IN_REVIEW } from "./rows.mjs";
 import { readGit, gitWatcher, checkoutNow, unchanged } from "./git.mjs";
 import { commentRunSteps, WORKING } from "./comment-runs.mjs";
 import { callService } from "../../bloom-services/sources.mjs";
@@ -74,7 +74,7 @@ import { STANDUP } from "./standup.mjs";
 import { changeTask, readTasks, TASK_ACTIONS } from "./tasks.mjs";
 import { unconfirmed } from "./stale-worktrees.mjs";
 import { withoutOrcaSession } from "./orca-call.mjs";
-import { orca, norm, setLog, bringOrcaToFront, openWorktree, createWorktree, runSkill, sendPrompt, openInVsCode, launchClaude, openPrWorktree, ensurePrWorktree, orcaRepoId, agentTerminal } from "../../orca-worktrees.mjs";
+import { orca, norm, setLog, bringOrcaToFront, openWorktree, createWorktree, runSkill, sendPrompt, openInVsCode, launchClaude, openPrWorktree, ensurePrWorktree, ensureBranchWorktree, parseBranch, orcaRepoId, agentTerminal } from "../../orca-worktrees.mjs";
 import { developer } from "../../developer.mjs";
 import { openChange, openCommit } from "./open-change.mjs";
 import { workerState, workerGateNow, saveSettings, saveDeveloperSettings, recordHook, startRecording, workerLeftNow } from "./greenhouse-worker.mjs";
@@ -87,12 +87,13 @@ import { READINESS_TARGETS, readinessTarget, mergeOffer, followOffer, followEntr
 import { HARVESTER_REPO, HARVESTER_TARGETS, harvesterTarget, lastSource, harvesterMergeOffer } from "./harvester.mjs";
 import { CROWDIN_NAME, DONE_FILE, CROWDIN_MODEL, CROWDIN_SYNC_PAGE, crowdinWorktree, languagesOf, strayFiles, strayCommits, crowdinStartOffer, crowdinBrief } from "./crowdin.mjs";
 import { parseDone } from "./agent-run.mjs";
-import { canTest, statusFile, bloomArgs, buildView, runsBuild, startBloom, BLOOM_EXE, DEFAULT_SETUP, TAB_TITLE, TEST_REPO } from "./test-build.mjs";
+import { canTest, statusFile, bloomArgs, branchArgs, buildView, runsBuild, startBloom, BLOOM_EXE, DEFAULT_SETUP, TAB_TITLE, TEST_REPO } from "./test-build.mjs";
 import { CHAIN_REPO, CHAIN_MODEL, MERGE_UP_DONE_FILE, liveVersions, chainSteps, mergeUpName, mergeUpWorktree, mergeUpOffer, mergeUpBrief } from "./version-chain.mjs";
 import { VIEWER_REPO, FIX_MODEL, FIX_DONE_FILE, FIX_RUN_NAME, nextPatch, versionsOf, withBump, checkScripts, fixWorktree, releaseView, fixBrief } from "./bloompub-release.mjs";
 import os from "node:os";
 import { mergeUnderWay, makeSettler, updateProblemNow } from "./merge-hold.mjs";
 import { headScript } from "./page-guard.mjs";
+import { leftLine, onePr } from "./reviewed.mjs";
 
 const execFileP = promisify(execFile);
 const args = process.argv.slice(2);
@@ -350,6 +351,10 @@ let gatheringFor = null, gatherAgain = null;
 // pr -> { pr, claimed, line, at }. Each is dropped once a gather shows it, or after CLAIM_MS.
 const claims = new Map();
 const CLAIM_MS = 10 * 60_000;
+// The lines of "Back with you for review" that the service learned of before the full gather could
+// show them (rows.mjs, withCarried): [{ line, at }]. keptCarried drops each after a full gather.
+let carried = [];
+const backLines = () => withCarried(extras.backForReview ?? null, carried);
 // The review lists as the page shows them now: with those claims, and with each claim's age, so that
 // a stale claim of the developer's goes to the top of "Yours to review" and a PR that others claimed
 // shows under "Review up for grabs" only once their claims are stale (claims.mjs, claimAges).
@@ -366,6 +371,7 @@ function gather(full, after = false) {
   gatheringFor = { full: !!full, board };
   gathering = (async () => {
     const tmp = dataFile(`gather-${process.pid}.json`);
+    const began = Date.now();
     try {
       // In a process of its own: gather.mjs runs gh and git synchronously, which would hold up
       // the hooks. A full gather takes about a minute, mostly GitHub's searches; the limit leaves
@@ -376,13 +382,14 @@ function gather(full, after = false) {
       if (!next) throw new Error("gather wrote nothing");
       const now = Date.now();
       const left = leftReviewRequests(remote?.reviewRequests, next.reviewRequests);
-      if (left.length) note(null, `left Yours to review: ${left.join(", ")}`);
+      if (left.length) { note(null, `left Yours to review: ${left.join(", ")}`); carryLeft(left.map(pr => remote.reviewRequests.find(f => f.pr === pr)), next.cards); }
       if (!full && left.length) gatherAgain = { full: true };
       for (const c of next.cards) { const was = remote?.cards.find(x => x.id === c.id); if (was && was.state !== c.state) note(null, `${c.id}: State ${was.state} -> ${c.state}`); }
       // A PR for several cards has an entry for each (gather.mjs, openPrs); note each change once.
       for (const p of new Map(next.prs.map(p => [p.url, p])).values()) { const was = remote?.prs.find(x => x.url === p.url); if (was && (was.isDraft !== p.isDraft || was.checks !== p.checks || was.mergeable !== p.mergeable)) note(null, `${p.card || "PR " + p.number}: PR ${p.number} is ${p.isDraft ? "draft" : "ready"}, ${p.mergeable}, CI ${p.checks || "none"}`); }
       remote = next;
       boards = next.boards || boards;
+      if (full) carried = keptCarried(carried, next.backForReview, began, next.cards);
       if (full) { extras = { standup: next.standup, backForReview: next.backForReview, upForGrabs: next.upForGrabs, blocking: next.blocking, staleWorktrees: next.staleWorktrees, unavailable: next.unavailable, at: now }; removedWorktrees.clear(); }
       for (const c of claims.values()) if (claimShown({ reviewRequests: remote.reviewRequests, upForGrabs: extras.upForGrabs }, c) || now - c.at > CLAIM_MS) claims.delete(c.pr);
       if (board === null && next.board) writeJsonFile(dataFile("board.json"), { board: next.board });
@@ -406,6 +413,32 @@ function gather(full, after = false) {
     if (gatherAgain) { const again = gatherAgain; gatherAgain = null; gather(again.full); }
   })();
   return gathering;
+}
+
+// A PR that left "Yours to review" because the developer reviewed or merged it has its line under
+// "Back with you for review" at once (reviewed.mjs, leftLine), read from GitHub for that PR alone:
+// the full gather finds such a PR through GitHub's search, which can take minutes to learn of the
+// review. `lines` are the lines that left, and `cards` the gathered cards, for their State. A PR
+// under "Yours to review" is usually on someone else's card, which the gathered cards seldom hold,
+// so the State of such a card is read from YouTrack.
+async function carryLeft(lines, cards) {
+  for (const l of lines) {
+    try {
+      const pr = await onePr(l.pr, dev.github || "");
+      const state = cards.find(c => c.id === l.id)?.state ?? (/^BL-\d+$/.test(l.id) ? await cardState(l.id) : "");
+      const line = pr && /^BL-\d+$/.test(l.id) && state === IN_REVIEW ? leftLine({ id: l.id, url: l.url, summary: l.summary, state }, pr, (dev.github || "").toLowerCase()) : null;
+      if (!line) continue;
+      carried = [...carried.filter(c => c.line.pr !== line.pr), { line, at: Date.now() }];
+      note(null, `${l.id}: ${line.pr} is back with you (${line.followUp})`);
+    } catch (e) { log(`could not read ${l.pr} after it left Yours to review: ${e.message}`); }
+  }
+  recompute();
+}
+
+// A card's State in YouTrack, read as the Bot.
+async function cardState(id) {
+  const i = await (await callService("youtrack", `/issues/${id}?fields=customFields(name,value(name))`)).json();
+  return i.customFields?.find(f => f.name === "State")?.value?.name ?? "";
 }
 
 // ---- Reviewable: the developer's review marks, and the comments that wait ----------------------
@@ -750,7 +783,7 @@ function buildState() {
     service: status(), board: remote?.board ?? boardWanted() ?? "", boards, developer: (dev.name || "").split(" ")[0],
     rows: rows.map(r => markRow(r, blocking)), inReview: inReview.map(r => markRow(r, blocking)), deciders,
     reviewRequests: markLines(reviewRequests, blocking), upForGrabs: markLines(upForGrabs, blocking), ...workLists(), testBuilds: testBuilds(),
-    backForReview: markLines(extras.backForReview, blocking), standup: extras.standup ?? null, standupAt: STANDUP,
+    backForReview: markLines(backLines(), blocking)?.map(f => ({ ...f, run: runTarget(f) })) ?? null, standup: extras.standup ?? null, standupAt: STANDUP,
     staleWorktrees: extras.staleWorktrees?.filter(w => !removedWorktrees.has(norm(w.path))) ?? null,
     tasks: readTasks(dataFile("tasks.json")), checkedAt: sources.gather.at, gathering: sources.gather.running,
     // Why a list could not be read in full (gather.mjs); the review requests and the Ready For
@@ -925,6 +958,7 @@ async function act(b) {
   if (action === "open-commit") return { message: await openCommit(staleAt(b.path).path, b.commit) };
   if (action === "claim" || action === "unclaim") return claimReview(action, String(b.pr || ""));
   if (action === "merge-pr") return mergeApprovedPr(String(b.pr || ""));
+  if (action === "ready-for-testing") return moveToTesting(String(b.card || ""));
   if (action === "set-board") { writeJsonFile(dataFile("board.json"), { board: String(b.board || "") }); remote = null; gather(true); return {}; }
   if (action === "split-off") return splitOff(String(b.card || ""), Number(b.place), b.front === true);
   if (action === "review-pr") return openReviewPr(String(b.pr || ""), b.front === true);
@@ -1054,7 +1088,7 @@ async function splitOff(card, n, front) {
 // PR in an Orca worktree with a new Claude in it, making the worktree on the PR's branch when there
 // is none, otherwise bringing it up to the PR's latest commit (orca-worktrees.mjs, openPrWorktree).
 // The review lists as rows.mjs's reviewLine and testLine take them.
-const prLists = () => ({ ...reviewLists(), backForReview: extras.backForReview });
+const prLists = () => ({ ...reviewLists(), backForReview: backLines() });
 // The line that a lookup found for `pr` and the card that it names: { line, card }. An error when
 // no line was found (the PR is not one for the developer to `what`), or when Orca is not answering.
 function prTarget(pr, line, what) {
@@ -1732,15 +1766,34 @@ async function claimReview(action, pr) {
 // and GitHub says can merge now, from its line under "Back with you for review". The line shows
 // it merged at once, and a full gather follows to read the card again.
 async function mergeApprovedPr(pr) {
-  const refusal = mergeRefusal(extras.backForReview, pr);
+  const refusal = mergeRefusal(backLines(), pr);
   if (refusal) throw new Error(refusal);
+  const line = backLines().find(f => f.pr === pr);
   try { await execFileP("gh", ["pr", "merge", pr, "--merge"], { windowsHide: true, timeout: 120_000 }); }
   catch (e) { throw new Error("GitHub did not merge it: " + String(e.stderr || e.message).trim().split("\n")[0]); }
   note(null, `merged ${pr}`);
-  extras = { ...extras, backForReview: extras.backForReview.map(f => f.pr === pr ? { ...f, merged: true, followUp: "merged", readyToMerge: false } : f) };
+  carried = [...carried.filter(c => c.line.pr !== pr), { line: { ...line, merged: true, followUp: "merged", readyToMerge: false }, at: Date.now() }];
   recompute();
   gather(true, true);
   return { message: "Merged" };
+}
+
+// Ready For Testing: moves a card whose last PR the developer merged, from its line under "Merged
+// by you", to Ready For Testing. The card's lines leave the list at once, and a full gather follows.
+async function moveToTesting(card) {
+  const refusal = readyForTestingRefusal(backLines(), card);
+  if (refusal) throw new Error(refusal);
+  // A line judged from one PR (a carried one) cannot know of the card's other PRs; GitHub can.
+  let open;
+  try { open = JSON.parse((await execFileP("gh", ["search", "prs", `${card} in:title`, "--owner", "BloomBooks", "--state", "open", "--json", "url"], { windowsHide: true })).stdout); }
+  catch (e) { throw new Error("could not ask GitHub whether the card has an open PR: " + String(e.stderr || e.message).trim().split("\n")[0]); }
+  if (open.length) throw new Error(`${card} still has an open PR (${open.map(p => p.url).join(", ")}), so it stays in Ready For Code Review`);
+  await setCardState(card, "Ready For Testing");
+  carried = carried.filter(c => c.line.id !== card);
+  if (extras.backForReview) extras = { ...extras, backForReview: extras.backForReview.filter(f => f.id !== card) };
+  recompute();
+  gather(true, true);
+  return { message: `Moved ${card} to Ready For Testing.` };
 }
 
 // ---- test builds -------------------------------------------------------------------------------
@@ -1754,7 +1807,7 @@ const testBuildOf = pr => viewOf(readJsonFile(statusFile(testBuildDir, pr), null
 // The status file of a worktree that is gone is deleted.
 let buildingNow = false;
 function testBuilds() {
-  const runnable = runnableLines(prLists()).map(f => f.pr).filter(canTest);
+  const runnable = runnableLines(prLists()).map(runTarget).filter(canTest);
   const saved = {};
   let names = [];
   try { names = fs.readdirSync(testBuildDir); } catch {}
@@ -1779,18 +1832,29 @@ async function setupCommand() {
   const repo = (await orca("repo", "show", "--repo", "id:" + (await orcaRepoId(TEST_REPO)))).repo;
   return String(repo?.hookSettings?.scripts?.setup || "").trim() || DEFAULT_SETUP;
 }
-// A PR's Bloom button. While the PR's test build runs, it shows the build's terminal tab in Orca.
-// Otherwise it brings the PR's worktree up to the PR's latest commit on GitHub, making the worktree
-// when there is none (orca-worktrees.mjs, ensurePrWorktree), and then runs the PR's build when that
-// is of the code that the worktree holds (runsBuild), or starts a build, which runs Bloom once it
-// succeeds. A new worktree skips Orca's
-// own run of the setup script, because the build runs that script itself, as it must again for each
-// later build. When GitHub or Orca cannot be asked about the PR, a build that is ready counts as it
-// stands. Whenever the worktree could not move up to the PR's latest commit, the answer's message
-// says why, and the page shows the message.
-async function runOrBuild(pr, front) {
-  const view = testBuildOf(pr);
+// A Bloom button, whose target is a PR or the branch that a merged PR went into (rows.mjs,
+// runTarget). While the target's test build runs, it shows the build's terminal tab in Orca.
+// Otherwise it brings the target's worktree up to its latest commit on GitHub, making the worktree
+// when there is none (prCheckout, branchCheckout), and then runs the build when that is of the code
+// that the worktree holds (runsBuild), or starts a build, which runs Bloom once it succeeds. A new
+// worktree skips Orca's own run of the setup script, because the build runs that script itself, as
+// it must again for each later build. Whenever the worktree could not move up to the latest commit,
+// the answer's message says why, and the page shows the message.
+async function runOrBuild(target, front) {
+  const view = testBuildOf(target);
   if (view?.state === "building") return showTestBuild(view, front);
+  const { wt, args, what } = parseBranch(target) ? await branchCheckout(target) : await prCheckout(target, view);
+  const exe = path.join(wt.path, BLOOM_EXE);
+  const now = view?.state === "ready" && norm(view.worktree) === norm(wt.path) ? await checkoutNow(wt.path).catch(() => ({})) : {};
+  if (!runsBuild(view, { ...now, built: fs.existsSync(exe) })) return startTestBuild(target, wt, args);
+  await startBloom(wt.path, args);
+  note(norm(wt.path), `ran the test build of ${target}`);
+  return { message: wt.fact ? `Started Bloom, though perhaps not on ${what} latest code. ` + wt.fact : "Started Bloom." };
+}
+// runOrBuild's worktree for a PR, and the arguments that Bloom runs with: { wt, args, what }, `what`
+// naming whose code the worktree holds. When GitHub or Orca cannot be asked about the PR, a build
+// that is ready counts as it stands.
+async function prCheckout(pr, view) {
   const { line, card } = prTarget(pr, testLine(prLists(), pr), "run");
   let wt;
   try { wt = await ensurePrWorktree({ pr, card, title: line.summary, setup: "skip" }); }
@@ -1798,27 +1862,31 @@ async function runOrBuild(pr, front) {
     if (view?.state !== "ready") throw e;
     wt = { path: view.worktree, created: false, updated: false, fact: `The PR's latest commit could not be read (${String(e.message).split("\n")[0]}).` };
   }
-  const exe = path.join(wt.path, BLOOM_EXE);
-  const now = view?.state === "ready" && norm(view.worktree) === norm(wt.path) ? await checkoutNow(wt.path).catch(() => ({})) : {};
   // The label in Bloom's arguments goes into Bloom's window title, which tells one PR's Bloom from another's.
-  const args = bloomArgs(pr, card, line.summary);
-  if (!runsBuild(view, { ...now, built: fs.existsSync(exe) })) return startTestBuild(pr, wt, args);
-  await startBloom(wt.path, args);
-  note(norm(wt.path), `ran the test build of ${pr}`);
-  return { message: wt.fact ? "Started Bloom, though perhaps not on the PR's latest code. " + wt.fact : "Started Bloom." };
+  return { wt, args: bloomArgs(pr, card, line.summary), what: "the PR's" };
+}
+// runOrBuild's worktree for the branch `target` (baseTarget) that a merged PR went into, such as
+// master (orca-worktrees.mjs, ensureBranchWorktree), at origin's latest commit, as prCheckout gives it.
+async function branchCheckout(target) {
+  const { repo, branch } = parseBranch(target);
+  prTarget(target, testLine(prLists(), target), "run");
+  const wt = await ensureBranchWorktree({ repo, branch, setup: "skip" });
+  const { head } = await checkoutNow(wt.path).catch(() => ({}));
+  return { wt, args: branchArgs(branch, head), what: branch + "'s" };
 }
 // The test-pr action: runOrBuild, one click per PR at a time, so that a second click on a PR (from
 // another window, say) cannot start a second build in the same worktree before the first has
 // written its status file.
 const testing = new Set();
 async function testPr(pr, front) {
-  if (!canTest(pr)) throw new Error("only a PR of BloomDesktop can be built for testing");
-  if (testing.has(pr)) throw new Error("an earlier click on this PR's Bloom button is still being handled");
+  if (!canTest(pr)) throw new Error("only a PR or branch of BloomDesktop can be built for testing");
+  if (testing.has(pr)) throw new Error("an earlier click on this Bloom button is still being handled");
   testing.add(pr);
   try { return await runOrBuild(pr, front); } finally { testing.delete(pr); }
 }
-// Starts a test build of a PR in its worktree `wt` (ensurePrWorktree's): runs test-build.mjs in a
-// new terminal tab of the worktree, which starts Bloom with the arguments `args` once it is built.
+// Starts a test build of a PR, or of a branch (baseTarget), in its worktree `wt` (ensurePrWorktree's
+// or ensureBranchWorktree's): runs test-build.mjs in a new terminal tab of the worktree, which
+// starts Bloom with the arguments `args` once it is built.
 async function startTestBuild(pr, wt, args) {
   const file = statusFile(testBuildDir, pr);
   writeJsonFile(file, { pr, worktree: wt.path, setup: await setupCommand(), run: args, state: "building", step: "starting", startedAt: Date.now() });
@@ -1834,8 +1902,10 @@ async function startTestBuild(pr, wt, args) {
     try { fs.rmSync(file); } catch {}
     throw new Error(`could not start the build in a terminal of ${wt.path}: ${e.message}`);
   }
-  const before = wt.created ? "Made a worktree for the PR." : wt.fact ? "The build is of the worktree as it stands, perhaps not the PR's latest code. " + wt.fact
-    : wt.updated ? "Pulled the PR's latest commits." : "The worktree already had the PR's latest commit.";
+  const branch = parseBranch(pr)?.branch;
+  const what = branch ? branch + "'s" : "the PR's";
+  const before = wt.created ? `Made a worktree for ${branch || "the PR"}.` : wt.fact ? `The build is of the worktree as it stands, perhaps not ${what} latest code. ` + wt.fact
+    : wt.updated ? `Pulled ${what} latest commits.` : `The worktree already had ${what} latest commit.`;
   note(norm(wt.path), `test build of ${pr} started (${before})`);
   readPsSoon();
   if (wt.created) gather(false);

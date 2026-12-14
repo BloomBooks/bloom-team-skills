@@ -263,11 +263,37 @@ merged". Its label comes from GitHub's `mergeStateStatus`: when that lets the PR
 (`readyToMerge`), the line has a Merge button, which posts `merge-pr`. The service merges only a PR
 that such a line offers (`mergeRefusal` in `server/rows.mjs`), with `gh pr merge --merge`.
 
+A card in Ready For Code Review whose last PR the developer merged, with no PR still open (the
+follow-up `merged`), is listed under "Merged by you" at the top of the PRs tab, not under "Back
+with you for review". Its line has the card and PR links, a Bloom button that runs the branch that
+the PR merged into (see below), and a flask button that posts `ready-for-testing` with the card.
+The service moves only a card that such a line offers (`readyForTestingRefusal` in
+`server/rows.mjs`) to Ready For Testing, which takes the card off the list.
+
+"Back with you for review" comes from the full gather, which finds the developer's reviews through
+GitHub's search, and that search can take minutes to learn of a review just submitted. So when a PR
+leaves "Yours to review" (`leftReviewRequests`), the service reads that PR alone from GitHub
+(`onePr` in `server/reviewed.mjs`) and, when the developer approved or merged it and its card is in
+Ready For Code Review, carries its line (`leftLine`) until a full gather shows it. The Merge button
+carries the merged line the same way. `withCarried` in `server/rows.mjs` adds the carried lines to
+the list, and `keptCarried` drops each one once a full gather shows its PR, its card leaves Ready
+For Code Review, or a full gather began more than five minutes after it was carried. So a PR that
+the developer approves and merges on GitHub moves within a minute from "Yours to review" to
+"Merged by you", without a gap.
+
 A reviewer can also run a PR. The service lists, in the state's `testBuilds`, each BloomDesktop PR
-that a line under "Yours to review" offers, or a line under "Back with you for review" whose PR is
-still open (`runnableLines` and `shownBuilds` in `server/rows.mjs`), and the page draws a Bloom
-button on those lines. A build that is still running keeps its button; a finished build of a PR that
-no line offers any more (a merged one, say) does not. A PR under "Review up for grabs" gets
+that a line under "Yours to review" or "Back with you for review" offers (`runnableLines` and
+`shownBuilds` in `server/rows.mjs`), and the page draws a Bloom button on those lines. A line whose
+PR has merged runs the branch that the PR merged into instead, usually master (`runTarget`): its
+button is labelled with the branch, and its build target is the branch's URL on GitHub
+(`baseTarget` in `../../orca-worktrees.mjs`), such as
+`https://github.com/BloomBooks/BloomDesktop/tree/master`. The branch is built in an Orca worktree
+that the dashboard keeps for it, `test-build-master` (`ensureBranchWorktree`), made with no agent
+in it when Orca has none. Each click fetches the branch and moves that worktree to its latest
+commit (`updateToBranch`), keeping uncommitted changes that the move does not touch; a worktree with
+commits of its own, or with changes that the move would overwrite, stays where it is, and the
+click's message says why. A build that is still running keeps its button; a finished build of a
+target that no line offers any more (a PR that merged, say) does not. A PR under "Review up for grabs" gets
 the button once the developer claims it, because the claim moves its line to "Yours to review". The
 Bloom button posts `test-pr`, and the service decides what the click does (`testPr` in
 `server/service.mjs`). While the PR's test build runs, it shows the build's terminal tab with

@@ -232,6 +232,22 @@ export function parsePr(url) {
   return m ? { repo: m[1].toLowerCase(), number: m[2] } : null;
 }
 
+/**
+ * The branch `base` that the PR `pr` (its GitHub URL) merges into, as the target of a test build
+ * (orca-bloom-dashboard-plugin/server/test-build.mjs): the branch's URL on GitHub, such as
+ * https://github.com/BloomBooks/BloomDesktop/tree/master. Null when `pr` is no PR's URL or `base` is
+ * no branch name that git and Orca can take bare.
+ */
+export function baseTarget(pr, base) {
+  const m = String(pr || "").match(/^(https:\/\/github\.com\/[\w.-]+\/[\w.-]+)\/pull\/\d+$/);
+  return m && /^[\w.\/-]+$/.test(base || "") ? `${m[1]}/tree/${base}` : null;
+}
+/** The repo ("owner/name", lower case) and branch of a target that baseTarget gives, or null. */
+export function parseBranch(url) {
+  const m = String(url || "").match(/^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/tree\/([\w.\/-]+)$/);
+  return m ? { repo: m[1].toLowerCase(), branch: m[2] } : null;
+}
+
 // Orca's id for the repo it knows as github:<repo>, or an error naming the repo.
 export async function orcaRepoId(repo) {
   const repoId = (await orca("worktree", "list")).worktrees.find(w => w.projectId === "github:" + repo)?.repoId;
@@ -408,6 +424,53 @@ export async function ensurePrWorktree({ pr, card = null, title = "", setup }) {
   const { updated, fact } = await updateToPr(existing.path, head);
   log(`${pr} is in ${existing.path}${updated ? ", updated to the PR's latest commit" : ""}${fact ? "; " + fact : ""}`);
   return { path: existing.path, created: false, updated, fact };
+}
+
+// The name of the Orca worktree, and of its branch, that the test builds of `branch` use, such as
+// "test-build-master". The dashboard owns that worktree: nobody works in it.
+export const branchWorktreeName = branch => "test-build-" + branch.replace(/\//g, "-");
+
+// Makes sure that Orca has a worktree of `repo` ("owner/name") at origin's latest commit of
+// `branch`, for test builds of that branch (one that PRs merge into, such as master). When Orca has
+// none, it makes one on a branch of its own (branchWorktreeName) from origin's `branch`, with no
+// agent in it; `setup` is as for createWorktree. Otherwise it fetches `branch` and moves the
+// worktree's branch to origin's (updateToBranch). Returns { path, created, updated, fact }, `fact`
+// being updateToBranch's reason when a worktree that exists was left as it was, otherwise null.
+export async function ensureBranchWorktree({ repo, branch, setup }) {
+  const name = branchWorktreeName(branch);
+  const existing = prWorktree((await orca("worktree", "list")).worktrees, repo, name);
+  if (existing) {
+    const { updated, fact } = await updateToBranch(existing.path, branch);
+    log(`${branch} is in ${existing.path}${updated ? ", updated to its latest commit" : ""}${fact ? "; " + fact : ""}`);
+    return { path: existing.path, created: false, updated, fact };
+  }
+  const repoId = await orcaRepoId(repo);
+  const repoPath = (await orca("repo", "list")).repos.find(r => r.id === repoId)?.path;
+  await execFileP("git", ["-C", repoPath, "fetch", "origin", branch], { windowsHide: true });
+  const before = new Set((await orca("worktree", "list")).worktrees.map(w => norm(w.path)));
+  const r = await orca("worktree", "create", "--repo", "id:" + repoId, "--no-parent", ...(setup ? ["--setup", setup] : []), "--name", name, "--base-branch", "origin/" + branch);
+  const wt = r.worktree?.path || (await orca("worktree", "list")).worktrees.find(w => w.repoId === repoId && !before.has(norm(w.path)))?.path;
+  if (!wt) throw new Error(`Orca made a worktree for ${branch} but did not say where`);
+  log("created " + wt + " on origin/" + branch + " for test builds");
+  return { path: wt, created: true, updated: false, fact: null };
+}
+
+// Moves the checkout `wt`, made by ensureBranchWorktree, to origin's latest commit of `branch`,
+// keeping any uncommitted change that the move does not touch. A checkout with commits that origin's
+// branch lacks stays as it is, so that no work is lost, and so does one whose uncommitted changes
+// the move would overwrite. Returns { updated, fact } as updateToPr does.
+export async function updateToBranch(wt, branch) {
+  const theirs = "origin/" + branch;
+  await git(wt, "fetch", "origin", branch);
+  const [own, lacks] = await Promise.all([
+    git(wt, "rev-list", "--count", `${theirs}..HEAD`).then(n => n !== "0"),
+    git(wt, "rev-list", "--count", `HEAD..${theirs}`).then(n => n !== "0"),
+  ]);
+  if (!lacks) return { updated: false, fact: null };
+  if (own) return { updated: false, fact: `This worktree has commits that ${theirs} does not, so it was left as it is, not moved to ${branch}'s latest commit.` };
+  try { await git(wt, "reset", "--keep", theirs); }
+  catch (e) { return { updated: false, fact: `This worktree was not moved to ${branch}'s latest commit: git refused (${String(e.stderr || e.message).trim().split("\n")[0]}).` }; }
+  return { updated: true, fact: null };
 }
 
 // Opens a PR in an Orca worktree with a new Claude in it: ensurePrWorktree, then another Claude in

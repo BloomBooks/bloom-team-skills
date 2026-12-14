@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { allowAction, cardRows, codeSince, computeRow, groupOf, originalBranch, originalPrNote, prRowTitle, parseSequencePlan, reviewLine, testLine, shownBuilds, mergeRefusal, withClaims, claimShown, leftReviewRequests, prSets, sequenceOf, sequencePosition, sequenceViews, splitOffBrief, splitOffCheck, splittingWorktree, stateOf, wantsRow, readyForWork, workUpForGrabs } from "./rows.mjs";
+import { allowAction, cardRows, codeSince, computeRow, groupOf, originalBranch, originalPrNote, prRowTitle, parseSequencePlan, reviewLine, testLine, runTarget, shownBuilds, mergeRefusal, readyForTestingRefusal, withCarried, keptCarried, CARRY_MS, withClaims, claimShown, leftReviewRequests, prSets, sequenceOf, sequencePosition, sequenceViews, splitOffBrief, splitOffCheck, splittingWorktree, stateOf, wantsRow, readyForWork, workUpForGrabs } from "./rows.mjs";
 
 const card = { id: "BL-1", url: "u", summary: "A card", state: "In Progress", approvedPlan: false, updated: "2026-11-01" };
 const pr = { url: "https://github.com/BloomBooks/BloomDesktop/pull/9", isDraft: true, mergeable: "MERGEABLE", checks: "SUCCESS", changedFiles: 3, additions: 10, deletions: 2, report: "https://bloombooks.github.io/dev-process-artifacts/r.html", reportDecisions: 0 };
@@ -553,19 +553,61 @@ test("reviewLine: a PR that a review list offers, and only a Back line whose nex
   assert.equal(reviewLine({ reviewRequests: null, upForGrabs: null, backForReview: null }, pr(1)), null, "lists not read yet");
 });
 
-test("testLine: any PR under Yours to review, and every Back line whose PR is still open", () => {
+test("testLine: any PR under Yours to review, every Back line whose PR is still open, and the branch that a merged one went into", () => {
   const pr = n => "https://github.com/BloomBooks/BloomDesktop/pull/" + n;
   const lists = {
     reviewRequests: [{ id: "BloomBooks/BloomDesktop#1", pr: pr(1) }],
     upForGrabs: [{ id: "BL-2", pr: pr(2) }],
     backForReview: [{ id: "BL-3", pr: pr(3), followUp: "responded" }, { id: "BL-4", pr: pr(4), followUp: "approved" },
-      { id: "BL-5", pr: pr(5), followUp: "forgot" }, { id: "BL-6", pr: pr(6), followUp: "merged", merged: true }],
+      { id: "BL-5", pr: pr(5), followUp: "forgot" }, { id: "BL-6", pr: pr(6), followUp: "merged", merged: true, base: "master" },
+      { id: "BL-8", pr: pr(8), followUp: "merged", merged: true, base: "" }],
   };
   assert.deepEqual([1, 3, 4, 5].map(n => testLine(lists, pr(n))?.pr), [1, 3, 4, 5].map(pr));
   assert.equal(testLine(lists, pr(2)), null, "up for grabs until claimed");
-  assert.equal(testLine(lists, pr(6)), null, "already merged");
+  assert.equal(testLine(lists, pr(6)), null, "already merged: the PR's own branch is not run");
+  assert.equal(testLine(lists, "https://github.com/BloomBooks/BloomDesktop/tree/master")?.id, "BL-6", "a merged PR runs the branch it went into");
+  assert.equal(testLine(lists, pr(8)), null, "a merged PR whose branch is not known runs nothing");
   assert.equal(testLine(lists, pr(7)), null, "not listed");
   assert.equal(testLine(lists, ""), null);
+  assert.equal(testLine(lists, null), null);
+});
+
+test("runTarget: an open PR runs itself, a merged one the branch it went into, or nothing without a base", () => {
+  const url = "https://github.com/BloomBooks/BloomDesktop/pull/9031";
+  assert.equal(runTarget({ pr: url, merged: false, base: "master" }), url);
+  assert.equal(runTarget({ pr: url, merged: true, base: "master" }), "https://github.com/BloomBooks/BloomDesktop/tree/master");
+  assert.equal(runTarget({ pr: url, merged: true, base: "Version6.5" }), "https://github.com/BloomBooks/BloomDesktop/tree/Version6.5");
+  assert.equal(runTarget({ pr: url, merged: true }), null);
+});
+
+test("readyForTestingRefusal: the flask moves only a card whose line says you merged its last PR", () => {
+  const back = [{ id: "BL-1", followUp: "merged" }, { id: "BL-2", followUp: "approved" }];
+  assert.equal(readyForTestingRefusal(back, "BL-1"), "");
+  assert.match(readyForTestingRefusal(back, "BL-2"), /BL-2 as one whose last PR you merged/);
+  assert.match(readyForTestingRefusal(back, "BL-3"), /BL-3/);
+  assert.match(readyForTestingRefusal(null, "BL-1"), /press Refresh/);
+});
+
+test("withCarried: a carried line replaces its PR's gathered line, or comes first when the gather has none", () => {
+  const pr = n => "https://github.com/BloomBooks/BloomDesktop/pull/" + n;
+  const gathered = [{ id: "BL-1", pr: pr(1), followUp: "approved" }, { id: "BL-2", pr: pr(2), followUp: "new" }];
+  assert.equal(withCarried(gathered, []), gathered);
+  assert.equal(withCarried(null, []), null, "not read yet, and nothing carried");
+  const merged = { id: "BL-1", pr: pr(1), followUp: "merged" }, left = { id: "BL-3", pr: pr(3), followUp: "merged" };
+  assert.deepEqual(withCarried(gathered, [{ line: merged }, { line: left }]).map(f => [f.id, f.followUp]), [["BL-1", "merged"], ["BL-3", "merged"], ["BL-2", "new"]]);
+  assert.deepEqual(withCarried(null, [{ line: left }]), [left]);
+});
+
+test("keptCarried: a carried line stays until the gather shows its PR, its card leaves Ready For Code Review, or GitHub's search has had time", () => {
+  const pr = n => "https://github.com/BloomBooks/BloomDesktop/pull/" + n;
+  const at = 1_000_000;
+  const c = (n, more = {}) => ({ line: { id: "BL-" + n, pr: pr(n), followUp: "merged" }, at, ...more });
+  const carried = [c(1), c(2), c(3), c(4)];
+  const kept = keptCarried(carried, [{ pr: pr(1) }], at + 60_000, [{ id: "BL-2", state: "Ready For Testing" }, { id: "BL-3", state: "Ready For Code Review" }]);
+  assert.deepEqual(kept.map(k => k.line.id), ["BL-3", "BL-4"], "BL-1 is gathered, BL-2 moved on, BL-4's card is not on the board");
+  assert.deepEqual(keptCarried(carried, null, at - 1000).map(k => k.line.id), ["BL-1", "BL-2", "BL-3", "BL-4"], "a gather that began before the carry, and read no list");
+  assert.deepEqual(keptCarried(carried, [], at + CARRY_MS + 1), [], "a gather that began long after had time to find them");
+  assert.deepEqual(keptCarried([c(5)], [{ id: "BL-5", pr: pr(55), followUp: "new" }], at).map(k => k.line.id), [], "the gather judged the card from all its PRs: another one is open");
 });
 
 test("shownBuilds: a runnable PR's build or none, a running build always, a finished build of a PR no longer runnable never", () => {

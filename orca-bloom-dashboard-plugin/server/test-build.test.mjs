@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
-import { canTest, statusFile, bloomLabel, bloomArgs, buildView, runsBuild, runBuild, START_MS } from "./test-build.mjs";
+import { canTest, statusFile, bloomLabel, bloomArgs, branchArgs, buildView, runsBuild, runBuild, START_MS } from "./test-build.mjs";
 
 const PR = "https://github.com/BloomBooks/BloomDesktop/pull/8123";
 
@@ -153,4 +153,15 @@ test("a build is refused while the worktree's Release build of Bloom runs", asyn
   assert.deepEqual(ran, []);
   assert.equal(result.state, "failed");
   assert.match(result.reason, /close it/);
+});
+
+test("a branch that a merged PR went into can be built too, with a status file and a label of its own", () => {
+  const master = "https://github.com/BloomBooks/BloomDesktop/tree/master";
+  assert.equal(canTest(master), true);
+  assert.equal(canTest("https://github.com/BloomBooks/bloom-player/tree/master"), false);
+  assert.equal(statusFile("d", master), path.join("d", "bloombooks-bloomdesktop-branch-master.json"));
+  assert.equal(statusFile("d", "https://github.com/BloomBooks/BloomDesktop/tree/release/6.5"), path.join("d", "bloombooks-bloomdesktop-branch-release-6.5.json"));
+  assert.notEqual(statusFile("d", master), statusFile("d", "https://github.com/BloomBooks/BloomDesktop/pull/1"));
+  assert.throws(() => statusFile("d", "https://github.com/BloomBooks/BloomDesktop"), /not a GitHub PR or branch/);
+  assert.deepEqual(branchArgs("master", "1a2b3c4d5e6f"), ["--label", "master at 1a2b3c4", "--automation"]);
 });

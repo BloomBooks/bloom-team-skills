@@ -19,6 +19,7 @@
 //   review             preflight is valid and the developer has files left to review
 //   handoff-ready      nothing is left before request-peer-review
 import { HAND_OFF, isOpen } from "./runs.mjs";
+import { baseTarget } from "../../orca-worktrees.mjs";
 
 export const IN_REVIEW = "Ready For Code Review";
 export const ROW_STATES = ["In Progress", "Has Comments"];
@@ -588,26 +589,32 @@ export function reviewLine(lists, pr) {
     ?? null;
 }
 /**
+ * What a line's Bloom button builds and runs: the PR, or, once the PR has merged, the branch that
+ * it merged into (baseTarget in orca-worktrees.mjs), so that a reviewer tests the code as it is now
+ * on master. Null when the line gives no branch for a merged PR.
+ */
+export const runTarget = f => f.merged ? baseTarget(f.pr, f.base) : f.pr;
+/**
  * The lines whose PR the developer can run (the Bloom button): every line under "Yours to review",
- * and every line under "Back with you for review" whose PR is still open, whatever its next step,
- * since a reviewer may want to run a PR they approved or are waiting on. A PR under "Review up for
- * grabs" gets the button once the developer claims it, which moves it to "Yours to review".
+ * and every line under "Back with you for review", whatever its next step, since a reviewer may
+ * want to run a PR they approved or are waiting on, or test what they merged. A PR under "Review up
+ * for grabs" gets the button once the developer claims it, which moves it to "Yours to review".
  *   lists  as for reviewLine
  */
 export function runnableLines(lists) {
-  return [...(lists.reviewRequests || []), ...(lists.backForReview || []).filter(f => !f.merged)];
+  return [...(lists.reviewRequests || []), ...(lists.backForReview || []).filter(runTarget)];
 }
-/** The line of runnableLines whose PR is `pr`, or null. */
-export function testLine(lists, pr) {
-  return runnableLines(lists).find(f => f.pr === pr) ?? null;
+/** The line of runnableLines whose runTarget is `target` (a PR's URL, or a branch's), or null. */
+export function testLine(lists, target) {
+  return target ? runnableLines(lists).find(f => runTarget(f) === target) ?? null : null;
 }
 /**
- * What the page shows of test builds: PR -> the build's view for each PR in `runnable` that has a
- * build, { state: "none" } for the rest of `runnable`, and the view of a build that is still
- * running whatever its PR, so that its button can show the build's output. A finished build of a
- * PR that the developer can no longer run (merged, say) is left out, since its button's click
- * would be refused.
- *   runnable  the PRs of runnableLines that can be built
+ * What the page shows of test builds: target -> the build's view for each target in `runnable`
+ * that has a build, { state: "none" } for the rest of `runnable`, and the view of a build that is
+ * still running whatever its target, so that its button can show the build's output. A finished
+ * build of a target that the developer can no longer run (a PR that merged, say) is left out, since
+ * its button's click would be refused.
+ *   runnable  the runTargets of runnableLines that can be built
  *   saved     { pr: view }, each build's status as test-build.mjs's buildView gives it
  */
 export function shownBuilds(runnable, saved) {
@@ -627,6 +634,44 @@ export function mergeRefusal(backForReview, pr) {
   if (!line) return `the dashboard does not list ${pr || "that PR"} as one you approved; press Refresh`;
   if (!line.readyToMerge) return `GitHub does not say ${pr} can merge now (${line.mergeState || "no merge state"}); press Refresh`;
   return "";
+}
+
+/**
+ * Why the Ready For Testing button may not move `card` to Ready For Testing, or "" when it may: the
+ * card must have a line under "Back with you for review" that says the developer merged its last PR
+ * (followUp "merged").
+ *   backForReview  that list's lines, or null when it has not been read
+ */
+export function readyForTestingRefusal(backForReview, card) {
+  return (backForReview || []).some(f => f.id === card && f.followUp === "merged") ? ""
+    : `the dashboard does not list ${card || "that card"} as one whose last PR you merged; press Refresh`;
+}
+
+/**
+ * "Back with you for review" with the lines that the service carries (`carried`, [{ line }]) for PRs
+ * that it learned of before the full gather that reads the list could: one that left "Yours to
+ * review" (reviewed.mjs, leftLine), or one that the Merge button merged. A carried line takes the
+ * place of the gathered line of its PR, or goes first when the gather has none.
+ *   backForReview  the gathered lines, or null when they have not been read
+ */
+export function withCarried(backForReview, carried) {
+  if (!carried.length) return backForReview;
+  const mine = new Set(carried.map(c => c.line.pr));
+  return [...carried.map(c => c.line), ...(backForReview || []).filter(f => !mine.has(f.pr))];
+}
+/**
+ * The carried lines (`carried`, [{ line, at }], `at` being when the service learned of the PR) that
+ * still have a place after a full gather that began at `began` gathered the lines `gathered`: a
+ * line goes when the gather has a line for its PR or its card (the gather judges all of a card's
+ * PRs, where a carried line judged one), when the card's State (`cards`, the gathered cards
+ * [{ id, state }]) shows that it left Ready For Code Review, or when the gather began more than
+ * CARRY_MS after the line was carried, since by then GitHub's search knew of the PR.
+ */
+export const CARRY_MS = 5 * 60_000;
+export function keptCarried(carried, gathered, began, cards = []) {
+  const shown = new Set((gathered || []).flatMap(f => [f.pr, f.id]));
+  return carried.filter(c => !shown.has(c.line.pr) && !shown.has(c.line.id) && began - c.at <= CARRY_MS
+    && (cards.find(k => k.id === c.line.id)?.state ?? IN_REVIEW) === IN_REVIEW);
 }
 
 /**

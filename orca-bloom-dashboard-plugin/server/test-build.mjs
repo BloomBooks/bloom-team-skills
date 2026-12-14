@@ -1,5 +1,5 @@
-// A reviewer's test build of a BloomDesktop PR: the repo's setup script, then a Release build of
-// Bloom, in the PR's Orca worktree. The service starts this file as a script in a terminal tab of
+// A reviewer's test build of a BloomDesktop PR, or of the branch that a merged PR went into: the
+// repo's setup script, then a Release build of Bloom, in the PR's (or the branch's) Orca worktree. The service starts this file as a script in a terminal tab of
 // that worktree (service.mjs, startTestBuild), so the tab shows the output and the build goes on
 // when the service restarts. The script keeps what it has reached in a status file, which the
 // service reads to draw the PR's Bloom button (buildView).
@@ -10,12 +10,13 @@
 // reason, commit, changes, pid, tab, startedAt, endedAt }. The service writes pr, worktree, setup
 // (the setup command), run (the arguments that Bloom starts with once it is built, bloomArgs), state "building", step "starting" and startedAt before it starts
 // the script. `commit` and `changes` are the worktree's checkoutNow (git.mjs) when the build
-// began, and `tab` is the Orca handle of the script's terminal.
+// began, and `tab` is the Orca handle of the script's terminal. `pr` is the build's target, a PR's URL
+// or a branch's (baseTarget).
 import fs from "node:fs";
 import path from "node:path";
 import { spawn, execFileSync } from "node:child_process";
 import { isMain } from "../../is-main.mjs";
-import { parsePr } from "../../orca-worktrees.mjs";
+import { parsePr, parseBranch } from "../../orca-worktrees.mjs";
 import { checkoutNow, unchanged } from "./git.mjs";
 import { writeJsonFile } from "./env.mjs";
 
@@ -30,14 +31,15 @@ export const TAB_TITLE = "Test build";
 // A build whose script has not started within this long of being asked for has failed.
 export const START_MS = 2 * 60_000;
 
-/** Whether a PR (its GitHub URL) can have a test build: a PR of TEST_REPO. */
-export const canTest = pr => parsePr(pr)?.repo === TEST_REPO;
+/** Whether a target (a PR's GitHub URL, or a branch's from baseTarget) can have a test build: one of TEST_REPO. */
+export const canTest = target => (parsePr(target) || parseBranch(target))?.repo === TEST_REPO;
 
-/** The status file of a PR's test build in the folder `dir`. */
-export function statusFile(dir, pr) {
-  const p = parsePr(pr);
-  if (!p) throw new Error("not a GitHub PR: " + pr);
-  return path.join(dir, `${p.repo.replace("/", "-")}-${p.number}.json`);
+/** The status file of a target's test build (a PR, or a branch from baseTarget) in the folder `dir`. */
+export function statusFile(dir, target) {
+  const p = parsePr(target), b = parseBranch(target);
+  if (!p && !b) throw new Error("not a GitHub PR or branch: " + target);
+  return p ? path.join(dir, `${p.repo.replace("/", "-")}-${p.number}.json`)
+    : path.join(dir, `${b.repo.replace("/", "-")}-branch-${b.branch.replace(/\//g, "-")}.json`);
 }
 
 /**
@@ -53,6 +55,13 @@ export const bloomLabel = (pr, card, summary) => {
   if (card && text.startsWith(card)) text = text.slice(card.length).replace(/^[\s:–-]+/, "");
   return text ? `${label}: ${text}` : label;
 };
+/**
+ * What Bloom's window title says after "Bloom" when the test build of a branch runs (branchArgs):
+ * the branch and its commit, as in "master at 1a2b3c4".
+ */
+export const branchLabel = (branch, commit) => `${branch} at ${String(commit || "").slice(0, 7)}`;
+/** The arguments that a branch's test build of Bloom runs with, as bloomArgs gives them for a PR's. */
+export const branchArgs = (branch, commit) => ["--label", branchLabel(branch, commit), "--automation"];
 
 /**
  * The arguments that a PR's test build of Bloom runs with: its --label (bloomLabel), and
@@ -123,7 +132,7 @@ export async function runBuild(status, { run, write, bloomRunning, checkout, bui
   const done = { state: "ready", step: "", reason: "", endedAt: now() };
   write(done);
   // The worktree can change during a build of several minutes; then the build is not of its code.
-  if (!unchanged({ head, changes }, await checkout())) return { ...done, notStarted: "the worktree's code changed during the build, so Bloom was not started; the PR's Bloom button will build it again" };
+  if (!unchanged({ head, changes }, await checkout())) return { ...done, notStarted: "the worktree's code changed during the build, so Bloom was not started; its Bloom button will build it again" };
   try { await launch(status.run); return done; }
   catch (e) { return { ...done, launchError: e.message }; }
 }
@@ -153,7 +162,7 @@ if (isMain(import.meta.url)) {
     built: () => fs.existsSync(exe),
     launch: args => startBloom(wt, args),
   });
-  const runs = `The PR's Bloom button on the dashboard runs ${exe}`;
+  const runs = `The Bloom button on the dashboard runs ${exe}`;
   say(result.state !== "ready" ? `FAILED at ${result.step}: ${result.reason}`
     : result.notStarted ? `Bloom is built, but ${result.notStarted}.`
     : result.launchError ? `Bloom is built, but ${result.launchError}. ${runs}` : `Bloom is built and started. ${runs}`);

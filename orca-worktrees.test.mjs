@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { agentState, parsePr, pickAgentTerminal, prWorktree, quote, titleWords, updateToPr } from "./orca-worktrees.mjs";
+import { agentState, baseTarget, branchWorktreeName, parseBranch, parsePr, pickAgentTerminal, prWorktree, quote, titleWords, updateToBranch, updateToPr } from "./orca-worktrees.mjs";
 
 const term = (tabId, leafId, handle) => ({ tabId, leafId, handle });
 const agent = (paneKey, state) => ({ paneKey, state });
@@ -243,4 +243,46 @@ test("updateToPr: after a force-push, changed tracked files keep the worktree wh
   assert.equal(updated, false);
   assert.match(fact, /uncommitted changes/);
   assert.equal(r.head(), before);
+}));
+
+test("baseTarget and parseBranch: the branch that a PR merges into, as a build target, and back", () => {
+  const pr = "https://github.com/BloomBooks/BloomDesktop/pull/9031";
+  assert.equal(baseTarget(pr, "master"), "https://github.com/BloomBooks/BloomDesktop/tree/master");
+  assert.deepEqual(parseBranch(baseTarget(pr, "Version6.5")), { repo: "bloombooks/bloomdesktop", branch: "Version6.5" });
+  assert.equal(baseTarget(pr, ""), null);
+  assert.equal(baseTarget(pr, "a b"), null, "a branch name that git could misread");
+  assert.equal(baseTarget("https://github.com/BloomBooks/BloomDesktop", "master"), null);
+  assert.equal(parseBranch(pr), null);
+  assert.equal(branchWorktreeName("master"), "test-build-master");
+  assert.equal(branchWorktreeName("release/6.5"), "test-build-release-6.5");
+});
+
+test("updateToBranch: a worktree at the branch's latest commit stays; one behind it moves up", inPrRepos(async r => {
+  assert.deepEqual(await updateToBranch(r.wt, "fix"), { updated: false, fact: null });
+  r.push("2");
+  assert.deepEqual(await updateToBranch(r.wt, "fix"), { updated: true, fact: null });
+  assert.equal(r.head(), r.theirs());
+}));
+
+test("updateToBranch: uncommitted changes that the move does not touch are kept", inPrRepos(async r => {
+  fs.writeFileSync(path.join(r.wt, "g.txt"), "untracked");
+  r.git(r.wt, "add", "g.txt");
+  r.push("2");
+  assert.deepEqual(await updateToBranch(r.wt, "fix"), { updated: true, fact: null });
+  assert.equal(fs.readFileSync(path.join(r.wt, "g.txt"), "utf8"), "untracked");
+}));
+
+test("updateToBranch: changes that the move would overwrite, or commits of the worktree's own, keep it where it is, and say so", inPrRepos(async r => {
+  r.push("2");
+  const before = r.head();
+  fs.writeFileSync(path.join(r.wt, "f.txt"), "edited");
+  const changed = await updateToBranch(r.wt, "fix");
+  assert.equal(changed.updated, false);
+  assert.match(changed.fact, /not moved to fix's latest commit: git refused/);
+  assert.equal(r.head(), before);
+  r.git(r.wt, "checkout", "--", "f.txt");
+  r.commitLocal("mine");
+  const own = await updateToBranch(r.wt, "fix");
+  assert.equal(own.updated, false);
+  assert.match(own.fact, /commits that origin\/fix does not/);
 }));
