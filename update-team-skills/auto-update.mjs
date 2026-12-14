@@ -51,12 +51,18 @@ const claudeMdFile = path.join(claudeDir, "CLAUDE.md");
 
 const today = () => new Date().toISOString().slice(0, 10);
 
+// A day whose merge of main conflicted counts as updated only while the clone is still at the
+// commit where it conflicted: once the developer checks out main or merges by hand, the next
+// session updates again.
 function updatedToday() {
+    let stamp;
     try {
-        return JSON.parse(fs.readFileSync(stampFile, "utf8")).day === today();
+        stamp = JSON.parse(fs.readFileSync(stampFile, "utf8"));
     } catch {
         return false;
     }
+    if (stamp.day !== today()) return false;
+    return !stamp.problem || stamp.head === git("rev-parse", "HEAD").out;
 }
 
 function log(line) {

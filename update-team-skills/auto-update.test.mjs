@@ -38,7 +38,7 @@ function cloneBehindMain({ conflicting }) {
   git(clone, "checkout", "main");
   fs.writeFileSync(path.join(clone, "a.txt"), "main\n");
   git(clone, "commit", "-am", "main");
-  git(clone, "push", "-q", "origin", "main");
+  git(clone, "push", "-q", "-u", "origin", "main");
   git(clone, "checkout", "topic");
   return { root, clone, home };
 }
@@ -54,7 +54,7 @@ function runNow({ clone, home }) {
 
 test("a merge of main that would conflict is never started, and the day is recorded with the conflict and the commit where it happened", t => {
   const c = cloneBehindMain({ conflicting: true });
-  t.after(() => fs.rmSync(c.root, { recursive: true, force: true }));
+  t.after(() => fs.rmSync(c.root, { recursive: true, force: true, maxRetries: 5 }));
   const head = git(c.clone, "rev-parse", "HEAD");
   const stamp = runNow(c);
   assert.equal(stamp.day, new Date().toISOString().slice(0, 10));
@@ -66,9 +66,30 @@ test("a merge of main that would conflict is never started, and the day is recor
   assert.equal(fs.existsSync(path.join(c.clone, ".git", "ORIG_HEAD")), false);
 });
 
+test("after a conflict, a session on main the same day still pulls", async t => {
+  const c = cloneBehindMain({ conflicting: true });
+  t.after(() => fs.rmSync(c.root, { recursive: true, force: true, maxRetries: 5 }));
+  runNow(c);
+  git(c.clone, "checkout", "-q", "main");
+  git(c.clone, "reset", "-q", "--hard", "HEAD~1");
+  const before = git(c.clone, "rev-parse", "HEAD");
+  // The SessionStart hook: with no argument, it starts a detached --now when the day needs one.
+  const r = spawnSync(process.execPath, [path.join(c.clone, "update-team-skills", "auto-update.mjs")], {
+    encoding: "utf8",
+    env: { ...process.env, ...identity, HOME: c.home, USERPROFILE: c.home },
+  });
+  assert.equal(r.status, 0, r.stderr);
+  // The detached run writes the stamp last; wait for it so that the folder can be removed after.
+  const stampFile = path.join(c.home, ".claude", "bloom-team-skills-update.json");
+  const pulled = () => !JSON.parse(fs.readFileSync(stampFile, "utf8")).problem;
+  for (let i = 0; i < 150 && !pulled(); i++) await new Promise(r => setTimeout(r, 200));
+  assert.notEqual(git(c.clone, "rev-parse", "HEAD"), before);
+  assert.equal(git(c.clone, "rev-parse", "HEAD"), git(c.clone, "rev-parse", "origin/main"));
+});
+
 test("a merge of main that goes through records the day with no problem", t => {
   const c = cloneBehindMain({ conflicting: false });
-  t.after(() => fs.rmSync(c.root, { recursive: true, force: true }));
+  t.after(() => fs.rmSync(c.root, { recursive: true, force: true, maxRetries: 5 }));
   const stamp = runNow(c);
   assert.deepEqual(stamp, { day: new Date().toISOString().slice(0, 10) });
   assert.equal(fs.readFileSync(path.join(c.clone, "a.txt"), "utf8").replace(/\r/g, ""), "main\n");
