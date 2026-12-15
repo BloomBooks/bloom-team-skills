@@ -8,7 +8,7 @@ const ME = "johnthomson";
 // A prFacts record with the given differences: an open PR by hatton that nobody has commented on.
 const pr = (number, more = {}) => ({
   url: "https://github.com/BloomBooks/BloomDesktop/pull/" + number, number, cards: ["BL-1"], author: "hatton",
-  draft: false, merged: false, closed: false, mergedAt: "", mergedBy: "", requested: [], mine: [], authorAt: "", ...more,
+  draft: false, merged: false, closed: false, mergedAt: "", mergedBy: "", requested: [], mine: [], took: [], authorAt: "", ...more,
 });
 const merged = (number, by, at, more = {}) => pr(number, { merged: true, closed: true, mergedBy: by, mergedAt: at, ...more });
 const verdicts = prs => cardFollowUps(prs, ME).map(f => `${f.pr.number} ${f.followUp}`);
@@ -202,18 +202,38 @@ test("prFacts: people leaves out the PR's author, bots and an agent's posts", ()
 // "Review up for grabs": the inverse of "Back with you for review".
 const grabs = (prs, assignees = []) => grabbable(prs, assignees, ME, {}).map(p => p.number);
 
-test("grabbable: an open PR nobody has commented on is up for grabs; once anyone has, it is not", () => {
+test("grabbable: a PR is up for grabs until someone takes on its review; a comment alone only notes who commented", () => {
   assert.deepEqual(grabs([pr(1, { people: {} })]), [1]);
-  assert.deepEqual(grabs([pr(1, { people: said("stephenmcconnel") })]), []);
+  assert.deepEqual(grabs([pr(1, { people: said("stephenmcconnel"), took: ["stephenmcconnel"] })]), []);
+  // BL-17278: andrew-polk asked a question on PR 9097 without claiming it.
+  const [line] = grabbable([pr(1, { people: said("andrew-polk") })], [], ME, {});
+  assert.deepEqual(line.commenters, ["andrew-polk"]);
+  assert.deepEqual(grabs([pr(1, { people: said(ME) })]), [], "the commenter has it under Back with you");
+});
+
+test("prFacts: took is who gave a verdict, or commented after being asked or claiming, but not who only commented", () => {
+  const at = h => `2026-12-08T${h}:00:00Z`;
+  const comment = (who, h) => ({ author: { login: who }, createdAt: at(h), body: "Why?" });
+  const review = (who, h, state) => ({ author: { login: who }, submittedAt: at(h), state, body: "x" });
+  const ask = (who, h) => ({ createdAt: at(h), actor: { login: "hatton" }, requestedReviewer: { login: who } });
+  const f = prFacts({
+    url: "u", number: 7, title: "BL-1 fix", headRefName: "b", author: { login: "hatton" }, repository: { name: "BloomDesktop" },
+    // GitHub drops a request once its reviewer submits a review, so only the event still names them.
+    reviewRequests: { nodes: [] }, timelineItems: { nodes: [ask("Claimer", 10), ask("Early", 12)] },
+    comments: { nodes: [comment("Asker", 10), comment("Early", 11)] },
+    reviews: { nodes: [review("Remarks", 10, "COMMENTED"), review("Claimer", 11, "COMMENTED"), review("Approver", 10, "APPROVED"), review("Objector", 10, "CHANGES_REQUESTED")] },
+    commits: { nodes: [] },
+  }, ME);
+  assert.deepEqual(f.took.sort(), ["approver", "claimer", "objector"]);
 });
 
 test("grabbable: a review of one of the card's PRs leaves its other PRs up for grabs", () => {
   // BL-17113: John approved the merged bloom-player PR, Stephen reviewed the Bloom Reader PR, and nobody the Bloom Library one.
-  assert.deepEqual(grabs([merged(1, "hatton", "2026-11-01T00:00:00Z", { people: said("johnthomson") }), pr(2, { people: said("stephenmcconnel") }), pr(3, { people: {} })]), [3]);
+  assert.deepEqual(grabs([merged(1, "hatton", "2026-11-01T00:00:00Z", { people: said("johnthomson") }), pr(2, { people: said("stephenmcconnel"), took: ["stephenmcconnel"] }), pr(3, { people: {} })]), [3]);
 });
 
 test("grabbable: the assignee's own comments don't make them its reviewer", () => {
-  assert.deepEqual(grabs([pr(1, { people: said("someone", "John Thomson") })], JOHN), [1]);
+  assert.deepEqual(grabs([pr(1, { people: said("someone", "John Thomson"), took: ["someone"] })], JOHN), [1]);
 });
 
 test("grabbable: not the developer's own card, nor a draft, nor a PR that asks anyone by name for a review", () => {
@@ -411,9 +431,9 @@ const claim = (by, at = "2026-12-07T09:00:00.000Z") => ({ by, at });
 
 test("grabbable: a PR whose every requested reviewer claimed it, unreviewed since, may come back; the service shows it once the claims are stale", () => {
   assert.deepEqual(grabs([pr(1, { people: {}, requested: ["hatton"], claims: [claim("Hatton")] })]), [1]);
-  // The claimer's earlier comments do not make them its reviewer; anyone else's still do.
+  // The claimer's earlier comments do not make them its reviewer; anyone else's review still does.
   assert.deepEqual(grabs([pr(1, { people: said("hatton"), requested: ["hatton"], claims: [claim("hatton")] })]), [1]);
-  assert.deepEqual(grabs([pr(1, { people: said("stephenmcconnel"), requested: ["hatton"], claims: [claim("hatton")] })]), []);
+  assert.deepEqual(grabs([pr(1, { people: said("stephenmcconnel"), took: ["stephenmcconnel"], requested: ["hatton"], claims: [claim("hatton")] })]), []);
   // A request that the author made for a named person is not a claim, so the PR stays theirs.
   assert.deepEqual(grabs([pr(1, { people: {}, requested: ["hatton", "stephenmcconnel"], claims: [claim("hatton")] })]), []);
   // A claim of the developer's own keeps the PR on their Yours to review.

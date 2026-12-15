@@ -81,7 +81,9 @@ export function workerOwner(comments) {
  * the person whose Greenhouse worker opened it (owner, or ""), its workstream's emoji
  * (workstreamOf), the open claims on it (claims: openClaims in claims.mjs, [{ by, at }]), the
  * developer's latest review that approved or asked for changes (myVerdict: "approved", "changes"
- * or ""), GitHub's mergeStateStatus (mergeState, "" when not given), and the branch that it merges
+ * or ""), the people who took on its review (took: those who approved it or asked for changes, and
+ * those who commented or reviewed after they were asked to review it or claimed it; a comment alone
+ * takes nothing on), GitHub's mergeStateStatus (mergeState, "" when not given), and the branch that it merges
  * into (base, "" when not given).
  */
 export function prFacts(pr, me) {
@@ -108,6 +110,12 @@ export function prFacts(pr, me) {
   if (pr.merged && pr.mergedAt && login(pr.mergedBy) === me && author !== me) myActs.push({ at: new Date(pr.mergedAt).toISOString(), act: "merged", comments: 0 });
   myActs.sort((a, b) => a.at.localeCompare(b.at));
   const myVerdict = (people[me]?.acts || []).filter(a => a.act === "approved" || a.act === "changes").at(-1)?.act || "";
+  const asked = {}; // login -> when their latest review request was made
+  for (const e of pr.timelineItems?.nodes || []) {
+    const who = login(e.requestedReviewer), at = e.createdAt && new Date(e.createdAt).toISOString();
+    if (who && at && !(asked[who] > at)) asked[who] = at;
+  }
+  const took = Object.keys(people).filter(who => people[who].acts.some(a => a.act !== "commented" || a.at >= asked[who]));
   const byWorker = byGreenhouseWorker(pr.title);
   // Reviewable's replies arrive as reviews, so the author's count too.
   const theirs = [
@@ -123,7 +131,7 @@ export function prFacts(pr, me) {
     mergedAt: pr.mergedAt || "", mergedBy: login(pr.mergedBy), mergedByName: pr.mergedBy?.name || login(pr.mergedBy), openedAt: pr.createdAt || "",
     requested: (pr.reviewRequests?.nodes || []).map(n => login(n.requestedReviewer)).filter(Boolean),
     claims: openClaims({ requested: (pr.reviewRequests?.nodes || []).map(n => n.requestedReviewer?.login).filter(Boolean), events: pr.timelineItems?.nodes || [], reviews: pr.reviews.nodes }),
-    people, mine, myActs, myVerdict, mergeState: pr.mergeStateStatus || "", authorAt: theirs.at(-1) || "",
+    people, took, mine, myActs, myVerdict, mergeState: pr.mergeStateStatus || "", authorAt: theirs.at(-1) || "",
     additions: pr.additions ?? null, deletions: pr.deletions ?? null,
   };
 }
@@ -144,8 +152,8 @@ export function isAssignee(who, name, assignees, known = {}) {
  * reviewed on any of its PRs (prFacts records), apart from that PR's author, bots and an agent's
  * posts, and apart from anyone who is or ever was assigned to the card (assignees, as for
  * isAssignee): that is their own work, even on a PR the Bloom bot opened under someone else's
- * account. "Back with you for review" is the cards whose reviewers include the developer, and
- * "Review up for grabs" (up-for-grabs.mjs) the PRs that have none of their own.
+ * account. "Review up for grabs" (up-for-grabs.mjs) tells those who took on a PR's review from those
+ * who only commented.
  */
 export function cardReviewers(prs, assignees, known = {}) {
   const out = new Set();

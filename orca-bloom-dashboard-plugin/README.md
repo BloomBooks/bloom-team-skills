@@ -276,6 +276,11 @@ they put it. A card whose PR the developer merged without commenting or reviewin
 too, but never under "Back with you for review" (`cardsUnderReview` and `backFollowUps` in
 `server/reviewed.mjs`).
 
+A PR leaves "Review up for grabs" when someone takes on its review (`took` in `prFacts`,
+`server/reviewed.mjs`): they claim it, are asked by name, approve it or ask for changes. Someone who
+only commented has not, so the PR stays there for everyone else, marked "<login> commented", and the
+commenter has it under "Back with you for review".
+
 "Back with you for review" and "Merged by you" come from the full gather, which finds the developer's
 reviews through GitHub's search and by reading the PRs of every card in Ready For Code Review
 (`handledInReview` in `server/reviewed.mjs`), because the search can leave out a PR that the developer

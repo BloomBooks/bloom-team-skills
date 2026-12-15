@@ -7,7 +7,7 @@ import vm from "node:vm";
 
 const context = vm.createContext({});
 vm.runInContext(fs.readFileSync(new URL("./row.js", import.meta.url), "utf8"), context);
-const { claimAgo, claimedBy, daysAgo, drawWhenReleased, historyVerb, listNote, nightlyReviewableUrl } = context;
+const { claimAgo, claimedBy, daysAgo, drawWhenReleased, historyVerb, listNote, nameList, nightlyReviewableUrl } = context;
 
 test("daysAgo counts calendar days in the viewer's time zone, not 24-hour spans", () => {
   const now = new Date(2026, 11, 3, 9, 0);
@@ -74,6 +74,12 @@ test("nightlyReviewableUrl: a Nightly line links to Reviewable only while its fi
   for (const kind of ["pr-merged", "pr-closed", "pr-unknown", "none", "ready", "working", "no-pr"]) assert.equal(nightlyReviewableUrl(line(kind)), null, kind);
   assert.equal(nightlyReviewableUrl({ fix: { kind: "none", pr: null } }), null, "no PR");
   assert.equal(nightlyReviewableUrl({ fix: { kind: "pr-open", pr: "https://example.com/x" } }), null, "not a GitHub PR");
+});
+
+test("nameList joins names as words", () => {
+  assert.equal(nameList(["a"]), "a");
+  assert.equal(nameList(["a", "b"]), "a and b");
+  assert.equal(nameList(["a", "b", "c"]), "a, b and c");
 });
 
 test("claimAgo and claimedBy say how long ago a review was claimed, in weekday hours", () => {

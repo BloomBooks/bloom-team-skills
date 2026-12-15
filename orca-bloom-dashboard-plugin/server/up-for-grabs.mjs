@@ -3,7 +3,9 @@
 // reviewer.
 //
 // It decides PR by PR, with the rule for who reviews that "Back with you for review" (reviewed.mjs)
-// applies to a card (cardReviewers): a PR is up for grabs when nobody reviews it. A review of one of
+// applies to a card (cardReviewers): a PR is up for grabs when nobody has taken on its review (took in
+// prFacts). Someone who only commented has not, so the PR stays here for everyone else, with a note of
+// who commented, and is on the commenter's own "Back with you". A review of one of
 // the card's PRs leaves its other PRs up for grabs, so such a PR can also be on that reviewer's
 // "Back with you" as a new PR to review. The developer's own cards (is or was assigned) are left
 // out, and so is a PR that asks anyone, by name, for a review, the developer included: it is on that
@@ -29,19 +31,21 @@ import { isMain } from "../../is-main.mjs";
 /**
  * The open, ready PRs of a card that "Review up for grabs" may show ([] for none), from the card's
  * PRs (prFacts records) and its assignees, for the developer me (a lower-case GitHub login; known
- * maps it to their YouTrack login): each PR that has no reviewer of its own, and each PR whose every
+ * maps it to their YouTrack login): each PR whose review nobody has taken on and that the developer
+ * has not commented on, with commenters, the logins of those who only commented on it; and each PR whose every
  * requested reviewer claimed it and has not reviewed it since (its claims; the claimers' earlier
  * comments and reviews do not count). [] when the card is the developer's own; a PR that asks the
  * developer is never grabbable.
  */
 export function grabbable(prs, assignees, me, known) {
   if (isAssignee(me, "", assignees, known)) return [];
-  return prs.filter(p => {
-    if (p.merged || p.closed || p.draft || p.author === me || p.requested.includes(me)) return false;
+  return prs.flatMap(p => {
+    if (p.merged || p.closed || p.draft || p.author === me || p.requested.includes(me)) return [];
     const claimers = new Set((p.claims || []).map(c => c.by.toLowerCase()));
-    if (!p.requested.every(r => claimers.has(r))) return false;
+    if (!p.requested.every(r => claimers.has(r))) return [];
     const people = Object.fromEntries(Object.entries(p.people || {}).filter(([who]) => !claimers.has(who)));
-    return !cardReviewers([{ ...p, people }], assignees, known).length;
+    const commenters = cardReviewers([{ ...p, people }], assignees, known);
+    return commenters.some(who => who === me || p.took.includes(who)) ? [] : [{ ...p, commenters }];
   });
 }
 
@@ -88,7 +92,7 @@ export function grabOrder(lines, emojis = []) {
  * null for every board; githubLogin and youtrackLogin are the developer's; blocking is the
  * Greenhouse's PRs that block something (blockingByPr in blocking.mjs). Returns
  * [{ id, url, summary, state, pr, author, byWorker, workstream, additions, deletions, readyAt,
- * blocks, claims }], one line per PR, in grabOrder by the priority of the Greenhouse's orders.
+ * blocks, commenters, claims }], one line per PR, in grabOrder by the priority of the Greenhouse's orders.
  * claims is the PR's open claims ([{ by, at }]), only on a PR that someone claimed.
  */
 export async function upForGrabs(yt, board, githubLogin, youtrackLogin, blocking = {}) {
@@ -105,7 +109,7 @@ export async function upForGrabs(yt, board, githubLogin, youtrackLogin, blocking
     for (const p of grabbable(byCard.get(id), f.assignees, me, known)) {
       // The PR's own title, not the card's, so that a card with several PRs gets a different line
       // for each; a worker's title loses its bee, and its workstream's emoji shows before it.
-      out.push({ id, url: "https://issues.bloomlibrary.org/youtrack/issue/" + id, summary: bareTitle(p.title), state: f.state, pr: p.url, author: p.author, byWorker: p.byWorker, workstream: p.workstream, additions: p.additions, deletions: p.deletions, readyAt: f.readyAt || p.openedAt, ...(p.requested.length ? { claims: p.claims } : {}) });
+      out.push({ id, url: "https://issues.bloomlibrary.org/youtrack/issue/" + id, summary: bareTitle(p.title), state: f.state, pr: p.url, author: p.author, byWorker: p.byWorker, commenters: p.commenters, workstream: p.workstream, additions: p.additions, deletions: p.deletions, readyAt: f.readyAt || p.openedAt, ...(p.requested.length ? { claims: p.claims } : {}) });
     }
   }
   return grabOrder(markLines(out, blocking), await readOrderEmojis());
