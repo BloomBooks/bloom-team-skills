@@ -348,7 +348,10 @@ with `FEEDBACK=off`, so that a reviewer's test run stays out of Bloom's analytic
 (`bloomLabel`), so that Bloom's window title reads, for example, "Bloom BL-17226 PR 9017: Save a
 page while its Motion preview plays". It also passes `--automation` (`bloomArgs`), which lets the test
 build start while another Bloom runs, where Bloom otherwise quits because another Bloom holds its
-single-instance token. Bloom then shows its ports in the window title too.
+single-instance token. Bloom then shows its ports in the window title too. Because Bloom obeys
+`BLOOM_AUTOMATION_MONITOR` in any run with `--automation`, the service leaves that variable out of
+Bloom's environment (`bloomEnv`), so that a developer who set it to keep e2e windows out of sight
+still sees the test build's window.
 
 The board picker in the page's top bar lists each Kanban Board that holds one of the developer's
 unresolved cards, with the count, and "every board". A choice posts `set-board`, which the service

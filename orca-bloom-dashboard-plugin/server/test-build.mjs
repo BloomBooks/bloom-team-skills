@@ -93,17 +93,15 @@ export const runsBuild = (view, { head, changes, built }) =>
   view?.state === "ready" && !!built && unchanged({ head: view.commit, changes: view.changes }, { head, changes });
 
 /**
- * The environment that a test build of Bloom starts with: `env` (the process's own), with
- * FEEDBACK=off, which keeps a reviewer's test run out of Bloom's analytics, as Bloom's own go.sh
- * does, and without BLOOM_AUTOMATION_MONITOR. A developer sets that variable to keep the windows of
- * e2e runs out of sight ("0" or "headless" puts them off every monitor), and Bloom obeys it in any
- * run with --automation, which bloomArgs passes; but the reviewer means to look at a test build.
+ * The environment that a test build of Bloom starts with: `env` with FEEDBACK=off, which keeps a
+ * reviewer's test run out of Bloom's analytics, as Bloom's own go.sh does, and without
+ * BLOOM_AUTOMATION_MONITOR, which Bloom obeys under --automation (bloomArgs) and which can put the
+ * window that the reviewer wants to see off every monitor.
  */
 export function bloomEnv(env) {
-  const out = { ...env, FEEDBACK: "off" };
   // Windows environment names ignore case, so a copy in any case would still reach Bloom.
-  for (const name of Object.keys(out)) if (name.toUpperCase() === "BLOOM_AUTOMATION_MONITOR") delete out[name];
-  return out;
+  const kept = Object.entries(env).filter(([name]) => name.toUpperCase() !== "BLOOM_AUTOMATION_MONITOR");
+  return { ...Object.fromEntries(kept), FEEDBACK: "off" };
 }
 
 /**

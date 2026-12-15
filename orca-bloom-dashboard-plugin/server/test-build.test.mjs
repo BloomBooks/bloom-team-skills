@@ -37,10 +37,7 @@ test("a test build of Bloom starts while another Bloom runs, and its title names
 
 test("a test build of Bloom opens where the reviewer can see it, whatever BLOOM_AUTOMATION_MONITOR says, and sends no analytics", () => {
   const mine = { PATH: "C:/bin", BLOOM_AUTOMATION_MONITOR: "0", Bloom_Automation_Monitor: "headless", FEEDBACK: "on" };
-  const env = bloomEnv(mine);
-  assert.equal(env.PATH, "C:/bin");
-  assert.equal(env.FEEDBACK, "off");
-  assert.deepEqual(Object.keys(env).filter(k => k.toUpperCase() === "BLOOM_AUTOMATION_MONITOR"), []);
+  assert.deepEqual(bloomEnv(mine), { PATH: "C:/bin", FEEDBACK: "off" });
   assert.equal(mine.BLOOM_AUTOMATION_MONITOR, "0", "bloomEnv must not change the environment it is given");
 });
 
