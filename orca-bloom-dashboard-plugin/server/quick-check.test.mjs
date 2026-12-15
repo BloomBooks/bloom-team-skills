@@ -1,7 +1,7 @@
 // Tests for the first step of Refresh (quick-check.mjs). Run: node --test "orca-bloom-dashboard-plugin/**/*.test.mjs"
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { applyQuick, gatheredRepos, issuesById, prNodes, prQuery } from "./quick-check.mjs";
+import { applyQuick, gatheredRepos, issuesById, prNodes, prQuery, prsToAdd } from "./quick-check.mjs";
 
 const ME = "Hatton";
 // A YouTrack issue as the quick check reads it (gather.mjs, FIELDS).
@@ -123,4 +123,11 @@ test("with every board shown, a new PR of yours that names no card joins the pag
   assert.deepEqual(next.prs.map(p => [p.number, p.card]), [[1, "BL-1"], [9, null]]);
   assert.ok(notes.includes("PR 9: PR 9 joined the page"));
   assert.deepEqual(apply(remote(), { prs: [n] }).next.prs.map(p => p.number), [1], "with one board shown, a PR for no card stays off");
+});
+
+test("prsToAdd: with one board shown, the new PRs for its cards; with every board shown, every new PR", () => {
+  const found = [node(1), node(2), node(3, { title: "Tidy the build", headRefName: "tidy-build" })];
+  assert.deepEqual(prsToAdd(found, [prUrl(1)], [card("BL-1")], "Bloom 6.6"), [prUrl(2)], "PR 1 is on the page, and PR 3 names no card");
+  assert.deepEqual(prsToAdd(found, [prUrl(1)], [card("BL-1", { board: "Bloom 6.7" })], "Bloom 6.6"), [], "BL-1 is on another board");
+  assert.deepEqual(prsToAdd(found, [prUrl(1)], [card("BL-1")], null), [prUrl(2), prUrl(3)]);
 });

@@ -15,7 +15,6 @@
 import { ghGraphql } from "./gh.mjs";
 import { FIELDS, cardFrom, forBoard, perCard, prRecord, prRepos, yt } from "./gather.mjs";
 import { reviewRequests as requestsFor } from "./review-requests.mjs";
-import { cardsOf } from "./row-facts.mjs";
 import { isMain } from "../../is-main.mjs";
 
 // The fields of a PR that the dashboard's PR records (gather.mjs, openPrs) are made from.
@@ -66,9 +65,19 @@ export async function issuesById(ids, yt) {
 }
 
 /**
+ * The URLs of the `found` PRs that are not in `shown` and that the board keeps (gather.mjs,
+ * forBoard), given `cards`, the fresh cards that the page shows or may gain.
+ */
+export function prsToAdd(found, shown, cards, board) {
+  const known = new Set(shown);
+  const { onBoard } = forBoard(cards, board);
+  return found.filter(n => !known.has(n.url) && perCard(n).some(p => onBoard(p.card))).map(n => n.url);
+}
+
+/**
  * Reads the facts: { issues: [YouTrack issue] (the shown cards by id, and the unresolved ones
  * assigned to the developer), prs: [GitHub PR node] (the shown PRs by id, and the developer's open
- * PRs that the page lacks for a card that is or will be on it), reviewRequests
+ * PRs that the page lacks and may gain, prsToAdd), reviewRequests
  * (review-requests.mjs's lines) }. Throws when YouTrack or GitHub cannot be read.
  *   remote  the service's last gather, whose cards and PRs are read by id
  *   dev     { github, youtrack: { login } }
@@ -83,11 +92,8 @@ export async function quickRead(remote, dev, yt) {
     requestsFor(dev.github),
   ]);
   const { byId: prs, found } = prNodes(gh.data);
-  // The cards that are or will be on the page: applyQuick keeps the rest off.
-  const cards = new Set([...byId.map(i => i.idReadable),
-    ...forBoard(assigned.map(i => cardFrom(i, dev.youtrack.login)), remote.board).kept.map(c => c.id)]);
-  const shown = new Set(urls);
-  const added = found.filter(n => !shown.has(n.url) && cardsOf(n.headRefName, n.title).some(c => cards.has(c))).map(n => n.url);
+  const cards = [...byId, ...assigned].map(i => cardFrom(i, dev.youtrack.login));
+  const added = prsToAdd(found, urls, cards, remote.board);
   if (added.length) prs.push(...prNodes((await ghGraphql("{" + prsById(added).join("\n") + "}")).data).byId);
   return { issues: [...byId, ...assigned], prs, reviewRequests };
 }
