@@ -1,7 +1,7 @@
 // Tests for the rules of "Back with you for review" in reviewed.mjs. Run: node --test "orca-bloom-dashboard-plugin/**/*.test.mjs"
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { backFollowUps, cardFollowUps, cardPrs, cardReviewers, cardsUnderReview, foundByBranch, graphqlBatches, addJustHandled, handledInReview, isAssignee, leftLine, mergedByMe, somePrs, prFacts, readyToMerge, workerOwner } from "./reviewed.mjs";
+import { backFollowUps, cardFacts, cardFollowUps, cardPrs, cardReviewers, cardsUnderReview, foundByBranch, graphqlBatches, addJustHandled, handledInReview, isAssignee, leftLine, mergedByMe, somePrs, prFacts, readyToMerge, workerOwner } from "./reviewed.mjs";
 import { emojisByPriority, grabbable, grabOrder } from "./up-for-grabs.mjs";
 
 const ME = "johnthomson";
@@ -156,6 +156,22 @@ test("cardReviewers: whoever commented, apart from anyone who is or was assigned
 
 test("cardReviewers: a comment on any of the card's PRs counts, even a merged one", () => {
   assert.deepEqual(cardReviewers([merged(1, "hatton", "2026-11-01T00:00:00Z", { people: said("stephenmcconnel") }), pr(2, { people: {} })], []), ["stephenmcconnel"]);
+});
+
+test("cardFacts: an assignment that began after the card first reached Ready For Code Review counts only while it lasts", async () => {
+  const user = login => ({ login, fullName: login });
+  const assign = (timestamp, from, to) => ({ timestamp, field: { name: "Assignee" }, added: to ? [user(to)] : [], removed: from ? [user(from)] : [] });
+  const state = (timestamp, name) => ({ timestamp, field: { name: "State" }, added: [{ name }], removed: [] });
+  const facts = async (now, history) => {
+    const f = await cardFacts(async path => path.endsWith("/activities") ? history : { summary: "s", customFields: [{ name: "State", value: { name: "Ready For Code Review" } }, { name: "Assignee", value: user(now) }] }, "BL-1");
+    return { ...f, assignees: f.assignees.map(a => a.login).sort() };
+  };
+  const asked = [assign(1, "creator", "worker"), state(2, "Ready For Code Review"), state(3, "Has Comments"), assign(4, "worker", "reviewer")];
+  const back = await facts("worker", [...asked, assign(5, "reviewer", "worker"), state(6, "Ready For Code Review")]);
+  assert.deepEqual(back.assignees, ["creator", "worker"], "the reviewer was only asked a question");
+  assert.equal(back.readyAt, new Date(6).toISOString());
+  assert.deepEqual((await facts("reviewer", asked)).assignees, ["creator", "reviewer", "worker"], "whoever has it now counts");
+  assert.deepEqual((await facts("b", [assign(1, "", "a"), assign(2, "a", "b")])).assignees, ["a", "b"], "never in review: everyone counts");
 });
 
 test("isAssignee: by the developer's known YouTrack login, by the same login, or by full name", () => {

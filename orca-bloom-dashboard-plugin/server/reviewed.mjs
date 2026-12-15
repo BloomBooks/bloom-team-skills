@@ -155,7 +155,9 @@ export function cardReviewers(prs, assignees, known = {}) {
 
 /**
  * What the reviewer rules need from YouTrack about card `id`: { summary, state, assignees, readyAt }.
- * assignees is everyone who is or ever was assigned to it ([{ login, fullName }]); readyAt is
+ * assignees is everyone whose own work it is ([{ login, fullName }]): its assignee now, and everyone
+ * assigned to it before it first reached Ready For Code Review. An assignment after that has often
+ * only asked a reviewer a question, so once it ends it does not count. readyAt is
  * when it last moved to Ready For Code Review ("" if never). null when the card cannot be read.
  */
 export async function cardFacts(yt, id) {
@@ -165,8 +167,15 @@ export async function cardFacts(yt, id) {
   const history = await yt(`/issues/${id}/activities`, { categories: "CustomFieldCategory", fields: "timestamp,field(name),added(name,login,fullName),removed(name,login,fullName)", $top: "2000" });
   const assignees = new Map();
   for (const u of [value("Assignee")].flat()) if (u?.login) assignees.set(u.login, u);
-  for (const a of history) if (a.field?.name === "Assignee") for (const u of [...(a.added || []), ...(a.removed || [])]) if (u?.login) assignees.set(u.login, u);
-  const ready = Math.max(0, ...history.filter(a => a.field?.name === "State" && (a.added || []).some(v => v.name === READY_FOR_REVIEW)).map(a => a.timestamp));
+  const readyTimes = history.filter(a => a.field?.name === "State" && (a.added || []).some(v => v.name === READY_FOR_REVIEW)).map(a => a.timestamp);
+  const ready = Math.max(0, ...readyTimes), firstReady = Math.min(...readyTimes);
+  const changes = history.filter(a => a.field?.name === "Assignee");
+  const added = new Set(changes.flatMap(a => a.added || []).map(u => u.login));
+  for (const a of changes) {
+    if (a.timestamp <= firstReady) for (const u of a.added || []) if (u?.login) assignees.set(u.login, u);
+    // Someone removed but never added was assigned when the card was made.
+    for (const u of a.removed || []) if (u?.login && !added.has(u.login)) assignees.set(u.login, u);
+  }
   return { summary: i.summary, state: value("State")?.name ?? "", assignees: [...assignees.values()], readyAt: ready ? new Date(ready).toISOString() : "" };
 }
 
