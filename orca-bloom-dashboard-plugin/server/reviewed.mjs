@@ -263,14 +263,14 @@ export async function reviewedCards(yt, githubLogin, youtrackLogin, justHandled 
       if (r.items.length < 100) return items;
     }
   };
-  const [reviewedBy, commenter, merged] = await Promise.all([search("reviewed-by"), search("commenter"), mergedByMe(githubLogin)]);
+  const [reviewedBy, commenter, merged, inReview] = await Promise.all([search("reviewed-by"), search("commenter"), mergedByMe(githubLogin), handledInReview(yt, me)]);
   const found = new Map(); // url -> { owner, repo, number }
   for (const i of [...reviewedBy, ...commenter]) {
     const [owner, repo] = i.repository_url.split("/").slice(-2);
     found.set(i.html_url, { owner, repo, number: i.number });
   }
   for (const { url, ...pr } of merged) found.set(url, pr);
-  addJustHandled(found, justHandled);
+  addJustHandled(found, [...justHandled, ...inReview]);
 
   const prs = [...found.values()];
   const data = await graphqlBatches(prs.map((p, n) => `p${n}: repository(owner: ${JSON.stringify(p.owner)}, name: ${JSON.stringify(p.repo)}) { pullRequest(number: ${p.number}) { ${prFields("comments { totalCount }")} } }`));
@@ -303,9 +303,23 @@ export async function reviewedCards(yt, githubLogin, youtrackLogin, justHandled 
 }
 
 /**
+ * The URLs of the PRs of every card in Ready For Code Review that the developer me (a lower-case
+ * GitHub login) commented on, reviewed or merged, read card by card: GitHub's search by commenter
+ * can leave out a PR that the developer did comment on, and mergedByMe reaches back only as far as
+ * History. A merged or closed PR counts for FOLLOW_UP_DAYS after the developer's last act on it.
+ * yt is as for reviewedCards, and ask as for graphqlBatches.
+ */
+export async function handledInReview(yt, me, ask = undefined) {
+  const since = new Date(Date.now() - FOLLOW_UP_DAYS * 864e5).toISOString();
+  const ids = (await yt("/issues", { query: `project: BL State: {${READY_FOR_REVIEW}}`, fields: "idReadable", $top: "500" })).map(i => i.idReadable);
+  const prs = [...(await cardPrs(ids, me, ask)).values()].flat();
+  return [...new Set(prs.filter(p => p.myActs.length && ((!p.merged && !p.closed) || p.myActs.at(-1).at >= since)).map(p => p.url))];
+}
+
+/**
  * Adds to `found` (Map url -> { owner, repo, number }, the PRs that reviewedCards reads) the PRs
- * whose URLs are `urls`, which the developer has just reviewed or merged: GitHub's search may not
- * list them yet. A URL that is no PR's, or that `found` has, is left out.
+ * whose URLs are `urls`, which the developer reviewed or merged and GitHub's search may not list.
+ * A URL that is no PR's, or that `found` has, is left out.
  */
 export function addJustHandled(found, urls) {
   for (const url of urls) {

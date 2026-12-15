@@ -1,7 +1,7 @@
 // Tests for the rules of "Back with you for review" in reviewed.mjs. Run: node --test "orca-bloom-dashboard-plugin/**/*.test.mjs"
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { backFollowUps, cardFollowUps, cardPrs, cardReviewers, cardsUnderReview, foundByBranch, graphqlBatches, addJustHandled, isAssignee, leftLine, mergedByMe, somePrs, prFacts, readyToMerge, workerOwner } from "./reviewed.mjs";
+import { backFollowUps, cardFollowUps, cardPrs, cardReviewers, cardsUnderReview, foundByBranch, graphqlBatches, addJustHandled, handledInReview, isAssignee, leftLine, mergedByMe, somePrs, prFacts, readyToMerge, workerOwner } from "./reviewed.mjs";
 import { emojisByPriority, grabbable, grabOrder } from "./up-for-grabs.mjs";
 
 const ME = "johnthomson";
@@ -296,6 +296,27 @@ test("cardPrs asks GitHub about eight cards to a request", async () => {
   const byCard = await cardPrs(ids, ME, ask);
   assert.deepEqual(sizes, [8, 8, 4]);
   assert.deepEqual([...byCard.keys()], ids);
+});
+
+test("handledInReview: of the cards in Ready For Code Review, the PRs you commented on or merged, without a search by commenter", async () => {
+  const daysAgo = n => new Date(Date.now() - n * 864e5).toISOString();
+  const raw = (number, card, more = {}) => ({
+    url: "https://github.com/BloomBooks/BloomDesktop/pull/" + number, number, title: card + " Fix it", headRefName: "x", isDraft: false, merged: false, closed: false,
+    author: { login: "hatton" }, repository: { name: "BloomDesktop" }, reviewRequests: { nodes: [] }, comments: { nodes: [] }, reviews: { nodes: [] }, commits: { nodes: [] }, ...more,
+  });
+  const said = n => ({ comments: { nodes: [{ author: { login: "JohnThomson" }, createdAt: daysAgo(n), body: "Why?" }] } });
+  const mergedBy = (who, n) => ({ merged: true, closed: true, mergedAt: daysAgo(n), mergedBy: { login: who } });
+  const found = {
+    "BL-1": [raw(1, "BL-1", said(90)), raw(2, "BL-1")],
+    "BL-2": [raw(3, "BL-2", mergedBy("JohnThomson", 11)), raw(4, "BL-2", mergedBy("StephenMcConnel", 1))],
+    "BL-3": [raw(5, "BL-3", { ...said(90), ...mergedBy("StephenMcConnel", 80) })],
+  };
+  let asked;
+  const yt = async (path, params) => { asked = params.query; return Object.keys(found).map(idReadable => ({ idReadable })); };
+  const ask = async query => ({ data: Object.fromEntries([...query.matchAll(/(c\d+): search\(query: "[^"]*(BL-\d+)/g)].map(([, alias, id]) => [alias, { nodes: found[id] }])) });
+  const urls = await handledInReview(yt, ME, ask);
+  assert.match(asked, /State: \{Ready For Code Review\}/);
+  assert.deepEqual(urls.map(u => Number(u.split("/").pop())), [1, 3], "an open PR however long ago you commented; a merged one only for 60 days");
 });
 
 test("mergedByMe: the developer's merges, from each organization's merged PRs one day at a time, asking again only for a day with more", async () => {

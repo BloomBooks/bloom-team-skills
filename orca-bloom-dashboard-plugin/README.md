@@ -276,8 +276,10 @@ they put it. A card whose PR the developer merged without commenting or reviewin
 too, but never under "Back with you for review" (`cardsUnderReview` and `backFollowUps` in
 `server/reviewed.mjs`).
 
-"Back with you for review" comes from the full gather, which finds the developer's reviews through
-GitHub's search, and that search can take minutes to learn of a review just submitted. So the
+"Back with you for review" and "Merged by you" come from the full gather, which finds the developer's
+reviews through GitHub's search and by reading the PRs of every card in Ready For Code Review
+(`handledInReview` in `server/reviewed.mjs`), because the search can leave out a PR that the developer
+commented on, and merges are searched only as far back as History. The search also can take minutes to learn of a review just submitted. So the
 service keeps the PRs that the developer has just reviewed or merged (`handled` in
 `server/service.mjs`): a PR that leaves "Yours to review" (`leftReviewRequests`), a PR claimed from
 the dashboard that GitHub never listed as a request before the developer reviewed it, and a PR
