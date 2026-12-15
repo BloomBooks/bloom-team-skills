@@ -69,10 +69,20 @@ export const fixWorktree = worktrees => namedWorktree(worktrees, FIX_RUN_NAME);
 export const draftPublishedAt = (state, release) => state?.phase === "draft" && release.id === state.releaseId && !release.draft ? Date.parse(release.published_at) : null;
 
 /**
+ * Whether npm's latest bloom-player is one that the Viewer does not ship, from the last bloom-player
+ * check's report, or null before one. Commits on bloom-player's release branch do not count until a
+ * bloom-player version has them, because a Viewer release can only take a version.
+ */
+export function viewerBehind(report) {
+  const entry = report?.find(e => e.channel === "consumer" && e.repo === VIEWER_REPO);
+  return entry ? entry.playerVersion !== entry.playerLatest : null;
+}
+
+/**
  * What the BloomPUB Viewer section shows of the release: a status line (or "") and its buttons
  * ({ action, label, enabled, reason, href? }). `state` is the release's saved state (or null),
- * `run` the Fix in Orca worktree when one exists, and `behind` how many bloom-player commits the
- * Viewer's shipped version lacks, from the last bloom-player check (null before one).
+ * `run` the Fix in Orca worktree when one exists, and `behind` whether
+ * a newer bloom-player waits for the Viewer (viewerBehind).
  */
 export function releaseView(state, run, behind) {
   const release = { action: "bloompub-release-start", label: "Release BloomPUB Viewer", enabled: true,

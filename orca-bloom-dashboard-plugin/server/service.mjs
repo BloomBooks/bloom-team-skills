@@ -89,7 +89,7 @@ import { CROWDIN_NAME, DONE_FILE, CROWDIN_MODEL, CROWDIN_SYNC_PAGE, crowdinWorkt
 import { parseDone } from "./agent-run.mjs";
 import { canTest, statusFile, bloomArgs, branchArgs, buildView, runsBuild, startBloom, BLOOM_EXE, DEFAULT_SETUP, TAB_TITLE, TEST_REPO } from "./test-build.mjs";
 import { CHAIN_REPO, CHAIN_MODEL, MERGE_UP_DONE_FILE, liveVersions, chainSteps, mergeUpName, mergeUpWorktree, mergeUpOffer, mergeUpBrief } from "./version-chain.mjs";
-import { VIEWER_REPO, FIX_MODEL, FIX_DONE_FILE, FIX_RUN_NAME, nextPatch, versionsOf, withBump, checkScripts, fixWorktree, releaseView, draftPublishedAt, fixBrief } from "./bloompub-release.mjs";
+import { VIEWER_REPO, FIX_MODEL, FIX_DONE_FILE, FIX_RUN_NAME, nextPatch, versionsOf, withBump, checkScripts, fixWorktree, releaseView, viewerBehind, draftPublishedAt, fixBrief } from "./bloompub-release.mjs";
 import os from "node:os";
 import { mergeUnderWay, makeSettler, updateProblemNow } from "./merge-hold.mjs";
 import { headScript } from "./page-guard.mjs";
@@ -1305,12 +1305,10 @@ function setBloompub(next, at = Date.now()) {
   writeJsonFile(dataFile("bloompub-release.json"), bloompub);
   recompute();
 }
-// How many bloom-player commits the Viewer's shipped version lacks, from the last bloom-player check.
-const viewerBehind = () => readiness.get("b-p")?.report?.find(e => e.channel === "consumer" && e.repo === VIEWER_REPO)?.pendingChangeCount ?? null;
 function bloompubState() {
   const w = fixWorktree(ps);
   const run = w ? { path: w.path, ...activityOf(norm(w.path)) } : null;
-  return { ...releaseView(bloompub, run, viewerBehind()), run, fixReport: run ? null : bloompub?.fixReport ?? null };
+  return { ...releaseView(bloompub, run, viewerBehind(readiness.get("b-p")?.report)), run, fixReport: run ? null : bloompub?.fixReport ?? null };
 }
 const lastLineOf = e => String(e.stderr || e.stdout || e.message).trim().split("\n").filter(Boolean).pop() || "it failed";
 // The Release button: reads master's version and bloom-player, and npm's latest bloom-player, then
