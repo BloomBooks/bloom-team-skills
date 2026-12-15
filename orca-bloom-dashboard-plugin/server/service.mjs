@@ -61,7 +61,7 @@ import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { PORT, ORIGIN, serviceDir, dashboardDir, repoDir, dataDir, dataFile, serviceKey, readJsonFile, writeJsonFile, ownEnvironment, orcaRunning, log, TRIAL, trialRefusal } from "./env.mjs";
 import { emptyState, applyHook, applyProgress, applyInterrupt, checkLiveness, openRun, latestRun, sessionsIn, prune, isOpen, SKILLS } from "./runs.mjs";
-import { computeRow, allowAction, orderOf, wantsRow, prSets, prRowTitle, sequenceOf, sequencePosition, sequenceViews, originalBranch, splittingWorktree, cardRows, splitOffCheck, splitOffBrief, originalPrNote, reviewLine, testLine, runnableLines, runTarget, shownBuilds, mergeRefusal, readyForTestingRefusal, withCarried, keptCarried, withClaims, claimShown, leftReviewRequests, readyForWork, workUpForGrabs, GROUPS, ROW_STATES, IN_REVIEW } from "./rows.mjs";
+import { computeRow, allowAction, orderOf, wantsRow, prSets, prRowTitle, sequenceOf, sequencePosition, sequenceViews, originalBranch, splittingWorktree, cardRows, splitOffCheck, splitOffBrief, originalPrNote, reviewLine, testLine, runnableLines, runTarget, shownBuilds, mergeRefusal, handOffRefusal, withCarried, keptCarried, withClaims, claimShown, leftReviewRequests, readyForWork, workUpForGrabs, GROUPS, ROW_STATES, IN_REVIEW, HAND_OFF_STATE } from "./rows.mjs";
 import { readGit, gitWatcher, checkoutNow, unchanged } from "./git.mjs";
 import { commentRunSteps, WORKING } from "./comment-runs.mjs";
 import { callService } from "../../bloom-services/sources.mjs";
@@ -977,7 +977,7 @@ async function act(b) {
   if (action === "open-commit") return { message: await openCommit(staleAt(b.path).path, b.commit) };
   if (action === "claim" || action === "unclaim") return claimReview(action, String(b.pr || ""));
   if (action === "merge-pr") return mergeApprovedPr(String(b.pr || ""));
-  if (action === "ready-for-testing") return moveToTesting(String(b.card || ""));
+  if (action === "hand-off") return handOff(String(b.card || ""));
   if (action === "set-board") { writeJsonFile(dataFile("board.json"), { board: String(b.board || "") }); remote = null; gather(true); return {}; }
   if (action === "split-off") return splitOff(String(b.card || ""), Number(b.place), b.front === true);
   if (action === "review-pr") return openReviewPr(String(b.pr || ""), b.front === true);
@@ -1811,19 +1811,20 @@ async function mergeApprovedPr(pr) {
   return { message: "Merged" };
 }
 
-// Ready For Testing: moves a card whose last PR the developer merged, from its line under "Merged
-// by you", to Ready For Testing, for the testers. The card's lines leave the list at once, and a full gather follows.
-async function moveToTesting(card) {
+// Hands to the testers a card whose last PR the developer merged, from its line under "Merged by
+// you", by moving it to HAND_OFF_STATE. The card's lines leave the list at once, and a full gather
+// follows.
+async function handOff(card) {
   const answer = await (await callService("youtrack", `/issues/${encodeURIComponent(card)}?fields=customFields(name,value(name))`)).json();
   const state = answer.customFields?.find(f => f.name === "State")?.value?.name ?? "";
-  const refusal = readyForTestingRefusal(extras.backForReview, carried, card, state);
+  const refusal = handOffRefusal(extras.backForReview, carried, card, state);
   if (refusal) throw new Error(refusal);
-  await setCardState(card, "Ready For Testing");
+  await setCardState(card, HAND_OFF_STATE);
   carried = carried.filter(c => c.line.id !== card);
   if (extras.backForReview) extras = { ...extras, backForReview: extras.backForReview.filter(f => f.id !== card) };
   recompute();
   gather(true, true);
-  return { message: `Moved ${card} to Ready For Testing.` };
+  return { message: `Moved ${card} to ${HAND_OFF_STATE}.` };
 }
 
 // ---- test builds -------------------------------------------------------------------------------

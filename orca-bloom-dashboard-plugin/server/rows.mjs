@@ -24,6 +24,8 @@ import { baseTarget } from "../../orca-worktrees.mjs";
 export const IN_REVIEW = "Ready For Code Review";
 export const ROW_STATES = ["In Progress", "Has Comments"];
 export const READY_FOR_WORK = "Ready For Work";
+// The State that the flask under "Merged by you" hands a card to the testers in.
+export const HAND_OFF_STATE = "Waiting for build";
 
 /**
  * The dashboard's "Yours to start" list: the cards (gather.mjs records, already limited to the
@@ -637,8 +639,7 @@ export function mergeRefusal(backForReview, pr) {
 }
 
 /**
- * Why the Ready For Testing button may not move `card` to Ready For Testing, or "" when it may: a
- * full gather must have judged the card, from all its PRs, as one whose last PR the developer merged
+ * Why the flask may not hand `card` to the testers (HAND_OFF_STATE), or "" when it may: a full gather must have judged the card, from all its PRs, as one whose last PR the developer merged
  * (followUp "merged"). A carried line (withCarried) judged one PR only, so it does not count. The
  * card must also still be in Ready For Code Review in YouTrack: a teammate may have moved it since
  * the gather, and the button must not undo that.
@@ -646,12 +647,12 @@ export function mergeRefusal(backForReview, pr) {
  *   carried        the carried lines, [{ line }]
  *   state          the card's State in YouTrack, read just now
  */
-export function readyForTestingRefusal(backForReview, carried, card, state) {
+export function handOffRefusal(backForReview, carried, card, state) {
   if (!(backForReview || []).some(f => f.id === card && f.followUp === "merged")) {
     if (carried.some(c => c.line.id === card)) return `the dashboard is still reading ${card}'s PRs from GitHub; try again in a minute`;
     return `the dashboard does not list ${card || "that card"} as one whose last PR you merged; press Refresh`;
   }
-  return state === "Ready For Code Review" ? "" : `${card} is in ${state || "no State"} in YouTrack now, not Ready For Code Review, so it was left there`;
+  return state === IN_REVIEW ? "" : `${card} is in ${state || "no State"} in YouTrack now, not ${IN_REVIEW}, so it was left there`;
 }
 
 /**
