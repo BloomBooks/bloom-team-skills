@@ -113,4 +113,14 @@ test("a card that leaves because it is no longer yours takes its PRs with it", (
   const r = remote({ cards: [card("BL-1"), card("BL-2")], prs: [record(1, "BL-1"), record(2, "BL-2")], worktrees: [] });
   const { next } = apply(r, { issues: [issue("BL-2", { assignee: "JohnThomson" })] });
   assert.deepEqual(next.prs.map(p => p.number), [1]);
+  const all = apply({ ...r, board: null }, { issues: [issue("BL-2", { assignee: "JohnThomson" })] }).next;
+  assert.deepEqual(all.prs.map(p => p.number), [1, 2], "with every board shown, the gather keeps every PR, and so does the quick check");
+});
+
+test("with every board shown, a new PR of yours that names no card joins the page, as in the gather", () => {
+  const n = node(9, { title: "Tidy the build", headRefName: "tidy-build" });
+  const { next, notes } = apply(remote({ board: null }), { prs: [n] });
+  assert.deepEqual(next.prs.map(p => [p.number, p.card]), [[1, "BL-1"], [9, null]]);
+  assert.ok(notes.includes("PR 9: PR 9 joined the page"));
+  assert.deepEqual(apply(remote(), { prs: [n] }).next.prs.map(p => p.number), [1], "with one board shown, a PR for no card stays off");
 });

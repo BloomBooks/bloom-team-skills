@@ -13,9 +13,9 @@
 // Run on its own to see what it finds: node quick-check.mjs
 
 import { ghGraphql } from "./gh.mjs";
-import { FIELDS, cardFrom, yt } from "./gather.mjs";
+import { FIELDS, cardFrom, forBoard, perCard, prRecord, prRepos, yt } from "./gather.mjs";
 import { reviewRequests as requestsFor } from "./review-requests.mjs";
-import { cardsOf, checksState, reportOf } from "./row-facts.mjs";
+import { cardsOf } from "./row-facts.mjs";
 import { isMain } from "../../is-main.mjs";
 
 // The fields of a PR that the dashboard's PR records (gather.mjs, openPrs) are made from.
@@ -51,10 +51,8 @@ export function prNodes(data) {
   };
 }
 
-// The GitHub repos ("owner/name", lower case) whose PRs the gather reads: those of the developer's
-// worktrees, and BloomDesktop.
-export const gatheredRepos = remote => [...new Set(["bloombooks/bloomdesktop",
-  ...(remote.worktrees || []).map(w => w.repo).filter(r => r?.startsWith("github:")).map(r => r.slice(7).toLowerCase())])];
+// The GitHub repos ("owner/name", lower case) whose PRs the gather reads (gather.mjs, prRepos).
+export const gatheredRepos = remote => prRepos(remote.worktrees || []).map(r => r.toLowerCase());
 
 /**
  * The YouTrack issues `ids` ([] for none). One search reads them all; YouTrack refuses the whole
@@ -86,13 +84,23 @@ export async function quickRead(remote, dev, yt) {
   ]);
   const { byId: prs, found } = prNodes(gh.data);
   // The cards that are or will be on the page: applyQuick keeps the rest off.
-  const board = remote.board?.toLowerCase();
   const cards = new Set([...byId.map(i => i.idReadable),
-    ...assigned.map(i => cardFrom(i, dev.youtrack.login)).filter(c => !board || c.board?.toLowerCase() === board).map(c => c.id)]);
+    ...forBoard(assigned.map(i => cardFrom(i, dev.youtrack.login)), remote.board).kept.map(c => c.id)]);
   const shown = new Set(urls);
   const added = found.filter(n => !shown.has(n.url) && cardsOf(n.headRefName, n.title).some(c => cards.has(c))).map(n => n.url);
   if (added.length) prs.push(...prNodes((await ghGraphql("{" + prsById(added).join("\n") + "}")).data).byId);
   return { issues: [...byId, ...assigned], prs, reviewRequests };
+}
+
+/** A PR as GitHub's GraphQL gives it (PR_FIELDS), in the shape that `gh pr list --json` gives, for
+ * gather.mjs's prRecord. */
+export function asGhPr(n) {
+  return {
+    number: n.number, url: n.url, title: n.title, headRefName: n.headRefName, baseRefName: n.baseRefName, isDraft: n.isDraft, mergeable: n.mergeable,
+    reviewDecision: n.reviewDecision || "", additions: n.additions, deletions: n.deletions, changedFiles: n.changedFiles, updatedAt: n.updatedAt,
+    reviewRequests: (n.reviewRequests?.nodes || []).map(r => ({ login: r.requestedReviewer?.login })),
+    statusCheckRollup: n.commits?.nodes?.[0]?.commit?.statusCheckRollup?.contexts?.nodes, body: n.body,
+  };
 }
 
 /**
@@ -100,9 +108,9 @@ export async function quickRead(remote, dev, yt) {
  * that gather.mjs keeps cards and PRs by, and notes of what changed:
  * { next, notes: [string] }.
  * - A card that the page shows takes its fresh facts, and leaves when it is neither assigned to
- *   the developer nor named by one of their worktrees, or when it moved off the page's board. Its PRs
- *   leave with it, as gather.mjs keeps only the PRs of the cards it keeps. A card assigned to the developer that the
- *   page lacks joins it when it is on the page's board.
+ *   the developer nor named by one of their worktrees, or when it moved off the page's board. When
+ *   the page shows one board, its PRs leave with it (gather.mjs, forBoard). A card assigned to the developer that the page lacks joins
+ *   it when it is on the page's board.
  * - A PR that the page shows takes its fresh facts, and leaves once it is merged or closed. An open
  *   PR of the developer's that the page lacks joins it, one record for each card it names, when it
  *   is in a repo that the gather reads (one of the worktrees', or BloomDesktop) and its card is on
@@ -113,39 +121,33 @@ export function applyQuick(remote, facts, youtrackLogin) {
   const notes = [];
   const fresh = new Map(facts.issues.map(i => [i.idReadable, cardFrom(i, youtrackLogin)]));
   const named = new Set((remote.worktrees || []).map(w => w.card));
-  const board = remote.board?.toLowerCase();
-  const offBoard = c => board && c.board?.toLowerCase() !== board;
   const known = new Set(remote.cards.map(c => c.id));
-  const cards = [];
+  // The gather keeps the cards assigned to the developer and the cards that a worktree names, then
+  // those on the page's board (gather.mjs, forBoard).
+  const wanted = [];
   for (const old of remote.cards) {
     const c = fresh.get(old.id) ?? old;
     if (c.state !== old.state) notes.push(`${c.id}: State ${old.state} -> ${c.state}`);
-    if (offBoard(c)) notes.push(`${c.id} left the page: moved to ${c.board || "no board"}`);
-    else if (c.assignedToDeveloper || named.has(c.id)) cards.push(c);
+    if (c.assignedToDeveloper || named.has(c.id)) wanted.push(c);
     else notes.push(`${c.id} left the page: no longer assigned to you`);
   }
-  for (const c of fresh.values()) {
-    if (known.has(c.id) || !c.assignedToDeveloper || offBoard(c)) continue;
-    cards.push(c);
-    notes.push(`${c.id} joined the page: assigned to you`);
-  }
+  for (const c of fresh.values()) if (!known.has(c.id) && c.assignedToDeveloper) wanted.push(c);
+  const { kept: cards, onBoard } = forBoard(wanted, remote.board);
   const onPage = new Set(cards.map(c => c.id));
+  for (const c of wanted) {
+    if (known.has(c.id) && !onPage.has(c.id)) notes.push(`${c.id} left the page: moved to ${c.board || "no board"}`);
+    if (!known.has(c.id) && onPage.has(c.id)) notes.push(`${c.id} joined the page: assigned to you`);
+  }
 
   const nodes = new Map(facts.prs.map(n => [n.url, n]));
   const update = (p, n) => {
-    const report = reportOf(n.body);
-    return {
-      ...p, title: n.title, headRefName: n.headRefName, baseRefName: n.baseRefName, isDraft: n.isDraft, mergeable: n.mergeable,
-      reviewDecision: n.reviewDecision || "", additions: n.additions, deletions: n.deletions, changedFiles: n.changedFiles, updatedAt: n.updatedAt,
-      reviewRequests: (n.reviewRequests?.nodes || []).map(r => r.requestedReviewer?.login),
-      checks: checksState(n.commits?.nodes?.[0]?.commit?.statusCheckRollup?.contexts?.nodes),
-      report, reportDecisions: report === p.report ? p.reportDecisions ?? null : null,
-    };
+    const fields = prRecord(asGhPr(n), p.repo);
+    return { ...p, ...fields, reportDecisions: fields.report === p.report ? p.reportDecisions ?? null : null };
   };
   const prs = [];
   const gone = new Set();
   for (const p of remote.prs) {
-    if (p.card && !onPage.has(p.card)) continue;
+    if (!onBoard(p.card)) continue;
     const n = nodes.get(p.url);
     if (!n) { prs.push(p); continue; }
     if (n.state !== "OPEN") { gone.add(`PR ${p.number} is ${n.state.toLowerCase()}`); continue; }
@@ -158,11 +160,10 @@ export function applyQuick(remote, facts, youtrackLogin) {
   for (const n of nodes.values()) {
     const repo = n.repository?.nameWithOwner?.toLowerCase();
     if (shown.has(n.url) || n.state !== "OPEN" || !repos.has(repo)) continue;
-    const base = { number: n.number, url: n.url, repo, reportDecisions: null };
-    for (const card of cardsOf(n.headRefName, n.title)) {
-      if (!onPage.has(card)) continue;
-      prs.push({ ...update(base, n), card });
-      notes.push(`${card}: PR ${n.number} joined the page`);
+    for (const p of perCard(update({ repo, reportDecisions: null }, n))) {
+      if (!onBoard(p.card)) continue;
+      prs.push(p);
+      notes.push(`${p.card || "PR " + n.number}: PR ${n.number} joined the page`);
     }
   }
   return { next: { ...remote, cards, prs, reviewRequests: facts.reviewRequests ?? remote.reviewRequests }, notes };
