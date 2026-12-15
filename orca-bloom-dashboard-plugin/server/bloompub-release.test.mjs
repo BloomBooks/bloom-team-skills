@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { nextPatch, versionsOf, withBump, checkScripts, releaseView, fixBrief, fixWorktree, FIX_DONE_FILE } from "./bloompub-release.mjs";
+import { nextPatch, versionsOf, withBump, checkScripts, releaseView, draftPublishedAt, fixBrief, fixWorktree, FIX_DONE_FILE } from "./bloompub-release.mjs";
 import { parseNotes } from "./prose.mjs";
 
 const pkg = `{
@@ -61,6 +61,20 @@ test("releaseView: each phase's line and buttons", () => {
   assert.deepEqual(names(releaseView(state({ phase: "published" }), null, 0)), []);
   assert.deepEqual(names(releaseView(state({ phase: "published" }), null, 3)), ["bloompub-release-start"], "behind again after a later bloom-player release");
   assert.throws(() => releaseView(state({ phase: "nonsense" }), null, 0), /unknown BloomPUB Viewer release phase/);
+});
+
+test("releaseView: a finished release shows nothing before a bloom-player check", () => {
+  assert.match(releaseView(state({ phase: "published" }), null, 0).line, /v2\.3\.3 was published/);
+  assert.equal(releaseView(state({ phase: "published" }), null, null).line, "");
+});
+
+test("draftPublishedAt: a draft that was published on GitHub, and only that one", () => {
+  const draft = state({ phase: "draft", releaseId: 7 });
+  const published = { id: 7, draft: false, published_at: "2026-12-08T20:39:03Z" };
+  assert.equal(draftPublishedAt(draft, published), Date.UTC(2026, 11, 8, 20, 39, 3));
+  assert.equal(draftPublishedAt(draft, { id: 7, draft: true, published_at: null }), null);
+  assert.equal(draftPublishedAt(state({ phase: "building", releaseId: 7 }), published), null);
+  assert.equal(draftPublishedAt(draft, { ...published, id: 8 }), null, "another release");
 });
 
 test("releaseView: a Fix in Orca run under way shows only its session", () => {

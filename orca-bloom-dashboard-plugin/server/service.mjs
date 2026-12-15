@@ -89,7 +89,7 @@ import { CROWDIN_NAME, DONE_FILE, CROWDIN_MODEL, CROWDIN_SYNC_PAGE, crowdinWorkt
 import { parseDone } from "./agent-run.mjs";
 import { canTest, statusFile, bloomArgs, branchArgs, buildView, runsBuild, startBloom, BLOOM_EXE, DEFAULT_SETUP, TAB_TITLE, TEST_REPO } from "./test-build.mjs";
 import { CHAIN_REPO, CHAIN_MODEL, MERGE_UP_DONE_FILE, liveVersions, chainSteps, mergeUpName, mergeUpWorktree, mergeUpOffer, mergeUpBrief } from "./version-chain.mjs";
-import { VIEWER_REPO, FIX_MODEL, FIX_DONE_FILE, FIX_RUN_NAME, nextPatch, versionsOf, withBump, checkScripts, fixWorktree, releaseView, fixBrief } from "./bloompub-release.mjs";
+import { VIEWER_REPO, FIX_MODEL, FIX_DONE_FILE, FIX_RUN_NAME, nextPatch, versionsOf, withBump, checkScripts, fixWorktree, releaseView, draftPublishedAt, fixBrief } from "./bloompub-release.mjs";
 import os from "node:os";
 import { mergeUnderWay, makeSettler, updateProblemNow } from "./merge-hold.mjs";
 import { headScript } from "./page-guard.mjs";
@@ -1165,6 +1165,7 @@ async function checkReadiness(target) {
     const script = path.join(repoDir, "release-readiness", "readiness.mjs");
     const out = (await execFileP(process.execPath, [script, ...(target.arg ? [target.arg] : [])], { windowsHide: true, timeout: 10 * 60_000, maxBuffer: 16 << 20 })).stdout;
     result.report = JSON.parse(out);
+    if (target.key === "b-p") await settleBloompubDraft();
   } catch (e) {
     result.error = String(e.stderr || e.message).trim().split("\n").filter(Boolean).pop() || "the check failed";
   }
@@ -1299,8 +1300,8 @@ async function startReleaseConflict(target) {
   return { message };
 }
 // ---- Tools: BloomPUB Viewer release --------------------------------------------------------------
-function setBloompub(next) {
-  bloompub = next ? { ...next, at: Date.now() } : null;
+function setBloompub(next, at = Date.now()) {
+  bloompub = next ? { ...next, at } : null;
   writeJsonFile(dataFile("bloompub-release.json"), bloompub);
   recompute();
 }
@@ -1446,6 +1447,18 @@ async function publishBloompub() {
   checkReadiness(readinessTarget("b-p")).catch(() => {});
   return { message: `Published BloomPUB Viewer ${bloompub.tag}.` };
 }
+// Marks the waiting draft published when someone has published it on GitHub. Read when the service
+// starts and at each bloom-player check.
+async function settleBloompubDraft() {
+  if (bloompub?.phase !== "draft") return;
+  try {
+    const release = await githubGet(`repos/${VIEWER_REPO}/releases/${bloompub.releaseId}`);
+    const at = draftPublishedAt(bloompub, release);
+    if (at === null) return;
+    setBloompub({ ...bloompub, phase: "published", error: "" }, at);
+    note(null, `BloomPUB Viewer release: ${bloompub.tag} was published on GitHub`);
+  } catch (e) { log("BloomPUB Viewer draft: " + lastLineOf(e)); }
+}
 function dismissBloompub() {
   if (!["failed", "build-failed"].includes(bloompub?.phase)) throw new Error("only a failed release can be dismissed");
   setBloompub(null);
@@ -1496,6 +1509,7 @@ function resumeBloompub() {
   if (bloompub?.phase === "preparing") setBloompub({ ...bloompub, phase: "failed", error: `the dashboard restarted while ${bloompub.step || "preparing"}; check master and the tag on GitHub` });
   if (bloompub?.phase === "drafting") setBloompub({ ...bloompub, phase: "building" });
   if (bloompub?.phase === "building") watchBloompubBuild();
+  settleBloompubDraft();
 }
 // A conflicted-merge run that ends changes what waits, so the target is checked again.
 function finishReleaseMergeRuns() {

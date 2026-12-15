@@ -852,7 +852,7 @@ function bloompubRelease(v) {
     return b;
   });
   return el("div", { class: "rr-entry" },
-    el("p", { class: "rr-verdict rr-line" }, el("span", {}, el("strong", {}, "Release"), v.line ? ": " + v.line : ""), ...buttons),
+    el("p", { class: "rr-verdict rr-line" }, el("span", {}, el("strong", {}, "BloomPUB Viewer release"), v.line ? ": " + v.line : ""), ...buttons),
     v.run ? underWay(v.run) : null,
     v.fixReport ? keptOpen("bloompub-fix-report", "The fix's report", el("pre", { class: "rr-report" }, v.fixReport.report)) : null);
 }
