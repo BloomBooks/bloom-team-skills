@@ -10,7 +10,33 @@ issue see `youtrack-fix`; for *querying/reporting* on issues see `bloom-youtrack
 For authentication, the base URL, and request conventions (headers, `fields=`), use the
 **`youtrack-api`** skill — this skill only covers what's specific to *creating* an issue.
 
-## 1. Choose the initial state — ASK
+## 1. Look for a card that already covers it
+
+Search project BL before you create anything, closed cards included (a query with no `State:`
+returns them). `yt` is the command in `youtrack-api`, §1:
+
+```bash
+yt /issues 'query=project: BL "picture-only page" "Import Recording"' fields=idReadable,summary,resolved '$top=20'
+```
+
+Every quoted phrase must match, so when a search finds nothing, try fewer phrases or other words.
+For a failing test, run one search for each of these: words from the test's title, its spec file
+(or C# class), and its `"[Test Case ID 813]"`. Leave out any tag filter, so that the search covers
+ordinary bugs as well as the cards tagged Nightly Failure, which the nightly triage files with a
+`**Test:**` line naming the spec file and title.
+
+Read the description and comments of each likely match, not only its summary. Then:
+
+- **An open card clearly covers it:** add what is new as a comment there (`youtrack-api`, "Post a
+  comment"), make no new card, and tell the requester which card it is.
+- **Only a closed card covers it, or you are unsure of the match:** tell the requester, and let
+  them decide. If a new card is made, link the related one in its description. An agent working
+  unattended makes the new card, with that link.
+
+When the workflow that sent you here has its own rule for a card that it finds (`nightly-triage`
+reopens a closed one), follow that rule.
+
+## 2. Choose the initial state — ASK
 
 Unless the requester already named a state, **ask the user** (with your tool for asking
 questions, e.g. `AskUserQuestion`) where the new issue should start. Offer exactly these options
@@ -22,7 +48,7 @@ questions, e.g. `AskUserQuestion`) where the new issue should start. Offer exact
 
 Use the chosen value as the `State` field below.
 
-## 2. Gather the content
+## 3. Gather the content
 
 - **Summary**: one concise line.
 - **Description**: Markdown. For code-found bugs include where (`file:line`), the root cause, any
@@ -40,7 +66,7 @@ Use the chosen value as the `State` field below.
   assumes every detail of your setup is load-bearing. If you couldn't verify a step, say so in
   the card rather than asserting it.
 
-## 3. Create via the REST API
+## 4. Create via the REST API
 
 Calls go through the **`youtrack-api`** skill's `yt` command, as the Bot account. Creating an
 issue and setting its fields are **writes**, so start the issue **description** with the
@@ -88,7 +114,7 @@ Recommended sequence:
    and confirm Type, Kanban Board, State, and any Assignee are what was requested (add `login`
    to the `value(...)` fields to read the Assignee).
 
-## 4. Report back
+## 5. Report back
 
 Give the user the readable id and a clickable link:
 `https://issues.bloomlibrary.org/youtrack/issue/<idReadable>`, and note the final Type / board /
