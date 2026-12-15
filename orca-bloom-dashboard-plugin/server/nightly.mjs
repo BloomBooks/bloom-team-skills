@@ -10,8 +10,9 @@
 //   the cards      the unresolved cards that the newest triage names, the unresolved cards tagged
 //                  "Nightly Failure", and every blocker of the nightly that the Greenhouse lists (GET
 //                  /api/blocking?what=nightly, read in blocking.mjs's readBlockers)
-//   fix state      each card's work item in the Greenhouse's fix order (order 3, GET .../cards), and
-//                  its PR's state on GitHub
+//   fix state      each card's work item in the Greenhouse's card-fixing orders (GET /api/orders finds
+//                  them by kind; GET .../cards on each), the nightly-fix order 3's first, and its PR's
+//                  state on GitHub
 import { ghJson } from "./gh.mjs";
 import { readBlockers, prKey } from "./blocking.mjs";
 import { greenhouseUrl } from "./greenhouse-worker.mjs";
@@ -22,6 +23,8 @@ export const NIGHTLY_REPO = "BloomBooks/BloomDesktop";
 export const NIGHTLY_WORKFLOW = "Nightly Build and Test";
 export const TRIAGE_ORDER = 9, FIX_ORDER = 3;
 export const NIGHTLY_TAG = "Nightly Failure";
+/** The kind of a Greenhouse order whose work items each fix a YouTrack card. */
+export const FIX_KIND = "fix_youtrack_cards";
 const E2E_JOB = /^BloomE2E shard\b/;
 const TEST_STEP = /^Run .*tests$/;
 
@@ -62,8 +65,33 @@ export async function streakOf(runs, jobsOf) {
 /** The cards that a triage's note names ("BL-17426"), each once, in the order it names them. */
 export const cardsIn = note => [...new Set([...String(note ?? "").matchAll(/\bBL-(\d+)\b/gi)].map(m => "BL-" + m[1]))];
 
-/** How a card's fix stands in the Greenhouse's fix order, from its work item there (GET
- * /api/orders/3/cards; undefined when it has none) and its PR on GitHub (`pr`: { state, isDraft,
+/** The ids of the Greenhouse's card-fixing orders, from GET /api/orders: the nightly-fix order 3
+ * always, then every order of the kind FIX_KIND, whatever its status, since a paused or closed
+ * order's work item can still hold a card's PR. */
+export const fixOrdersOf = orders => [...new Set([FIX_ORDER, ...(Array.isArray(orders) ? orders : []).filter(o => o?.kind === FIX_KIND && o.id != null).map(o => o.id)])];
+
+/** Whether work item `a` says more about its card's fix than `b`: an item in the nightly-fix order 3
+ * wins; otherwise one that was not cancelled, since a cancelled item is a fix that nobody will make;
+ * otherwise the newer one (the higher id, as the Greenhouse numbers work items in one sequence across
+ * its orders), which is the card's latest try. */
+const betterItem = (a, b) => (a.order === FIX_ORDER) - (b.order === FIX_ORDER) || (a.status !== "cancelled") - (b.status !== "cancelled") || (Number(a.id) || 0) - (Number(b.id) || 0);
+
+/** Each card's one work item across the card-fixing orders, as `fixStateOf` takes it, with the id of
+ * its order added as `order`. `byOrder` is [{ order, items }], `items` being what GET
+ * /api/orders/<order>/cards answered (not a list when the read failed). The item that betterItem
+ * prefers is the card's. */
+export function fixItemsOf(byOrder) {
+  const best = new Map();
+  for (const { order, items } of byOrder || []) for (const i of Array.isArray(items) ? items : []) {
+    if (!i?.card) continue;
+    const key = String(i.card).toUpperCase(), item = { ...i, order };
+    if (!best.has(key) || betterItem(item, best.get(key)) > 0) best.set(key, item);
+  }
+  return [...best.values()];
+}
+
+/** How a card's fix stands in the Greenhouse, from its work item (fixItemsOf; undefined when it has
+ * none) and its PR on GitHub (`pr`: { state, isDraft,
  * createdAt, mergedAt }, undefined while it is not known): { kind, since, pr }, `since` being when
  * that state began where the data says so.
  *   none        no work item          ready       waiting to be claimed     working     a worker on it
@@ -116,7 +144,7 @@ export function assignedAt(activities, login) {
  *   named     the cards that the newest triage names        tagged   the cards tagged Nightly Failure
  *   blockers  readBlockers("nightly")                        cards    { id: { summary, state, assignee, assigneeLogin,
  *                                                                     resolved, assignedAt } } from YouTrack
- *   items     the fix order's work items                     prs      { prKey: PR state } from GitHub, with
+ *   items     one work item per card (fixItemsOf)            prs      { prKey: PR state } from GitHub, with
  *                                                                     the PR's open claims (claims.mjs)
  *   triages   the streak's triages, oldest first, each with its note; a card's `nights` is how many
  *             of the newest ones in a row name it
@@ -125,7 +153,9 @@ export function assignedAt(activities, login) {
  * A line's `claims` is who claimed its fix's PR for review and when ([{ by, at }]), while the PR is
  * open; [] for none. A line's `waitsOn` is { person, since } while the card waits on that person's
  * answer (waitsOnOf), `since` being when the card was last assigned to them (null when not known);
- * null otherwise. Someone is on a card that waits on a person, so it is not `nobody`. */
+ * null otherwise. Someone is on a card that waits on a person, so it is not `nobody`. A line's
+ * `workItem` is its work item's id, and `workItemOrder` the id of the order that holds it (null when
+ * the work item comes from a blocker, which does not say). */
 export function nightlyLines({ named = [], tagged = [], blockers = [], cards = {}, items = [], prs = {}, triages = [] }) {
   const blockerOf = new Map(blockers.filter(b => b.card).map(b => [b.card, b]));
   const ids = [...new Set([...blockers.filter(b => b.card).map(b => b.card), ...tagged, ...named.filter(id => cards[id] && !cards[id].resolved)])];
@@ -141,7 +171,7 @@ export function nightlyLines({ named = [], tagged = [], blockers = [], cards = {
     const waiter = waitsOnOf(card);
     return {
       card: id, label: id ? card?.summary ?? "" : blocker.label, url: id ? `https://issues.bloomlibrary.org/youtrack/issue/${id}` : null,
-      state: card?.state ?? null, person, fix, workItem: item?.id ?? blocker?.workItem ?? null,
+      state: card?.state ?? null, person, fix, workItem: item?.id ?? blocker?.workItem ?? null, workItemOrder: item ? item.order ?? null : null,
       blocks: blocker ? { reason: blocker.reason } : null,
       named: id ? named.includes(id) : false, tagged: id ? tagged.includes(id) : false,
       nights: id ? inARow(id) : 0,
@@ -216,6 +246,18 @@ async function prStates(urls) {
     .map(([key, v]) => [key, { state: v.state, isDraft: v.isDraft, createdAt: v.createdAt, mergedAt: v.mergedAt, closedAt: v.closedAt, claims: claimsOf(v) }]));
 }
 
+/** The work items of every card-fixing order, one per card (fixItemsOf). `get(path)` reads the
+ * Greenhouse; `attempt(what, fn, fallback)` runs `fn` and gives `fallback` when it throws, naming
+ * `what` in the tab's errors. Order 3's work items are read while the orders are listed; when the
+ * list cannot be read, only order 3's are. */
+export async function readFixItems(get, attempt) {
+  const extras = attempt("the Greenhouse's orders", () => get("/api/orders"), null).then(orders =>
+    Promise.all(fixOrdersOf(orders).filter(id => id !== FIX_ORDER).map(async order =>
+      ({ order, items: await attempt(`the work items of order ${order}`, () => get(`/api/orders/${order}/cards`), []) }))));
+  const [items, others] = await Promise.all([attempt("the fix order's work items", () => get(`/api/orders/${FIX_ORDER}/cards`), []), extras]);
+  return fixItemsOf([{ order: FIX_ORDER, items }, ...others]);
+}
+
 /** Reads everything the Nightly tab shows. Each source that cannot be read is named in `errors`, and
  * the tab shows what the others said. */
 export async function readNightly() {
@@ -237,7 +279,7 @@ export async function readNightly() {
     gh("the newest triage", `/api/orders/${TRIAGE_ORDER}/nightly-runs/newest`, null),
     after ? gh("the streak's triages", `/api/orders/${TRIAGE_ORDER}/nightly-runs?after=${after}`, []) : [],
     base ? attempt("the nightly's blockers", () => readBlockers("nightly"), []) : [],
-    gh("the fix order's work items", `/api/orders/${FIX_ORDER}/cards`, []),
+    base ? readFixItems(path => greenhouse(base, path), attempt) : [],
     attempt("YouTrack's Nightly Failure cards", () => ytCards(`project: BL tag: {${NIGHTLY_TAG}} #Unresolved`), {}),
   ]);
   const named = cardsIn(triage?.note);
@@ -247,10 +289,9 @@ export async function readNightly() {
   await Promise.all(Object.entries(cards).filter(([, c]) => waitsOnOf(c)).map(([id, c]) =>
     attempt(`when ${id} was assigned to ${c.assignee}`, async () => { c.assignedAt = await ytAssignedAt(id, c.assigneeLogin); })));
   const wanted = new Set([...Object.keys(cards), ...blockers.map(b => b.card).filter(Boolean)]);
-  const itemList = Array.isArray(items) ? items : [];
-  const prUrls = [...itemList.filter(i => wanted.has(String(i.card).toUpperCase())).map(i => i.pr_url), ...blockers.map(b => b.prUrl)];
+  const prUrls = [...items.filter(i => wanted.has(String(i.card).toUpperCase())).map(i => i.pr_url), ...blockers.map(b => b.prUrl)];
   const prs = await attempt("the fixes' PRs", () => prStates(prUrls), {});
-  const lines = nightlyLines({ named, tagged: Object.keys(tagged), blockers, cards, items: itemList, prs, triages: Array.isArray(triages) ? triages : [] });
+  const lines = nightlyLines({ named, tagged: Object.keys(tagged), blockers, cards, items, prs, triages: Array.isArray(triages) ? triages : [] });
 
   const runOf = r => r && { id: r.databaseId, url: r.url, event: r.event, status: r.status, conclusion: r.conclusion, at: r.createdAt, sha: r.headSha?.slice(0, 10) };
   return {

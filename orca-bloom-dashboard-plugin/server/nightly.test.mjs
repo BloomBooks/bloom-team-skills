@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { assignedAt, cardsIn, e2eRan, fixStateOf, jobsWithoutTests, nightlyLines, nightlySummary, personOf, streakOf, waitsOnOf } from "./nightly.mjs";
+import { assignedAt, cardsIn, e2eRan, fixItemsOf, fixOrdersOf, fixStateOf, jobsWithoutTests, nightlyLines, nightlySummary, personOf, readFixItems, streakOf, waitsOnOf } from "./nightly.mjs";
 
 const shard = (n, conclusion, step) => ({ name: `BloomE2E shard ${n}`, conclusion, steps: step ? [{ name: "Set up toolchains and dependencies", conclusion: "success" }, { name: "Run BloomE2E tests", conclusion: step }] : [] });
 const allJobs = [shard(1, "success", "success"), shard(2, "failure", "failure"), { name: "report", conclusion: "failure", steps: [] }];
@@ -222,4 +222,73 @@ test("nightlyLines: a card that waits on a person's answer has someone on it; on
   assert.equal(of("BL-3").nobody, false);
   assert.deepEqual(lines.map(l => l.card), ["BL-2", "BL-1", "BL-3", "BL-4"], "the waiting cards sort with the cards someone is on");
   assert.equal(nightlySummary({ lines }).nobody, 1);
+});
+
+test("fixOrdersOf: the nightly-fix order 3 and every card-fixing order, whatever its status; only 3 when the orders could not be read", () => {
+  const orders = [{ id: 3, kind: "fix_youtrack_cards", status: "open" }, { id: 5, kind: "fix_youtrack_cards", status: "open" }, { id: 9, kind: "triage_nightly_runs" },
+    { id: 7, kind: "fix_youtrack_cards", status: "paused" }, { id: 8, kind: null }];
+  assert.deepEqual(fixOrdersOf(orders), [3, 5, 7]);
+  assert.deepEqual(fixOrdersOf(null), [3]);
+});
+
+test("fixItemsOf: order 3's work item wins; among the other orders a live item beats a cancelled one, then the newest", () => {
+  const items = fixItemsOf([
+    { order: 3, items: [{ id: 10, card: "BL-1", status: "cancelled" }] },
+    { order: 5, items: [{ id: 635, card: "bl-1", status: "succeeded" }, { id: 640, card: "BL-2", status: "cancelled" }, { id: 600, card: "BL-2", status: "working" }, { id: 650, card: "BL-3", status: "ready" }] },
+    { order: 7, items: [{ id: 700, card: "BL-3", status: "succeeded" }] },
+    { order: 8, items: { error: "the read failed" } },
+  ]);
+  const of = id => items.find(i => String(i.card).toUpperCase() === id);
+  assert.equal(items.length, 3, "one work item per card");
+  assert.deepEqual([of("BL-1").id, of("BL-1").order], [10, 3], "order 3's item wins, even cancelled");
+  assert.deepEqual([of("BL-2").id, of("BL-2").order], [600, 5], "a cancelled item is a fix nobody will make");
+  assert.deepEqual([of("BL-3").id, of("BL-3").order], [700, 7], "the newest try");
+});
+
+/** A Greenhouse that answers `answers[path]`, or fails with a 500 when that is an Error or missing. */
+const fakeGreenhouse = answers => async path => { const a = answers[path]; if (a === undefined || a instanceof Error) throw new Error(`the Greenhouse answered 500 to ${path}`); return a; };
+const attempting = errors => async (what, fn, fallback) => { try { return await fn(); } catch (e) { errors.push(`${what}: ${e.message}`); return fallback; } };
+const BL_17319 = { id: 635, card: "BL-17319", status: "succeeded", pr_url: pr(9046), finished_at: "t" };
+
+test("readFixItems: a card whose only work item is in another card-fixing order gets that item's fix state and is not nobody's", async () => {
+  const errors = [];
+  const items = await readFixItems(fakeGreenhouse({
+    "/api/orders": [{ id: 3, kind: "fix_youtrack_cards" }, { id: 5, kind: "fix_youtrack_cards" }, { id: 9, kind: "triage_nightly_runs" }],
+    "/api/orders/3/cards": [{ id: 1, card: "BL-1", status: "working" }],
+    "/api/orders/5/cards": [BL_17319],
+  }), attempting(errors));
+  assert.deepEqual(errors, []);
+  const lines = nightlyLines({ tagged: ["BL-17319"], cards: { "BL-17319": card("x") }, items, prs: { [pr(9046).toLowerCase()]: { state: "OPEN", isDraft: false, createdAt: "c" } } });
+  assert.equal(lines[0].fix.kind, "pr-open");
+  assert.equal(lines[0].fix.pr, pr(9046));
+  assert.deepEqual([lines[0].workItem, lines[0].workItemOrder], [635, 5]);
+  assert.equal(lines[0].nobody, false);
+  assert.equal(nightlySummary({ lines }).nobody, 0, "the rail counts nobody");
+});
+
+test("readFixItems: order 3's work item wins when the card has one in another order too", async () => {
+  const items = await readFixItems(fakeGreenhouse({
+    "/api/orders": [{ id: 5, kind: "fix_youtrack_cards" }],
+    "/api/orders/3/cards": [{ id: 20, card: "BL-17319", status: "working" }],
+    "/api/orders/5/cards": [BL_17319],
+  }), attempting([]));
+  const line = nightlyLines({ tagged: ["BL-17319"], cards: { "BL-17319": card("x") }, items })[0];
+  assert.deepEqual([line.fix.kind, line.workItem, line.workItemOrder], ["working", 20, 3]);
+});
+
+test("readFixItems: a failed read of another order, or of the order list, is named in the errors and the rest still shows", async () => {
+  const errors = [];
+  const items = await readFixItems(fakeGreenhouse({
+    "/api/orders": [{ id: 5, kind: "fix_youtrack_cards" }, { id: 6, kind: "fix_youtrack_cards" }],
+    "/api/orders/3/cards": [{ id: 1, card: "BL-1", status: "working" }],
+    "/api/orders/5/cards": new Error("down"),
+    "/api/orders/6/cards": [BL_17319],
+  }), attempting(errors));
+  assert.deepEqual(errors, ["the work items of order 5: the Greenhouse answered 500 to /api/orders/5/cards"]);
+  assert.deepEqual(items.map(i => [i.card, i.order]), [["BL-1", 3], ["BL-17319", 6]]);
+
+  const noList = [];
+  const only3 = await readFixItems(fakeGreenhouse({ "/api/orders/3/cards": [{ id: 1, card: "BL-1", status: "working" }] }), attempting(noList));
+  assert.deepEqual(noList, ["the Greenhouse's orders: the Greenhouse answered 500 to /api/orders"]);
+  assert.deepEqual(only3.map(i => [i.card, i.order]), [["BL-1", 3]], "order 3 is read without the list");
 });
