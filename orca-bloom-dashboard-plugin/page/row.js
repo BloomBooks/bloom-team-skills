@@ -398,7 +398,7 @@ function localTime(iso) {
 // The colour class of a card link, by the card's State, and of a PR link, by the PR's state:
 // st-work (green) for work the developer still has to do, st-comments (orange) for Has Comments, st-review (purple) for ready for review,
 // st-done (blue, --accent) for presumed done. History's Finished icon is the same blue.
-const CARD_TONE = { "In Progress": "st-work", "Has Comments": "st-comments", "Ready For Code Review": "st-review", "Ready For UI Review": "st-review", "Ready For Testing": "st-done", "Closed": "st-done" };
+const CARD_TONE = { "In Progress": "st-work", "Has Comments": "st-comments", "Ready For Code Review": "st-review", "Ready For UI Review": "st-review", "Waiting for build": "st-done", "Ready For Testing": "st-done", "Waiting for publish": "st-done", "Closed": "st-done" };
 const PR_TONE = { draft: "st-work", open: "st-review", merged: "st-done" };
 // The icons of the status chips, drawn in the chip's --tone: an empty circle, a half-filled one
 // for work under way, a dot for waiting on a reviewer, a tick for done.

@@ -56,8 +56,9 @@ It prints one entry per config, release first:
 
 - `lastBuild`: the config's last finished build (when it last published).
 - `holdingUp`: unresolved cards named by a waiting change, with state, assignee, board and the
-  commits.
-- `resolvedAndWaiting`: resolved cards whose code is waiting (fine).
+  commits. A card in Waiting for build is one of these: it is merged, but nobody has tested it.
+- `resolvedAndWaiting`: resolved cards whose code is waiting (fine). A card in Waiting for publish
+  is one of these: it is tested, and a customer will be told once the fix is published.
 - `changesWithoutCard`: waiting commits that name no card (Crowdin merges, branch merges, tooling).
 - `versionCardsNotWaiting`: unresolved cards on any board whose summary starts with the version's
   prefix (`[6.5]`, `[6.5 regression]`) and that no waiting change names, leaving out the "Issues

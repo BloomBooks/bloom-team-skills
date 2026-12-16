@@ -1,6 +1,6 @@
 ---
 name: merge-without-peer-review
-description: Merge a preflighted, self-reviewed PR without peer review, for a card whose plan was approved (YouTrack tag "Approved Plan"). The alternative to request-peer-review at step 3 of the review sequence — (1) run preflight, (2) the developer reviews the work themselves, (3) the developer runs this. Runs the same checks, squash and card cleanup as request-peer-review, then marks the PR ready, merges it, and moves the card to Ready For Testing (or closes it, when the PR changed only tests). Refuses when the card lacks the tag or the PR is stacked on another PR, and bounces to preflight when anything is not clean.
+description: Merge a preflighted, self-reviewed PR without peer review, for a card whose plan was approved (YouTrack tag "Approved Plan"). The alternative to request-peer-review at step 3 of the review sequence — (1) run preflight, (2) the developer reviews the work themselves, (3) the developer runs this. Runs the same checks, squash and card cleanup as request-peer-review, then marks the PR ready, merges it, and moves the card to Waiting for build (or closes it, when the PR changed only tests). Refuses when the card lacks the tag or the PR is stacked on another PR, and bounces to preflight when anything is not clean.
 argument-hint: "optional: PR number or branch name — defaults to current worktree"
 ---
 
@@ -50,8 +50,10 @@ preflight), Step 2 (squash), and Step 3 (make the card accurate).
 3. **Say on the PR why nobody reviewed it**: a PR comment, starting with the attribution tag,
    saying it was merged without peer review because `<TICKET>` has the "Approved Plan" tag. A
    later reader of the PR otherwise sees a merge that nobody approved.
-4. **Move the card on**, through the tracker skill. No ticket id → skip and note it. Where it
-   goes depends on whether the PR changes only tests:
+4. **Move the card on**, through the tracker skill. No ticket id → skip and note it. Read the
+   card's State first: a card that is already closed, or in a State that the tracker skill leaves to
+   people (in Bloom's YouTrack, `Waiting for publish`), stays there with no comment. Otherwise, where
+   it goes depends on whether the PR changes only tests:
 
    - **Decide from the PR's file list**: `gh pr diff <n> --name-only`. The PR is *test-only*
      when every file is a test, a test helper or a test fixture: nothing that ships in the
@@ -65,19 +67,19 @@ preflight), Step 2 (squash), and Step 3 (make the card accurate).
      starting with the attribution tag (`youtrack-api` gives the form), that links the PR and says
      it changed only tests, so there is nothing to test by hand. Then set the card's State to the
      project's closed state (in Bloom's YouTrack, `Closed`).
-   - **Anything else → Ready For Testing**: the project's "ready for testing" state, asked for
-     *semantically* (in Bloom's YouTrack, `Ready For Testing`).
+   - **Anything else → ready for testing**: the project's "ready for testing" state, asked for
+     *semantically* (in Bloom's YouTrack, `Waiting for build`).
 
    Either way, confirm the tracker echoes the new state back, and never move the card backwards
-   (`before-merge-or-peer-review.md`, Step 3): a card already Closed stays Closed. Then run
+   (`before-merge-or-peer-review.md`, Step 3). Then run
    `node "$HOME/.claude/skills/merge-without-peer-review/tell-dashboard.mjs" card-changed`, so the
    developer's dashboard drops the card's row at once.
 5. **Correct the published preflight report's PR-state chip** to `merged`, as
    `before-merge-or-peer-review.md` describes.
 6. **Personal board**: if a `personal-board` skill is available, invoke it to record that the work
    is merged. Skip silently if unavailable.
-7. **Report**: "PR #<n> is merged into <base>; the card is in Ready For Testing. PR: <URL>"
-   (for a test-only PR, "…; it changed only tests, so the card is closed. PR: <URL>"),
+7. **Report**: "PR #<n> is merged into <base>; the card is in <its State now>. PR: <URL>"
+   (when this run closed the card, "…; it changed only tests, so the card is closed. PR: <URL>"),
    plus whether the report's chip was updated (with its URL), which stacked PRs were
    reconnected and retargeted, and anything skipped.
 

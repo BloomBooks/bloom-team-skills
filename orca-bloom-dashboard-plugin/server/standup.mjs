@@ -115,7 +115,8 @@ const ticks = text => (typeof text === "string" ? text.match(TICKS)?.length : 0)
  * YouTrack cards, from YouTrack's /activities records of CARD_CATEGORIES with the developer as
  * author. act.act is:
  * - "tested": an edit of a comment or the description that ticks a box ("[ ]" to "[x]"), or a
- *   change of State away from Ready For Testing;
+ *   change of State away from Ready For Testing, except back to Waiting for build, which puts the
+ *   testing off;
  * - "closed": any other change of State to Closed;
  * - "commented": a new comment, or an edit of a comment that ticks no box (act.comments counts the
  *   new ones);
@@ -140,7 +141,7 @@ export function cardEvents(activities = []) {
       else push(category === "DescriptionCategory" ? "edited" : "commented");
     } else if (category === "CustomFieldCategory" && a.field?.name === "State") {
       const from = [a.removed || []].flat()[0]?.name, to = [a.added || []].flat()[0]?.name;
-      if (from === "Ready For Testing") push("tested");
+      if (from === "Ready For Testing" && to !== "Waiting for build") push("tested");
       if (to === "Closed") push("closed");
     }
   }
