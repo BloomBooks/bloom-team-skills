@@ -150,6 +150,20 @@ export function forBoard(cards, board) {
   return { kept, onBoard: id => !board || ids.has(id) };
 }
 
+// The States in which a card waits on a tester, a build or a release, with no work left for the developer.
+const DEVELOPER_DONE = ["Ready For Testing", "Waiting for build", "Waiting for publish"];
+
+/**
+ * The boards that hold the gathered cards, for the page's board picker, as [{ name, cards }] in
+ * the order of their names: `cards` counts the board's cards that are not in a DEVELOPER_DONE
+ * State. A board whose cards are all in one is listed with 0, so it can still be chosen.
+ */
+export function boardCounts(cards) {
+  const onEach = new Map();
+  for (const c of cards) if (c.board) onEach.set(c.board, (onEach.get(c.board) || 0) + (DEVELOPER_DONE.includes(c.state) ? 0 : 1));
+  return [...onEach].map(([name, count]) => ({ name, cards: count })).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+}
+
 /** The GitHub repos ("owner/name") whose open PRs the gather reads: those of the worktrees, and BloomDesktop. */
 export function prRepos(worktrees) {
   return [...new Set(["bloombooks/bloomdesktop", ...worktrees.map(w => w.repo).filter(r => r?.startsWith("github:")).map(r => r.slice(7))])];
@@ -289,10 +303,7 @@ export async function gather({ board: boardArg = null, core = false, known = [] 
     if (i) cards.push(cardFrom(i, dev.youtrack.login));
   }
 
-  // The boards that hold these cards, with how many each holds, for the page's board picker.
-  const onEach = new Map();
-  for (const c of cards) if (c.board) onEach.set(c.board, (onEach.get(c.board) || 0) + 1);
-  const boards = [...onEach].map(([name, count]) => ({ name, cards: count })).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  const boards = boardCounts(cards);
 
   const { kept, onBoard } = forBoard(cards, board);
   if (board && !kept.length) console.warn(`no cards are on the board "${board}"; the values seen were: ${[...new Set(cards.map(c => c.board))].join(", ")}`);
