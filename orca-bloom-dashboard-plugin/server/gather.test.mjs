@@ -10,15 +10,16 @@ test("unreadableReason names GitHub's rate limit, and otherwise gives the error'
   assert.equal(unreadableReason(new Error("YouTrack /issues: 502 Bad Gateway\nstack")), "YouTrack /issues: 502 Bad Gateway");
 });
 
-test("boardCounts leaves out cards that wait on a tester, a build or a release, and still lists their board", () => {
-  const card = (board, state) => ({ board, state });
+test("boardCounts leaves out resolved cards and cards that wait on a tester or a build, and still lists their board", () => {
+  const card = (board, state, resolved = null) => ({ board, state, resolved });
   assert.deepEqual(boardCounts([
     card("Bloom 6.10", "Ready For Work"),
     card("Bloom 6.6", "In Progress"),
     card("Bloom 6.6", "Ready For UI Review"),
     card("Bloom 6.6", "Ready For Testing"),
     card("Bloom 6.6", "Waiting for build"),
-    card("Bloom 6.6", "Waiting for publish"),
+    card("Bloom 6.6", "Waiting for publish", "2026-12-15T00:00:00.000Z"),
+    card("Bloom 6.6", "Closed", "2026-12-15T00:00:00.000Z"),
     card("Bloom 6.5", "Ready For Testing"),
     card(null, "In Progress"),
   ]), [{ name: "Bloom 6.5", cards: 0 }, { name: "Bloom 6.6", cards: 2 }, { name: "Bloom 6.10", cards: 1 }]);

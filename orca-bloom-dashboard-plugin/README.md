@@ -356,7 +356,7 @@ still sees the test build's window.
 
 The board picker in the page's top bar lists each Kanban Board that holds one of the developer's
 unresolved cards or a card that one of their worktrees names, and "every board". The count beside a
-board leaves out cards in Ready For Testing, Waiting for build and Waiting for publish
+board leaves out resolved cards and cards in Ready For Testing or Waiting for build
 (`boardCounts` in `gather.mjs`). A choice posts `set-board`, which the service
 writes to `board.json` and keeps until the next choice. With no `board.json` (a first run), the
 gather picks the unarchived `Bloom <version>` board with the most cards updated in the last 14

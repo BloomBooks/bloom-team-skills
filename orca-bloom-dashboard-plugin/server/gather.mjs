@@ -150,17 +150,17 @@ export function forBoard(cards, board) {
   return { kept, onBoard: id => !board || ids.has(id) };
 }
 
-// The States in which a card waits on a tester, a build or a release, with no work left for the developer.
-const DEVELOPER_DONE = ["Ready For Testing", "Waiting for build", "Waiting for publish"];
+// The unresolved States in which a card waits on a tester or a build, with no work left for the developer.
+const DEVELOPER_DONE = ["Ready For Testing", "Waiting for build"];
 
 /**
  * The boards that hold the gathered cards, for the page's board picker, as [{ name, cards }] in
- * the order of their names: `cards` counts the board's cards that are not in a DEVELOPER_DONE
- * State. A board whose cards are all in one is listed with 0, so it can still be chosen.
+ * the order of their names: `cards` counts the board's cards that are neither resolved nor in a
+ * DEVELOPER_DONE State. A board with no such card is listed with 0, so it can still be chosen.
  */
 export function boardCounts(cards) {
   const onEach = new Map();
-  for (const c of cards) if (c.board) onEach.set(c.board, (onEach.get(c.board) || 0) + (DEVELOPER_DONE.includes(c.state) ? 0 : 1));
+  for (const c of cards) if (c.board) onEach.set(c.board, (onEach.get(c.board) || 0) + (c.resolved || DEVELOPER_DONE.includes(c.state) ? 0 : 1));
   return [...onEach].map(([name, count]) => ({ name, cards: count })).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
 }
 
