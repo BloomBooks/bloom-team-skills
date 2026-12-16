@@ -93,14 +93,26 @@ export const runsBuild = (view, { head, changes, built }) =>
   view?.state === "ready" && !!built && unchanged({ head: view.commit, changes: view.changes }, { head, changes });
 
 /**
- * Starts BLOOM_EXE of the worktree `wt` with the arguments `args`, apart from the process that
- * starts it, so that Bloom stays open when that process ends. FEEDBACK=off keeps a reviewer's test
- * run out of Bloom's analytics, as Bloom's own go.sh does. Resolves once Bloom has started.
+ * The environment that a test build of Bloom starts with: `env` with FEEDBACK=off, which keeps a
+ * reviewer's test run out of Bloom's analytics, as Bloom's own go.sh does, and without
+ * BLOOM_AUTOMATION_MONITOR, which Bloom obeys under --automation (bloomArgs) and which can put the
+ * window that the reviewer wants to see off every monitor.
+ */
+export function bloomEnv(env) {
+  // Windows environment names ignore case, so a copy in any case would still reach Bloom.
+  const kept = Object.entries(env).filter(([name]) => name.toUpperCase() !== "BLOOM_AUTOMATION_MONITOR");
+  return { ...Object.fromEntries(kept), FEEDBACK: "off" };
+}
+
+/**
+ * Starts BLOOM_EXE of the worktree `wt` with the arguments `args` and the environment bloomEnv
+ * gives, apart from the process that starts it, so that Bloom stays open when that process ends.
+ * Resolves once Bloom has started.
  */
 export function startBloom(wt, args) {
   const exe = path.join(wt, BLOOM_EXE);
   return new Promise((resolve, reject) => {
-    const child = spawn(exe, args, { cwd: path.dirname(exe), detached: true, stdio: "ignore", env: { ...process.env, FEEDBACK: "off" } });
+    const child = spawn(exe, args, { cwd: path.dirname(exe), detached: true, stdio: "ignore", env: bloomEnv(process.env) });
     child.once("error", e => reject(new Error("could not start Bloom: " + e.message)));
     child.once("spawn", () => { child.unref(); resolve(); });
   });

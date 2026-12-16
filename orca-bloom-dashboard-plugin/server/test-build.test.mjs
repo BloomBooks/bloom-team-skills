@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
-import { canTest, statusFile, bloomLabel, bloomArgs, branchArgs, buildView, runsBuild, runBuild, START_MS } from "./test-build.mjs";
+import { canTest, statusFile, bloomLabel, bloomArgs, bloomEnv, branchArgs, buildView, runsBuild, runBuild, START_MS } from "./test-build.mjs";
 
 const PR = "https://github.com/BloomBooks/BloomDesktop/pull/8123";
 
@@ -33,6 +33,12 @@ test("a test build of Bloom starts while another Bloom runs, and its title names
   const args = bloomArgs(PR, "BL-17226");
   assert.ok(args.includes("--automation"));
   assert.equal(args[args.indexOf("--label") + 1], "BL-17226 PR 8123");
+});
+
+test("a test build of Bloom opens where the reviewer can see it, whatever BLOOM_AUTOMATION_MONITOR says, and sends no analytics", () => {
+  const mine = { PATH: "C:/bin", BLOOM_AUTOMATION_MONITOR: "0", Bloom_Automation_Monitor: "headless", FEEDBACK: "on" };
+  assert.deepEqual(bloomEnv(mine), { PATH: "C:/bin", FEEDBACK: "off" });
+  assert.equal(mine.BLOOM_AUTOMATION_MONITOR, "0", "bloomEnv must not change the environment it is given");
 });
 
 const building = { pr: PR, worktree: "D:/wt", setup: "bash ./init.sh", state: "building", step: "setup", startedAt: 1000 };
