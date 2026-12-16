@@ -872,12 +872,7 @@ export const sourceCommands = {
         return json(await serviceJson(service, p));
     },
     async "supabase-logs"(args) {
-        // Supabase's errors can quote the values that a query failed on, so they are covered too.
-        try {
-            return hideOpdsSecrets(await supabaseLogs(args));
-        } catch (error) {
-            throw new Error(hideOpdsSecrets(error.message));
-        }
+        return supabaseLogs(args);
     },
     async contentful(args) {
         return json(await contentfulPublic("cdn.contentful.com", CONTENTFUL_DELIVERY_KEY, args[0]));
@@ -946,17 +941,6 @@ export function supabaseLogsRequest(args, now = Date.now()) {
     if (start >= end) throw new Error("--since must be before --until");
     if (end - start > SUPABASE_LOGS_MAX_MS) throw new Error("Supabase reads at most 24 hours of logs at a time; give a --since and an --until that are closer together");
     return { service: SUPABASE_LOGS_SERVICES[env], start, end, functionName, errors, search: undoGitBashPath(search), limit: Number(limit), sql: sql?.startsWith("@") ? requestBody(sql) : sql };
-}
-
-/**
- * Hides the secret half of each OPDS key (key=<user name>:<secret>) in a text, all but its last 4
- * characters, so that the key can still be told from another. The colon may be URL-encoded, more
- * than once when the URL was itself a parameter of another. The user name's length is bounded, well
- * over an encoded email address, to keep this quick on a text that repeats "key=".
- */
-export function hideOpdsSecrets(text) {
-    return text.replace(/(key(?:=|%(?:25)*3D)(?:(?!%(?:25)*3A)[^\s&:"<>|]){0,400}(?::|%(?:25)*3A))((?:(?!%(?:25)*26)[^\s&"'<>|\\])+)/gi,
-        (_, start, secret) => `${start}***${secret.length > 4 ? secret.slice(-4) : ""}`);
 }
 
 /** The rows that a ClickHouse query finds in a Supabase project's logs of that time. */

@@ -112,10 +112,8 @@ supabase-logs --function fs --since 2026-12-15T22:40Z --until 2026-12-15T23:10Z 
   supabase-logs --since 6h --sql "select log_attributes['response.status_code'] as status, count() as n from logs where source = 'function_edge_logs' group by status limit 50"
   ```
 
-Logged request addresses hold the callers' OPDS keys (`key=<user name>:<secret>`). The command hides
-the secret, all but its last 4 characters, in everything it prints. It can't recognize a secret that
-your own query has cut out of its address, so don't write such a query. The logs also hold users'
-email and IP addresses: don't copy those to a card or a PR.
+The logs hold users' email and IP addresses, and the callers' whole OPDS keys
+(`key=<user name>:<secret>`) in request addresses: don't copy those to a card or a PR.
 
 ## When a command fails
 

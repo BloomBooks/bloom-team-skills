@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
-import { bookFolderName, configure, hideOpdsSecrets, parseReadonlyTarget, s3Listing, sourceCommands, supabaseLogsRequest, unzip, withQueryParameters } from "./sources.mjs";
+import { bookFolderName, configure, parseReadonlyTarget, s3Listing, sourceCommands, supabaseLogsRequest, unzip, withQueryParameters } from "./sources.mjs";
 
 test("s3Listing reads each file's key and size whatever other elements S3 puts between them", () => {
     const xml = `<?xml version="1.0" encoding="UTF-8"?><ListBucketResult><KeyCount>2</KeyCount><IsTruncated>true</IsTruncated>`
@@ -213,22 +213,6 @@ test("supabase-logs refuses arguments that it can't carry out", () => {
     refused(/at most 24 hours/, "--since", "25h");
 });
 
-test("hideOpdsSecrets leaves a key's user name and last 4 characters, however its address is encoded", () => {
-    const hidden = [
-        ["opds?lang=en&key=user%40example.com%3AaBcD1234wxyz&src=dev", "opds?lang=en&key=user%40example.com%3A***wxyz&src=dev"],
-        ["opds?key=user@example.com:aBcD1234wxyz", "opds?key=user@example.com:***wxyz"],
-        ["opds?key=user%40example.com%3aaBcD%2B34wxyz | next", "opds?key=user%40example.com%3a***wxyz | next"],
-        ["r?to=%2Fopds%3Fkey%3Duser%2540example.com%253AaBcD1234wxyz%26lang%3Den", "r?to=%2Fopds%3Fkey%3Duser%2540example.com%253A***wxyz%26lang%3Den"],
-        ["opds?key=o'brien%40example.com%3AaBcD1234wxyz&src=dev", "opds?key=o'brien%40example.com%3A***wxyz&src=dev"],
-        ["opds?key=a%26b%40example.com%3AaBcD1234wxyz", "opds?key=a%26b%40example.com%3A***wxyz"],
-        ["key=a%40b.org%3Asecret1111 key=c%40d.org:secret2222", "key=a%40b.org%3A***1111 key=c%40d.org:***2222"],
-        ["key=user%40example.com%3AaBcD", "key=user%40example.com%3A***"],
-        ['{"url":"https://x.co/opds?key=u:secret5555","key":"a:b"}', '{"url":"https://x.co/opds?key=u:***5555","key":"a:b"}'],
-    ];
-    for (const [text, expected] of hidden) assert.equal(hideOpdsSecrets(text), expected);
-    for (const text of ["opds?key=user%40example.com&src=a:bcdefghij", "GET | 200 | https://x.co/functions/v1/fs/a%3Ab"]) assert.equal(hideOpdsSecrets(text), text);
-});
-
 // What Supabase holds of one function's request, its console output and its shutdown.
 const opdsId = "55f4a63f-d9a3-46aa-b5b8-1af1487cedfb";
 const opdsRows = [
@@ -245,11 +229,11 @@ const supabase = (rows) => (url) => {
     return new Response(JSON.stringify({ result }), { headers: { "Bloom-Bot-Forwarded": "yes" } });
 };
 
-test("supabase-logs prints each row's time, function, level, status and message, what a shutdown used, and no key's secret", async () => {
+test("supabase-logs prints each row's time, function, level, status and message, and what a shutdown used", async () => {
     await withToolServer(supabase(opdsRows), async () => {
         assert.deepEqual((await sourceCommands["supabase-logs"](["--env", "staging"])).split("\n"), [
             "2026-12-15T23:39:12.907Z | opds | log | - | shutdown: reason EarlyDrop, cpu_time_used 915 ms, memory_used 11.2 MB (heap 8.1 MB, external 3.0 MB)",
-            "2026-12-15T22:52:16.214Z | opds | - | 200 | GET | 200 | https://x.supabase.co/functions/v1/opds?key=user%40example.com%3A***wxyz",
+            "2026-12-15T22:52:16.214Z | opds | - | 200 | GET | 200 | https://x.supabase.co/functions/v1/opds?key=user%40example.com%3AaBcD1234wxyz",
             "2026-12-15T22:52:15.576Z | another-id | warning | - | opds: page size 500",
         ]);
         assert.match(await sourceCommands["supabase-logs"](["--limit", "3"]), /^only the 3 newest rows between /);
@@ -302,29 +286,26 @@ test("supabase-logs refuses a search that Supabase can't run, before sending it"
     }
 });
 
-test("supabase-logs sends a query of your own as it is, from a file too, and prints its rows as JSON without any key's secret", async (t) => {
+test("supabase-logs sends a query of your own as it is, from a file too, and prints its rows as JSON", async (t) => {
     const file = tempDir(t);
     const sql = "select log_attributes['request.url'] as url\nfrom logs limit 1";
     fs.writeFileSync(file, sql);
     for (const argument of [sql, `@${file}`]) {
         const sent = await withToolServer(supabase([{ url: "https://x.co/opds?key=user%40example.com:aBcD1234wxyz" }]), async () => {
-            assert.deepEqual(JSON.parse(await sourceCommands["supabase-logs"](["--sql", argument])), [{ url: "https://x.co/opds?key=user%40example.com:***wxyz" }]);
+            assert.deepEqual(JSON.parse(await sourceCommands["supabase-logs"](["--sql", argument])), [{ url: "https://x.co/opds?key=user%40example.com:aBcD1234wxyz" }]);
         });
         assert.equal(sent.length, 1);
         assert.equal(new URL(sent[0].url).searchParams.get("sql"), sql);
     }
 });
 
-test("supabase-logs reports a query that Supabase answers with an error, without any key's secret", async () => {
-    const message = "Cannot parse string 'https://x.co/opds?key=user%40example.com%3AaBcD1234wxyz&src=dev' as Int32";
+test("supabase-logs reports a query that Supabase answers with an error", async () => {
+    const message = "no such column";
     for (const error of [message, { code: 400, errors: [], message, status: "INVALID_ARGUMENT" }]) {
         await withToolServer(() => new Response(JSON.stringify({ error }), { headers: { "Bloom-Bot-Forwarded": "yes" } }), async () => {
-            await assert.rejects(sourceCommands["supabase-logs"](["--sql", "select x from logs"]), { message: `Supabase could not run the query: ${message.replace("aBcD1234", "***")}` });
+            await assert.rejects(sourceCommands["supabase-logs"](["--sql", "select x from logs"]), { message: `Supabase could not run the query: ${message}` });
         });
     }
-    await withToolServer(() => new Response(message, { status: 400, headers: { "Bloom-Bot-Forwarded": "yes" } }), async () => {
-        await assert.rejects(sourceCommands["supabase-logs"](["--sql", "select x from logs"]), (error) => /\*\*\*wxyz/.test(error.message) && !error.message.includes("1234"));
-    });
 });
 
 for (const command of ["parse-public", "parse"]) {
