@@ -7,7 +7,7 @@ import vm from "node:vm";
 
 const context = vm.createContext({});
 vm.runInContext(fs.readFileSync(new URL("./row.js", import.meta.url), "utf8"), context);
-const { claimAgo, claimedBy, daysAgo, drawWhenReleased, historyVerb, listNote, nameList, nightlyReviewableUrl } = context;
+const { claimAgo, claimedBy, daysAgo, drawWhenReleased, historyVerb, listNote, nameList, nightlyReviewableUrl, readinessButtonText } = context;
 
 test("daysAgo counts calendar days in the viewer's time zone, not 24-hour spans", () => {
   const now = new Date(2026, 11, 3, 9, 0);
@@ -129,4 +129,11 @@ test("drawWhenReleased: a release that the document never hears of counts once t
   draw(() => {});
   handlers.blur();
   assert.equal(later.length, 2, "the window lost focus while held");
+});
+
+test("a release readiness button says Refresh only while a check's results show", () => {
+  assert.equal(readinessButtonText({}), "Check", "never checked");
+  assert.equal(readinessButtonText({ report: [] }), "Refresh", "a check that found nothing is still a result");
+  assert.equal(readinessButtonText({ error: "timed out" }), "Check", "the last check failed");
+  assert.equal(readinessButtonText({ report: [], running: true }), "Checking…");
 });

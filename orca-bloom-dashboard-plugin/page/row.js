@@ -345,6 +345,11 @@ function daysAgo(iso, now = new Date()) {
 function claimAgo(hours) {
   return hours >= 1 ? `${hours} h ago` : "less than an hour ago";
 }
+// The text of a product's button under Release readiness: Refresh only while the results of a check
+// show, so a product that has not been checked, or whose last check failed, says Check.
+function readinessButtonText({ running, report, error }) {
+  return running ? "Checking…" : report && !error ? "Refresh" : "Check";
+}
 // Names as words: "a", "a and b", "a, b and c".
 function nameList(names) {
   return names.length < 3 ? names.join(" and ") : names.slice(0, -1).join(", ") + " and " + names.at(-1);

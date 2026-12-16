@@ -823,7 +823,7 @@ const cardUrl = id => "https://issues.bloomlibrary.org/youtrack/issue/" + id;
 const isoDate = s => String(s || "").replace(/^(\d{4})(\d\d)(\d\d)(?:T(\d\d)(\d\d)(\d\d)([+-]\d\d)(\d\d))?$/, (m, y, mo, d, h, mi, se, zh, zm) => h ? `${y}-${mo}-${d}T${h}:${mi}:${se}${zh}:${zm}` : `${y}-${mo}-${d}`);
 function renderReadiness(targets, bloompub) {
   document.getElementById("readiness-targets").replaceChildren(...(targets || []).map(t => {
-    const run = action("orca skill rr-refresh", `Run release-readiness for ${t.name}`, t.running ? "Checking…" : "Refresh",
+    const run = action("orca skill rr-refresh", `Run release-readiness for ${t.name}`, readinessButtonText(t),
       () => act({ action: "readiness", target: t.key }, "Couldn't check " + t.name), "readiness:" + t.key);
     run.disabled = !!t.running;
     const head = el("div", { class: "rr-head" }, el("h3", {}, t.name),
