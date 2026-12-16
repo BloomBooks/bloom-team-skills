@@ -2,6 +2,12 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
 
 ---
 
+## 2026-12-15 — A `git push` over SSH hung with no prompt partway through a session
+
+- **Cut:** On Steve's machine the first `git push` of a session went through, but a second push 40 minutes later (and a `git fetch`) hung for over 5 minutes with an open `ssh.exe ... git-receive-pack` and no output, twice. Git Bash's own `ssh` has no key (`Permission denied (publickey)`), so git uses Windows OpenSSH, whose agent was probably waiting on an approval prompt the agent could not see. A push over HTTPS with `-c credential.helper="!gh auth git-credential"` worked at once.
+- **Idea:** In `windows-agent-gotchas`, name the symptom (push or fetch sits on `ssh.exe` with no output) and the HTTPS-with-gh fallback; have preflight run its pushes with a time limit so a hang shows as a failure instead of a stalled run.
+- **Context:** BloomDesktop BL-17499, PR 9261; Claude Opus 5.5 from Steve McConnel's machine during preflight.
+
 ## 2026-12-14 — devin-review: Devin errors with "git provider rate limit"
 
 - **Cut:** Since about 18:00 UTC on 2026-12-14, Devin review jobs have ended with `status: errored` and "Devin Review could not finish: git provider rate limit", in at least six sessions (Greenhouse workers, BL-17460 in bloom-core-supabase and BloomLibrary2, bloom-image-gallery PR 36). A re-trigger errored the same way. The limit is on Devin's side, so nothing visible tells how big it is or when it resets: the message has no numbers, the jobs API sends no rate-limit headers, and the developer's own GitHub quota was nearly full. `devin-review` treats `error_message` as a generic failure; it does not say this one is transient, or when to fall back to a substitute reviewer.

@@ -46,7 +46,9 @@ product (`channel: "consumer"`): what is on bloom-player's `release` that the pr
 version lacks. `playerVersion` is the version it ships, read from the lockfile where it publishes
 from (`shippedFrom`): Bloom Library's `release` branch, the Bloom Desktop beta's `Version<beta>`
 branch (the live Beta Publish config's version), Bloom Reader's `release` branch, and BloomPUB
-Viewer's latest GitHub release. Report each as its own section after the merge, titled with the
+Viewer's latest GitHub release. `playerLatest` is npm's `latest` bloom-player: when it equals
+`playerVersion`, the waiting commits are in no bloom-player version yet, so say that the product has
+nothing newer to take. Report each as its own section after the merge, titled with the
 product and version ("Bloom Reader, on bloom-player 2.20.2"), with the same holding-up, no-card and
 resolved lines; a card that holds one up is merged but not yet shipped there.
 

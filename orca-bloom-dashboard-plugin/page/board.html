@@ -124,7 +124,7 @@
   </section>
 
   <section class="group" id="grabs" hidden>
-    <h2>Review up for grabs <span class="info" tabindex="0" role="button" aria-label="About this list" aria-describedby="grabs-tip"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg><span class="tip" role="tooltip" id="grabs-tip">PRs of cards in Ready For Code Review on this board that nobody reviews yet: the PRs that people opened first, then the Greenhouse workers' PRs: first the ones that block something, such as the nightly (🚧, it cannot pass without them), then the rest, each by the priority of their workstream or project on the Greenhouse, and within each, the card that has waited longest first. Nobody reviews a PR when no one but the card's assignees, bots and agents has commented or reviewed on the PR. The first comment or review makes that person the PR's reviewer, and the card moves to their "Back with you for review"; the card's other PRs stay here until someone reviews them too. A PR that asks anyone, by name, for a review is on that person's "Yours to review" instead. Claim adds you as the PR's reviewer on GitHub, so the PR moves to your "Yours to review" and leaves everyone else's list at their next read. A claimed PR whose claimer has submitted no review in more than 18 weekday hours (Saturday and Sunday do not count) comes back to this list in its usual place, marked "⏳ claimed by" its claimer and how long ago. Its Take over button adds you as a reviewer, as Claim does; the first claimer's request stays on the PR. A request that a PR's author made for a named person is not a claim, so that PR does not come back. Read every 15 minutes while this window shows.</span></span></h2>
+    <h2>Review up for grabs <span class="info" tabindex="0" role="button" aria-label="About this list" aria-describedby="grabs-tip"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg><span class="tip" role="tooltip" id="grabs-tip">PRs of cards in Ready For Code Review on this board that nobody reviews yet: the PRs that people opened first, then the Greenhouse workers' PRs: first the ones that block something, such as the nightly (🚧, it cannot pass without them), then the rest, each by the priority of their workstream or project on the Greenhouse, and within each, the card that has waited longest first. Someone reviews a PR once they approve it, ask for changes, or comment after they claimed it or were asked to review it; the PR then leaves this list, and the card's other PRs stay here until someone reviews them too. A comment alone does not take the review: the PR stays here for everyone else, marked with who commented, and is on the commenter's own "Back with you for review". A PR that asks anyone, by name, for a review is on that person's "Yours to review" instead. Claim adds you as the PR's reviewer on GitHub, so the PR moves to your "Yours to review" and leaves everyone else's list at their next read. A claimed PR whose claimer has submitted no review in more than 18 weekday hours (Saturday and Sunday do not count) comes back to this list in its usual place, marked "⏳ claimed by" its claimer and how long ago. Its Take over button adds you as a reviewer, as Claim does; the first claimer's request stays on the PR. A request that a PR's author made for a named person is not a claim, so that PR does not come back. Read every 15 minutes while this window shows.</span></span></h2>
     <ul class="lines" id="grabs-list"></ul>
   </section>
 
@@ -790,7 +790,8 @@ function renderBack(items) {
 // listed only under "Yours to review".
 function renderGrabs(items) {
   const ul = document.getElementById("grabs-list");
-  ul.replaceChildren(...(items || []).filter(f => !requestedPrs.has(f.pr)).map(f => lineItem({ ...f, followUp: f.claims?.length ? "grab-claimed" : "grab" }, f.readyAt, `By ${f.author}; in Ready For Code Review since`, [claimButton(f.pr, true, !!f.claims?.length), reviewOrcaButton(f.pr)])));
+  ul.replaceChildren(...(items || []).filter(f => !requestedPrs.has(f.pr)).map(f => lineItem({ ...f, followUp: f.claims?.length ? "grab-claimed" : "grab" }, f.readyAt, `By ${f.author}; in Ready For Code Review since`, [
+    f.commenters?.length ? el("span", { class: "merged-by", title: "Commented on this PR without claiming its review, approving it or asking for changes" }, nameList(f.commenters) + " commented") : null, claimButton(f.pr, true, !!f.claims?.length), reviewOrcaButton(f.pr)])));
   document.getElementById("grabs").hidden = !showUnreadable(ul, unavailable.upForGrabs, items) && !ul.childNodes.length;
 }
 // The "Work on it" button of a line under "Yours to start" or "Work up for grabs": runs
@@ -852,7 +853,7 @@ function bloompubRelease(v) {
     return b;
   });
   return el("div", { class: "rr-entry" },
-    el("p", { class: "rr-verdict rr-line" }, el("span", {}, el("strong", {}, "Release"), v.line ? ": " + v.line : ""), ...buttons),
+    el("p", { class: "rr-verdict rr-line" }, el("span", {}, el("strong", {}, "BloomPUB Viewer release"), v.line ? ": " + v.line : ""), ...buttons),
     v.run ? underWay(v.run) : null,
     v.fixReport ? keptOpen("bloompub-fix-report", "The fix's report", el("pre", { class: "rr-report" }, v.fixReport.report)) : null);
 }

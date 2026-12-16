@@ -63,10 +63,26 @@ export function checkScripts(packageJson) {
 export const fixWorktree = worktrees => namedWorktree(worktrees, FIX_RUN_NAME);
 
 /**
+ * When the draft that `state` waits on was published, in ms, or null while it is still a draft.
+ * `release` is that release as GitHub has it: a person can publish it there, without the dashboard.
+ */
+export const draftPublishedAt = (state, release) => state?.phase === "draft" && release.id === state.releaseId && !release.draft ? Date.parse(release.published_at) : null;
+
+/**
+ * Whether npm's latest bloom-player is one that the Viewer does not ship, from the last bloom-player
+ * check's report, or null before one. Commits on bloom-player's release branch do not count until a
+ * bloom-player version has them, because a Viewer release can only take a version.
+ */
+export function viewerBehind(report) {
+  const entry = report?.find(e => e.channel === "consumer" && e.repo === VIEWER_REPO);
+  return entry ? entry.playerVersion !== entry.playerLatest : null;
+}
+
+/**
  * What the BloomPUB Viewer section shows of the release: a status line (or "") and its buttons
  * ({ action, label, enabled, reason, href? }). `state` is the release's saved state (or null),
- * `run` the Fix in Orca worktree when one exists, and `behind` how many bloom-player commits the
- * Viewer's shipped version lacks, from the last bloom-player check (null before one).
+ * `run` the Fix in Orca worktree when one exists, and `behind` whether
+ * a newer bloom-player waits for the Viewer (viewerBehind).
  */
 export function releaseView(state, run, behind) {
   const release = { action: "bloompub-release-start", label: "Release BloomPUB Viewer", enabled: true,
@@ -93,6 +109,8 @@ export function releaseView(state, run, behind) {
         { label: "Open the draft", href: state.releaseUrl, enabled: true, reason: "Read or edit the notes on GitHub before publishing" },
         { action: "bloompub-release-publish", label: `Publish ${v}`, enabled: true, reason: `Publishes the ${v} draft as GitHub's latest release, with the notes it has on GitHub now; users get a toast about it on their next run` }] };
     case "published":
+      // A finished release is news only beside the Viewer's part of a check.
+      if (behind === null) return { line: "", actions: [] };
       return { line: `${v} was published ${new Date(state.at).toLocaleDateString()}.`, actions: behind ? [release] : [] };
     default:
       throw new Error(`unknown BloomPUB Viewer release phase "${state.phase}"`);

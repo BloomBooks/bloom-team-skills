@@ -81,7 +81,9 @@ export function workerOwner(comments) {
  * the person whose Greenhouse worker opened it (owner, or ""), its workstream's emoji
  * (workstreamOf), the open claims on it (claims: openClaims in claims.mjs, [{ by, at }]), the
  * developer's latest review that approved or asked for changes (myVerdict: "approved", "changes"
- * or ""), GitHub's mergeStateStatus (mergeState, "" when not given), and the branch that it merges
+ * or ""), the people who took on its review (took: those who approved it or asked for changes, and
+ * those who commented or reviewed after they were asked to review it or claimed it; a comment alone
+ * takes nothing on), GitHub's mergeStateStatus (mergeState, "" when not given), and the branch that it merges
  * into (base, "" when not given).
  */
 export function prFacts(pr, me) {
@@ -108,6 +110,12 @@ export function prFacts(pr, me) {
   if (pr.merged && pr.mergedAt && login(pr.mergedBy) === me && author !== me) myActs.push({ at: new Date(pr.mergedAt).toISOString(), act: "merged", comments: 0 });
   myActs.sort((a, b) => a.at.localeCompare(b.at));
   const myVerdict = (people[me]?.acts || []).filter(a => a.act === "approved" || a.act === "changes").at(-1)?.act || "";
+  const asked = {}; // login -> when their latest review request was made
+  for (const e of pr.timelineItems?.nodes || []) {
+    const who = login(e.requestedReviewer), at = e.createdAt && new Date(e.createdAt).toISOString();
+    if (who && at && !(asked[who] > at)) asked[who] = at;
+  }
+  const took = Object.keys(people).filter(who => people[who].acts.some(a => a.act !== "commented" || a.at >= asked[who]));
   const byWorker = byGreenhouseWorker(pr.title);
   // Reviewable's replies arrive as reviews, so the author's count too.
   const theirs = [
@@ -123,7 +131,7 @@ export function prFacts(pr, me) {
     mergedAt: pr.mergedAt || "", mergedBy: login(pr.mergedBy), mergedByName: pr.mergedBy?.name || login(pr.mergedBy), openedAt: pr.createdAt || "",
     requested: (pr.reviewRequests?.nodes || []).map(n => login(n.requestedReviewer)).filter(Boolean),
     claims: openClaims({ requested: (pr.reviewRequests?.nodes || []).map(n => n.requestedReviewer?.login).filter(Boolean), events: pr.timelineItems?.nodes || [], reviews: pr.reviews.nodes }),
-    people, mine, myActs, myVerdict, mergeState: pr.mergeStateStatus || "", authorAt: theirs.at(-1) || "",
+    people, took, mine, myActs, myVerdict, mergeState: pr.mergeStateStatus || "", authorAt: theirs.at(-1) || "",
     additions: pr.additions ?? null, deletions: pr.deletions ?? null,
   };
 }
@@ -144,8 +152,8 @@ export function isAssignee(who, name, assignees, known = {}) {
  * reviewed on any of its PRs (prFacts records), apart from that PR's author, bots and an agent's
  * posts, and apart from anyone who is or ever was assigned to the card (assignees, as for
  * isAssignee): that is their own work, even on a PR the Bloom bot opened under someone else's
- * account. "Back with you for review" is the cards whose reviewers include the developer, and
- * "Review up for grabs" (up-for-grabs.mjs) the PRs that have none of their own.
+ * account. "Review up for grabs" (up-for-grabs.mjs) tells those who took on a PR's review from those
+ * who only commented.
  */
 export function cardReviewers(prs, assignees, known = {}) {
   const out = new Set();
@@ -155,7 +163,9 @@ export function cardReviewers(prs, assignees, known = {}) {
 
 /**
  * What the reviewer rules need from YouTrack about card `id`: { summary, state, assignees, readyAt }.
- * assignees is everyone who is or ever was assigned to it ([{ login, fullName }]); readyAt is
+ * assignees is everyone whose own work it is ([{ login, fullName }]): its assignee now, and everyone
+ * assigned to it before it first reached Ready For Code Review. An assignment after that has often
+ * only asked a reviewer a question, so once it ends it does not count. readyAt is
  * when it last moved to Ready For Code Review ("" if never). null when the card cannot be read.
  */
 export async function cardFacts(yt, id) {
@@ -165,8 +175,15 @@ export async function cardFacts(yt, id) {
   const history = await yt(`/issues/${id}/activities`, { categories: "CustomFieldCategory", fields: "timestamp,field(name),added(name,login,fullName),removed(name,login,fullName)", $top: "2000" });
   const assignees = new Map();
   for (const u of [value("Assignee")].flat()) if (u?.login) assignees.set(u.login, u);
-  for (const a of history) if (a.field?.name === "Assignee") for (const u of [...(a.added || []), ...(a.removed || [])]) if (u?.login) assignees.set(u.login, u);
-  const ready = Math.max(0, ...history.filter(a => a.field?.name === "State" && (a.added || []).some(v => v.name === READY_FOR_REVIEW)).map(a => a.timestamp));
+  const readyTimes = history.filter(a => a.field?.name === "State" && (a.added || []).some(v => v.name === READY_FOR_REVIEW)).map(a => a.timestamp);
+  const ready = Math.max(0, ...readyTimes), firstReady = Math.min(...readyTimes);
+  const changes = history.filter(a => a.field?.name === "Assignee");
+  const added = new Set(changes.flatMap(a => a.added || []).map(u => u.login));
+  for (const a of changes) {
+    if (a.timestamp <= firstReady) for (const u of a.added || []) if (u?.login) assignees.set(u.login, u);
+    // Someone removed but never added was assigned when the card was made.
+    for (const u of a.removed || []) if (u?.login && !added.has(u.login)) assignees.set(u.login, u);
+  }
   return { summary: i.summary, state: value("State")?.name ?? "", assignees: [...assignees.values()], readyAt: ready ? new Date(ready).toISOString() : "" };
 }
 
@@ -263,14 +280,14 @@ export async function reviewedCards(yt, githubLogin, youtrackLogin, justHandled 
       if (r.items.length < 100) return items;
     }
   };
-  const [reviewedBy, commenter, merged] = await Promise.all([search("reviewed-by"), search("commenter"), mergedByMe(githubLogin)]);
+  const [reviewedBy, commenter, merged, inReview] = await Promise.all([search("reviewed-by"), search("commenter"), mergedByMe(githubLogin), handledInReview(yt, me)]);
   const found = new Map(); // url -> { owner, repo, number }
   for (const i of [...reviewedBy, ...commenter]) {
     const [owner, repo] = i.repository_url.split("/").slice(-2);
     found.set(i.html_url, { owner, repo, number: i.number });
   }
   for (const { url, ...pr } of merged) found.set(url, pr);
-  addJustHandled(found, justHandled);
+  addJustHandled(found, [...justHandled, ...inReview]);
 
   const prs = [...found.values()];
   const data = await graphqlBatches(prs.map((p, n) => `p${n}: repository(owner: ${JSON.stringify(p.owner)}, name: ${JSON.stringify(p.repo)}) { pullRequest(number: ${p.number}) { ${prFields("comments { totalCount }")} } }`));
@@ -303,9 +320,23 @@ export async function reviewedCards(yt, githubLogin, youtrackLogin, justHandled 
 }
 
 /**
+ * The URLs of the PRs of every card in Ready For Code Review that the developer me (a lower-case
+ * GitHub login) commented on, reviewed or merged, read card by card: GitHub's search by commenter
+ * can leave out a PR that the developer did comment on, and mergedByMe reaches back only as far as
+ * History. A merged or closed PR counts for FOLLOW_UP_DAYS after the developer's last act on it.
+ * yt is as for reviewedCards, and ask as for graphqlBatches.
+ */
+export async function handledInReview(yt, me, ask = undefined) {
+  const since = new Date(Date.now() - FOLLOW_UP_DAYS * 864e5).toISOString();
+  const ids = (await yt("/issues", { query: `project: BL State: {${READY_FOR_REVIEW}}`, fields: "idReadable", $top: "500" })).map(i => i.idReadable);
+  const prs = [...(await cardPrs(ids, me, ask)).values()].flat();
+  return [...new Set(prs.filter(p => p.myActs.length && ((!p.merged && !p.closed) || p.myActs.at(-1).at >= since)).map(p => p.url))];
+}
+
+/**
  * Adds to `found` (Map url -> { owner, repo, number }, the PRs that reviewedCards reads) the PRs
- * whose URLs are `urls`, which the developer has just reviewed or merged: GitHub's search may not
- * list them yet. A URL that is no PR's, or that `found` has, is left out.
+ * whose URLs are `urls`, which the developer reviewed or merged and GitHub's search may not list.
+ * A URL that is no PR's, or that `found` has, is left out.
  */
 export function addJustHandled(found, urls) {
   for (const url of urls) {

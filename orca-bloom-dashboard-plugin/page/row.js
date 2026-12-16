@@ -345,12 +345,16 @@ function daysAgo(iso, now = new Date()) {
 function claimAgo(hours) {
   return hours >= 1 ? `${hours} h ago` : "less than an hour ago";
 }
+// Names as words: "a", "a and b", "a, b and c".
+function nameList(names) {
+  return names.length < 3 ? names.join(" and ") : names.slice(0, -1).join(", ") + " and " + names.at(-1);
+}
 // Who claimed a PR's review and when, from its claims ([{ by, hours }], oldest first):
 // "claimed by hatton 20 h ago", "claimed by hatton 30 h ago and JohnThomson 20 h ago".
 function claimedBy(claims) {
   const each = (claims || []).map(c => `${c.by} ${claimAgo(c.hours)}`);
   if (!each.length) return "";
-  return "claimed by " + (each.length < 3 ? each.join(" and ") : each.slice(0, -1).join(", ") + " and " + each.at(-1));
+  return "claimed by " + nameList(each);
 }
 // What the developer did on a History line, in words: `kind` is "finished" (their own PR),
 // "worked", "reviewed" (someone else's PR) or "card" (a YouTrack card), and `d` is standup.mjs's didOf summary of the

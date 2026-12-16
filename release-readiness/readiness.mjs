@@ -210,6 +210,13 @@ function playerConsumers(betaVersion) {
     });
 }
 
+/** The bloom-player version that npm's `latest` tag names: the newest one a product can ship. */
+async function latestPlayer() {
+    const response = await fetch("https://registry.npmjs.org/-/package/bloom-player/dist-tags", { signal: AbortSignal.timeout(30_000) });
+    if (!response.ok) throw new Error(`npm answered HTTP ${response.status} for bloom-player`);
+    return (await response.json()).latest;
+}
+
 const ids = (text) => [...new Set(text.match(CARD_ID) ?? [])];
 const firstLine = (comment) => comment.split("\n")[0];
 
@@ -243,8 +250,9 @@ if (target) {
     if (target.repo === "BloomBooks/bloom-player") {
         const beta = (await publishConfigs()).find((c) => c.channel === "beta");
         if (!beta) throw new Error("TeamCity has no live Beta Publish config, so the Bloom Desktop beta branch is unknown");
+        const playerLatest = await latestPlayer();
         for (const c of playerConsumers(beta.version)) {
-            report.push({ config: `bloom-player release not yet in ${c.name}`, repo: c.repo, shippedFrom: c.ref, playerVersion: c.playerVersion, channel: "consumer", ...(await waiting(c.pending)), versionCardsNotWaiting: null });
+            report.push({ config: `bloom-player release not yet in ${c.name}`, repo: c.repo, shippedFrom: c.ref, playerVersion: c.playerVersion, playerLatest, channel: "consumer", ...(await waiting(c.pending)), versionCardsNotWaiting: null });
         }
     }
 }
