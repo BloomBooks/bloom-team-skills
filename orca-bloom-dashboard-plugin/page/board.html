@@ -20,7 +20,7 @@
     <span class="toolbar-name">Bloom Developer Dashboard</span></span>
     <span class="toolbar-who"><span id="bar-who"></span> <select id="board" class="board-pick" aria-label="The Kanban Board whose cards show" title="Show your cards on another Kanban Board. The dashboard keeps your choice."></select></span>
     <span class="toolbar-side end"><button type="button" class="service-chip" id="service" title="The dashboard service: what it reads, the code it runs, and Restart"><span class="service-dot" aria-hidden="true"></span><span class="service-label">Service</span></button><span class="toolbar-checked" id="checked"></span>
-    <button type="button" class="refresh" id="check-now" title="Read cards, PRs, branches, review marks and the slower lists (History, Back with you for review) again now. While this window shows, cards and PRs are read every minute, and agents, commits and preflight steps arrive as they happen."><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg><span id="check-label">Refresh</span></button></span>
+    <button type="button" class="refresh" id="check-now" title="Read again now: first, in about a second, the States of the cards and PRs shown, your open PRs, your review requests and the cards assigned to you; then the rest of the cards, PRs and branches, and last the slower lists (History, Back with you for review), each showing as it arrives. While this window shows, cards and PRs are read every minute, and agents, commits and preflight steps arrive as they happen."><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg><span id="check-label">Refresh</span></button></span>
   </div>
 </div>
 
@@ -823,12 +823,12 @@ const cardUrl = id => "https://issues.bloomlibrary.org/youtrack/issue/" + id;
 const isoDate = s => String(s || "").replace(/^(\d{4})(\d\d)(\d\d)(?:T(\d\d)(\d\d)(\d\d)([+-]\d\d)(\d\d))?$/, (m, y, mo, d, h, mi, se, zh, zm) => h ? `${y}-${mo}-${d}T${h}:${mi}:${se}${zh}:${zm}` : `${y}-${mo}-${d}`);
 function renderReadiness(targets, bloompub) {
   document.getElementById("readiness-targets").replaceChildren(...(targets || []).map(t => {
-    const run = action("orca skill", `Run release-readiness for ${t.name}`, t.running ? "Checking…" : t.at ? "Check again" : "Check",
+    const run = action("orca skill rr-refresh", `Run release-readiness for ${t.name}`, readinessButtonText(t),
       () => act({ action: "readiness", target: t.key }, "Couldn't check " + t.name), "readiness:" + t.key);
     run.disabled = !!t.running;
     const head = el("div", { class: "rr-head" }, el("h3", {}, t.name),
       t.at && !t.running ? el("span", { class: "when", title: "Checked " + new Date(t.at).toLocaleString() }, "checked " + daysAgo(new Date(t.at).toISOString()).toLowerCase()) : null,
-      run, t.merge ? mergeButton(t) : null, t.conflict ? conflictButton(t) : null);
+      t.merge ? mergeButton(t) : null, t.conflict ? conflictButton(t) : null, run);
     const body = t.error ? [el("p", { class: "unreadable", role: "status" }, "The check failed: " + t.error)] : (t.report || []).map(e => e.channel === "follow" ? followReadiness(t, e) : readinessEntry(e));
     if (t.run) body.unshift(underWay(t.run));
     else if (t.conflictReport) body.unshift(...conflictReport(t));
@@ -898,6 +898,8 @@ function followReadiness(t, e) {
     n ? keptOpen("follow:" + t.key, "The commits, newest first",
       el("ul", { class: "lines" }, ...[...e.commits].reverse().map(c => lineItem({ summary: c.title, id: c.commit, url: `https://github.com/${e.repo}/commit/${c.commit}` }, isoDate(c.date), "By " + c.author + ";")))) : null);
 }
+// A line of card ids, each toned by its State; nothing when there are no cards.
+const idLine = (label, cards) => cards?.length ? el("p", { class: "rr-ids" }, label + ": ", ...cards.flatMap((c, i) => [i ? ", " : "", toned(cardUrl(c.id), c.id, CARD_TONE[c.state])])) : null;
 // One entry of readiness.mjs's report: a publish config, a branch merge, or a product that ships
 // bloom-player (channel "consumer").
 function readinessEntry(e) {
@@ -920,13 +922,16 @@ function readinessEntry(e) {
       el("span", { class: "rr-who" + (c.state === "Ready For Testing" && !c.assignee ? " warn" : "") }, c.assignee || "no assignee"),
       infoIcon("The waiting commits that name this card: " + c.commits.join("; "), "rr-tip-" + (++tipCount))]))),
     ...list("Waiting, no card", e.changesWithoutCard.map(c => lineItem({ summary: c.title, id: c.commit, url: `https://github.com/${commitRepo}/commit/${c.commit}` }, isoDate(c.date), "By " + c.author + ";"))),
-    e.resolvedAndWaiting.length ? el("p", { class: "rr-ids" }, "Resolved and waiting: ", ...e.resolvedAndWaiting.flatMap((c, i) => [i ? ", " : "", toned(cardUrl(c.id), c.id, CARD_TONE[c.state])])) : null,
+    idLine("Resolved and waiting", e.resolvedAndWaiting),
     ...list("Not in yet", (e.versionCardsNotWaiting || []).map(c => {
-      const li = lineItem({ ...c, url: cardUrl(c.id) }, null, "", el("span", { class: "rr-who" }, (c.alreadyPublished ? "shipped earlier; " : "") + (c.assignee || "no assignee")));
+      const li = lineItem({ ...c, url: cardUrl(c.id) }, null, "", el("span", { class: "rr-who" }, c.assignee || "no assignee"));
       li.classList.add("rr-card");
       li.append(standing(c));
       return li;
-    })));
+    })),
+    // Cards whose code an earlier build carried; the tester often keeps them open until they have
+    // told the person waiting for the fix.
+    idLine("Already shipped, card still open", e.versionCardsShippedOpen));
 }
 // ---- Tools: update harvester ------------------------------------------------------------------------
 // Each harvester branch's last check (service.mjs, checkHarvester), with its Check and Merge buttons.

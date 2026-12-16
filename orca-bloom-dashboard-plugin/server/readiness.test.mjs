@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mergeOffer, followOffer, readinessTarget, MERGE_FRESH_MS, isMergeConflict, conflictOf, conflictStill, conflictOffer, conflictBrief, conflictWorktree, CONFLICT_DONE_FILE } from "./readiness.mjs";
-import { followEntry } from "../../release-readiness/readiness.mjs";
+import { followEntry, splitVersionCards } from "../../release-readiness/readiness.mjs";
 
 const player = readinessTarget("b-p");
 const now = 1_000_000_000;
@@ -171,4 +171,13 @@ test("conflictWorktree: a target's run, not another target's", () => {
   const list = [{ path: "C:/w/blorg-release-merge-20261208", branch: "" }];
   assert.equal(conflictWorktree(list, blorg).path, list[0].path);
   assert.equal(conflictWorktree(list, player), null);
+});
+
+test("splitVersionCards: a card an earlier build carried is shipped, not 'not in yet'; a waiting card is neither", () => {
+  const card = (id, state) => ({ id, summary: "[6.5] " + id, state, assignee: null, board: "6.5" });
+  const { notInYet, shippedOpen } = splitVersionCards(
+    [card("BL-1", "Ready For Testing"), card("BL-2", "Ready For Work"), card("BL-3", "In Progress")],
+    ["BL-3"], new Set(["BL-1"]));
+  assert.deepEqual(notInYet.map(c => c.id), ["BL-2"]);
+  assert.deepEqual(shippedOpen, [{ id: "BL-1", summary: "[6.5] BL-1", state: "Ready For Testing", assignee: null }]);
 });

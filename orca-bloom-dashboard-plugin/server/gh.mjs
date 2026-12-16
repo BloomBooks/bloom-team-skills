@@ -17,15 +17,16 @@ export async function inTurn(fn) {
 }
 
 /**
- * gh's standard output for `args`, as text. Rejects with execFile's error, which carries the
- * process's stdout and stderr, when gh exits non-zero.
+ * gh's standard output for `args`, as text, with `input` (when given) on its standard input. Rejects
+ * with execFile's error, which carries the process's stdout and stderr, when gh exits non-zero.
  */
-export function ghText(args) {
+export function ghText(args, input) {
   return inTurn(() => new Promise((resolve, reject) => {
-    execFile("gh", args, { encoding: "utf8", maxBuffer: 64 << 20, windowsHide: true }, (e, stdout, stderr) => {
+    const child = execFile("gh", args, { encoding: "utf8", maxBuffer: 64 << 20, windowsHide: true }, (e, stdout, stderr) => {
       if (e) { e.stdout = stdout; e.stderr = stderr; reject(e); }
       else resolve(stdout);
     });
+    if (input !== undefined) child.stdin.end(input);
   }));
 }
 
@@ -34,9 +35,9 @@ export function ghText(args) {
  * the first line gh wrote to stderr (such as "gh: HTTP 502"), except when a GraphQL query exits
  * non-zero yet still prints data: that happens for a PR it cannot see, and the data is returned.
  */
-export async function ghJson(args) {
+export async function ghJson(args, input) {
   try {
-    return JSON.parse(await ghText(args));
+    return JSON.parse(await ghText(args, input));
   } catch (e) {
     const text = String(e.stdout || "");
     // Anything else it prints, such as GitHub's refusal of a search, is the error, not the result.
@@ -45,3 +46,7 @@ export async function ghJson(args) {
     throw new Error(`gh ${args.slice(0, 2).join(" ")} failed: ` + String(e.stderr || e.message).split("\n")[0]);
   }
 }
+
+/** A GraphQL query's answer, through ghJson, with the query sent on gh's standard input: a query
+ * for many PRs is longer than Windows lets a command line be. */
+export const ghGraphql = query => ghJson(["api", "graphql", "--input", "-"], JSON.stringify({ query }));

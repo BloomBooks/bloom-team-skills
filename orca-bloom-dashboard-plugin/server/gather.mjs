@@ -52,7 +52,7 @@ async function orca(...args) {
   }
 }
 // YouTrack, through the team's tool server (bloom-services), as the Bot account.
-async function yt(path, params) {
+export async function yt(path, params) {
   return (await callService("youtrack", `${path}?${new URLSearchParams(params)}`)).json();
 }
 const field = (issue, name) => issue.customFields?.find(c => c.name === name)?.value?.name ?? null;
@@ -103,9 +103,9 @@ export async function readyColumns(names) {
   return out;
 }
 
-const FIELDS = "idReadable,summary,updated,resolved,customFields(name,value(name,login)),tags(name)";
+export const FIELDS = "idReadable,summary,updated,resolved,customFields(name,value(name,login)),tags(name)";
 // youtrackLogin is the developer's; a card assigned to someone else gets no row (rows.mjs, wantsRow).
-function cardFrom(i, youtrackLogin) {
+export function cardFrom(i, youtrackLogin) {
   const id = i.idReadable;
   const assignee = i.customFields?.find(c => c.name === "Assignee")?.value?.login ?? null;
   return {
@@ -123,6 +123,38 @@ function cardFrom(i, youtrackLogin) {
     resolved: i.resolved ? new Date(i.resolved).toISOString() : null,
   };
 }
+/**
+ * The dashboard's record of a PR in `repo`, from the PR as `gh pr list --json PR_FIELDS` gives it:
+ * the reviewers asked as logins, the state of its checks, and the preflight report it links. Its
+ * card and reportDecisions are added by the caller.
+ */
+export function prRecord({ statusCheckRollup, body, ...p }, repo) {
+  return { ...p, repo, reviewRequests: p.reviewRequests.map(r => r.login), checks: checksState(statusCheckRollup), report: reportOf(body) };
+}
+
+/** One entry of a PR record for each card the PR is for, so that each of those cards' rows shows
+ * it. A PR for no card keeps one entry, with none. */
+export function perCard(p) {
+  const cards = cardsOf(p.headRefName, p.title);
+  return (cards.length ? cards : [null]).map(card => ({ ...p, card }));
+}
+
+/**
+ * What a board keeps of the gathered cards: `kept`, the cards on `board`, and `onBoard(id)`,
+ * whether the card `id` is one of them, by which a worktree or PR is kept with its card. With no
+ * board, every card, worktree and PR is kept.
+ */
+export function forBoard(cards, board) {
+  const kept = board ? cards.filter(c => c.board?.toLowerCase() === board.toLowerCase()) : cards;
+  const ids = new Set(kept.map(c => c.id));
+  return { kept, onBoard: id => !board || ids.has(id) };
+}
+
+/** The GitHub repos ("owner/name") whose open PRs the gather reads: those of the worktrees, and BloomDesktop. */
+export function prRepos(worktrees) {
+  return [...new Set(["bloombooks/bloomdesktop", ...worktrees.map(w => w.repo).filter(r => r?.startsWith("github:")).map(r => r.slice(7))])];
+}
+
 const PR_FIELDS = "number,url,title,headRefName,baseRefName,isDraft,mergeable,reviewDecision,reviewRequests,additions,deletions,changedFiles,updatedAt,statusCheckRollup,body";
 // The developer's open PRs in one GitHub repo ("owner/name"), each with the decisions its report
 // asks for: those they opened, and those anyone opened from one of `branches`, the branches of the
@@ -147,18 +179,9 @@ async function openPrs(repo, branches = []) {
     if (text == null) throw new Error(`gh pr view ${p.number} failed for ${repo}; is gh signed in and GitHub reachable?`);
     return JSON.parse(text);
   })));
-  const prs = raw.map(({ statusCheckRollup, body, ...p }) => ({
-    ...p, repo,
-    reviewRequests: p.reviewRequests.map(r => r.login), checks: checksState(statusCheckRollup),
-    report: reportOf(body),
-  }));
+  const prs = raw.map(p => prRecord(p, repo));
   await Promise.all(prs.filter(p => p.report).map(async p => { p.reportDecisions = await reportDecisions(p.report); }));
-  // One entry for each card the PR is for, so that each of those cards' rows shows it. A PR for no
-  // card keeps one entry, with none.
-  return prs.flatMap(p => {
-    const cards = cardsOf(p.headRefName, p.title);
-    return (cards.length ? cards : [null]).map(card => ({ ...p, card }));
-  });
+  return prs.flatMap(perCard);
 }
 
 /**
@@ -271,21 +294,18 @@ export async function gather({ board: boardArg = null, core = false, known = [] 
   for (const c of cards) if (c.board) onEach.set(c.board, (onEach.get(c.board) || 0) + 1);
   const boards = [...onEach].map(([name, count]) => ({ name, cards: count })).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
 
-  const kept = board ? cards.filter(c => c.board?.toLowerCase() === board.toLowerCase()) : cards;
+  const { kept, onBoard } = forBoard(cards, board);
   if (board && !kept.length) console.warn(`no cards are on the board "${board}"; the values seen were: ${[...new Set(cards.map(c => c.board))].join(", ")}`);
-  const keptIds = new Set(kept.map(c => c.id));
-  const onBoard = card => !board || keptIds.has(card);
 
   // The developer's open PRs in every GitHub repo a card's worktree belongs to, including those on
   // a worktree's branch that someone else opened.
-  const repos = new Set(worktrees.map(w => w.repo).filter(r => r?.startsWith("github:")).map(r => r.slice(7)));
-  repos.add("bloombooks/bloomdesktop");
+  const repos = prRepos(worktrees);
   const branchesIn = repo => worktrees.filter(w => w.repo === "github:" + repo).flatMap(w => [w.branch, w.upstreamBranch]);
   // The reads below don't depend on each other (but for standup, on reviewed), so they run at once;
   // gh.mjs limits how many gh processes run together.
   const prsRead = Promise.all([
-    Promise.all([...repos].map(r => openPrs(r, branchesIn(r)))),
-    Promise.all([...repos].map(mergedSequencePrs)),
+    Promise.all(repos.map(r => openPrs(r, branchesIn(r)))),
+    Promise.all(repos.map(mergedSequencePrs)),
   ]);
 
   // unavailable says, for each list that could not be read in full, why, so that the page says so
