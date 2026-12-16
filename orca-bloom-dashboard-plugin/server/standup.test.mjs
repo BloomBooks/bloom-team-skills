@@ -80,6 +80,8 @@ test("cardEvents: ticked boxes and leaving Ready For Testing count as testing", 
   const state = (from, to) => on("CustomFieldCategory", { ...card, field: { name: "State" }, removed: [{ name: from }], added: [{ name: to }] });
   assert.deepEqual(acts([state("Ready For Testing", "Closed")]), ["tested", "closed"]);
   assert.deepEqual(acts([state("Ready For Testing", "In Progress")]), ["tested"]);
+  assert.deepEqual(acts([state("Ready For Testing", "Waiting for publish")]), ["tested"]);
+  assert.deepEqual(acts([state("Ready For Testing", "Waiting for build")]), [], "put off, not tested");
   assert.deepEqual(acts([state("Ready For Code Review", "Closed")]), ["closed"]);
   assert.deepEqual(acts([state("In Progress", "Ready For Code Review")]), []);
   // Other fields make no event.

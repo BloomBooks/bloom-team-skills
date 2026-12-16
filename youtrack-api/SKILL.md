@@ -31,7 +31,7 @@ that implementation for Bloom repos — the mapping is:
 | Post or update a comment | §3 "Post a comment" |
 | Read a card's title and description (the problem statement) | §3 "Read an issue" — the `summary` and `description` fields |
 | Move a card to "ready for peer review" (`request-peer-review` only) | §3 "Set an issue's State" — for Bloom that state is **`Ready For Code Review`** |
-| Move a card to "ready for testing" (`merge-without-peer-review` only) | §3 "Set an issue's State" — for Bloom that state is **`Ready For Testing`** |
+| Move a card to "ready for testing" (`merge-without-peer-review` only) | §3 "Set an issue's State" — for Bloom that state is **`Waiting for build`** |
 | Close a card whose merged PR changed only tests (`merge-without-peer-review` only) | §3 "Set an issue's State" — for Bloom that state is **`Closed`** |
 | Read a card's tags (`merge-without-peer-review` checks for "Approved Plan") | §3 "Read an issue" — the `tags(name)` field |
 
@@ -227,9 +227,24 @@ yt POST "/issues/<issue-id>?fields=customFields(name,value(name))" @state.json
 ```
 
 The response echoes the new State — read it back rather than assuming the write took. Bloom's
-workflow order runs roughly `Ready For Work` → `Ready For Code Review` → `Ready For Testing` →
-`Closed`, so a card already at or past the state you're setting should be left alone (callers
-treat moving a card backwards as a bug).
+workflow order runs roughly `Ready For Work` → `In Progress` → `Ready For Code Review` →
+`Waiting for build` → `Ready For Testing` → `Waiting for publish` → `Closed`, so a card already at
+or past the state you're setting should be left alone (callers treat moving a card backwards as a
+bug).
+
+Two of these States wait for something outside the card:
+
+- **`Waiting for build`**: the card's PRs are merged, but no build that a tester can install or open
+  has them yet. A merged card that needs testing goes here, never straight to `Ready For Testing`.
+  The Bloom bot (`move-built-cards.mjs` in the private bloom-bot repo) moves it to `Ready For
+  Testing`, with a comment that gives the build's version, once a build has every PR that is linked
+  in the card's comments and names the card in its title, body or branch. With no such link, the
+  card never moves. A card that has been in `Ready For Testing` before is left for a person to
+  move, with a comment that says so.
+- **`Waiting for publish`**: the fix is tested, and a customer who is waiting for it must be told
+  once it is published. YouTrack counts this State as resolved, so `#Unresolved` leaves these cards
+  out. Only people move a card into it, or from it to `Closed`: an agent that closed one would lose
+  the reminder to tell the customer.
 
 ### Set an issue's Assignee
 
