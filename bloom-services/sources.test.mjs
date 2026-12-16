@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
-import { bookFolderName, configure, parseReadonlyTarget, s3Listing, sourceCommands, supabaseLogsRequest, unzip, withQueryParameters } from "./sources.mjs";
+import { bookFolderName, configure, parseReadonlyTarget, s3Listing, sourceCommands, supabaseLogsRequest, supabaseTarget, unzip, withQueryParameters } from "./sources.mjs";
 
 test("s3Listing reads each file's key and size whatever other elements S3 puts between them", () => {
     const xml = `<?xml version="1.0" encoding="UTF-8"?><ListBucketResult><KeyCount>2</KeyCount><IsTruncated>true</IsTruncated>`
@@ -183,10 +183,10 @@ const isoRange = ({ start, end }) => [start, end].map((time) => new Date(time).t
 
 test("supabase-logs reads the last hour of production unless told otherwise", () => {
     const request = supabaseLogsRequest([], NOW);
-    assert.equal(request.service, "supabase-logs");
+    assert.equal(request.service, "supabase");
     assert.deepEqual(isoRange(request), ["2026-12-16T11:00:00.000Z", "2026-12-16T12:00:00.000Z"]);
     assert.equal(request.limit, 100);
-    assert.equal(supabaseLogsRequest(["--env", "staging"], NOW).service, "supabase-logs-staging");
+    assert.equal(supabaseLogsRequest(["--env", "staging"], NOW).service, "supabase-staging");
 });
 
 test("supabase-logs takes a time as how long ago or as a UTC time", () => {
@@ -250,7 +250,7 @@ test("supabase-logs asks the tool server for the rows that its options name", as
     });
     assert.equal(sent.length, 2);
     for (const { url, init } of sent) {
-        assert.ok(url.startsWith("http://tools.test/supabase-logs-staging/logs?"), url);
+        assert.ok(url.startsWith("http://tools.test/supabase-staging/analytics/endpoints/logs?"), url);
         assert.equal(init.method, "GET");
     }
     // The function's name is looked for over a whole day, so that it is found after a quiet spell.
@@ -414,4 +414,41 @@ test("attach refuses a file under 100 MB whose multipart framing takes the reque
         await assert.rejects(sourceCommands.attach(["BL-1", trace]), /the request, with the file's multipart framing, is 100\.0 MB, and the tool server takes no request over 100 MB/);
     });
     assert.equal(sent.length, 0);
+});
+
+test("supabase reads production unless --env says otherwise, and refuses other arguments", () => {
+    assert.deepEqual(supabaseTarget(["/functions"]), { service: "supabase", path: "/functions" });
+    assert.deepEqual(supabaseTarget(["--env", "staging", "/health", "services=db"]), { service: "supabase-staging", path: "/health?services=db" });
+    for (const args of [[], ["--env", "staging"], ["--env", "dev", "/functions"], ["--env", "toString", "/functions"]]) {
+        assert.throws(() => supabaseTarget(args), /usage: supabase /, args.join(" "));
+    }
+});
+
+test("supabase prints JSON, and asks for a function's source as text and prints it", async () => {
+    const answer = (url) => new Response(url.endsWith("/body") ? "--x\r\nDeno.serve(handler);\r\n--x--" : '[{"slug":"opds"}]', { headers: { "Bloom-Bot-Forwarded": "yes" } });
+    const sent = await withToolServer(answer, async () => {
+        assert.deepEqual(JSON.parse(await sourceCommands.supabase(["/functions"])), [{ slug: "opds" }]);
+        assert.match(await sourceCommands.supabase(["--env", "staging", "/functions/opds/body"]), /Deno\.serve\(handler\);/);
+    });
+    assert.deepEqual(sent.map(({ url, init }) => [url, init.method, init.headers.Accept]), [
+        ["http://tools.test/supabase/functions", "GET", "application/json"],
+        ["http://tools.test/supabase-staging/functions/opds/body", "GET", "multipart/form-data"],
+    ]);
+});
+
+test("supabase-sql sends a query, typed or from a file, to the read-only endpoint with the time limit on", async (t) => {
+    const file = tempDir(t);
+    fs.writeFileSync(file, "select 1 as n");
+    for (const argument of ["select 1 as n", `@${file}`]) {
+        const sent = await withToolServer(() => new Response('[{"n":1}]', { status: 201, headers: { "Bloom-Bot-Forwarded": "yes" } }), async () => {
+            assert.deepEqual(JSON.parse(await sourceCommands["supabase-sql"](["--env", "staging", argument])), [{ n: 1 }]);
+        });
+        assert.equal(sent.length, 1);
+        assert.equal(sent[0].url, "http://tools.test/supabase-staging/database/query/read-only");
+        assert.equal(sent[0].init.method, "POST");
+        assert.deepEqual(JSON.parse(sent[0].init.body), { query: "select 1 as n", disable_statement_timeout: false });
+    }
+    for (const args of [[], ["--env", "dev", "select 1"], ["select", "1"]]) {
+        await assert.rejects(sourceCommands["supabase-sql"](args), /usage: supabase-sql/, args.join(" "));
+    }
 });

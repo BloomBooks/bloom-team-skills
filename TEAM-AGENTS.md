@@ -91,8 +91,8 @@ reader gets. The `youtrack-api` skill carries the mechanics and repeats this tag
 
 ## The team's services need no token of your own
 
-YouTrack, Sentry, Slack history, Notion, Cloudflare, Mixpanel and Supabase's logs are reached
-through the `bloom-services` skill, which signs in with the developer's GitHub login. Use it rather
+YouTrack, Sentry, Slack history, Notion, Cloudflare, Mixpanel and Supabase are reached through
+the `bloom-services` skill, which signs in with the developer's GitHub login. Use it rather
 than asking the developer for a service token.
 
 ## Who the developer is on each service

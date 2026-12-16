@@ -1,6 +1,6 @@
 ---
 name: bloom-services
-description: Reach the Bloom team's services with no token of your own, through the team's tool server, signed in by your GitHub login. Use to read YouTrack cards (and comment or change them as the Bot), Sentry issues, Slack channel history, Notion (the roadmap, the docs site's pages, the manual test cases in Test Case Runs), Cloudflare, Crowdin (reading), Mixpanel, Bloom Library's Contentful content and Parse server, the logs of Bloom's Supabase Edge Functions, the community forum, TeamCity builds or a Bloom Library book; and before changing Azure, Supabase or Sentry settings with your own account.
+description: Reach the Bloom team's services with no token of your own, through the team's tool server, signed in by your GitHub login. Use to read YouTrack cards (and comment or change them as the Bot), Sentry issues, Slack channel history, Notion (the roadmap, the docs site's pages, the manual test cases in Test Case Runs), Cloudflare, Crowdin (reading), Mixpanel, Bloom Library's Contentful content and Parse server, Bloom's Supabase projects (the Edge Functions and their logs, the database), the community forum, TeamCity builds or a Bloom Library book; and before changing Azure, Supabase or Sentry settings with your own account.
 ---
 
 # The team's services
@@ -75,13 +75,43 @@ Supabase, it doesn't check what you ask for, so the rules below are yours to kee
   write, so a change to Parse data can't go through here. Give each query parameter as its own
   `name=value` argument, as for `youtrack`: `parse-readonly --env dev /classes/apiAccount
   limit=1 keys=objectId`.
-- **Supabase's logs** go through here, for production and staging: [supabase-logs](#supabases-logs)
-  below. The tool server passes on only a GET of the logs of those two projects, so nothing else in
-  Supabase can be read or changed this way.
+- **Supabase** reads go through here, for the production and staging projects: [Supabase](#supabase)
+  below. The tool server passes on only the reads listed there, so nothing can be changed this way,
+  and Supabase's own lists of API keys, function secrets and signing keys can't be read.
 - **Crowdin** reads go through here (`crowdin /projects/261564/...`); the token is read-only. A write
   goes in as SILCrowdinBot, never as you: the `crowdin-api` skill.
 
-## Supabase's logs
+## Supabase
+
+Three commands read Bloom's Supabase projects, production unless `--env staging` comes first:
+`supabase-logs` for the logs, `supabase-sql` for the database, and `supabase` for the rest.
+
+```
+supabase /functions
+supabase --env staging /functions/opds/body
+supabase /health services=db,auth,storage
+supabase-sql "select schemaname, relname, n_live_tup from pg_stat_user_tables order by 1, 2"
+```
+
+`supabase` takes these paths of the Management API (https://supabase.com/docs/reference/api):
+
+- Functions: `/functions`, `/functions/<name>`, `/functions/<name>/body` (the deployed source)
+- Health and use: `/health` (name the `services`, as above), `/advisors/performance`, `/advisors/security`,
+  `/analytics/endpoints/usage.api-counts`, `/analytics/endpoints/usage.api-requests-count`,
+  `/analytics/endpoints/functions.combined-stats`
+- Database: `/database/migrations`, `/database/migrations/<version>`, `/database/backups`,
+  `/database/backups/schedule`, `/upgrade/eligibility`, `/upgrade/status`
+- Settings: `/config/database/postgres`, `/config/database/pooler`, `/config/storage`,
+  `/config/realtime`, `/storage/buckets`
+- Action runs: `/actions`, `/actions/<id>`, `/actions/<id>/logs`
+
+`supabase-sql` takes one Postgres query, or `@<file>`, and prints the rows as JSON. Name each table
+with its schema (`public.books`), and give a `limit`: on production, the query runs on the live
+database. It runs as a user that reads every table, past row-level security, and can't write. So it
+can show users' personal data and sign-in sessions: select only the columns that you need, and don't
+copy such data to a card or a PR.
+
+### The logs
 
 `supabase-logs` prints what the Edge Functions logged, newest first, one line each:
 `time (UTC) | function | level | status | message`. A request's line has its status, a function's

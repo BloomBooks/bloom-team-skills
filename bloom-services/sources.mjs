@@ -1,5 +1,5 @@
 // The commands that read and write the team's web services: YouTrack, Sentry, Slack, Notion,
-// Cloudflare, Crowdin, Mixpanel, Contentful, Supabase's logs, Bloom Library's books and Parse
+// Cloudflare, Crowdin, Mixpanel, Contentful, Supabase, Bloom Library's books and Parse
 // server, the community forum, TeamCity and the status pages. tools.mjs beside this file runs them
 // for a developer's Claude; the Bloom bot's bot-tools.mjs (in the private BloomBooks/bloom-bot repo) runs the same ones for the bot. Each
 // command takes its arguments and the text of its @<file> body, and returns the text to print.
@@ -84,6 +84,14 @@
 //   supabase-logs [--env prod|staging] [--since <time>] [--until <time>] --sql <query or @<file>>
 //                                                        your own ClickHouse SQL on the table `logs`,
 //                                                        as JSON; SKILL.md says what it holds
+//   supabase [--env prod|staging] <api path> [<name>=<value>...]
+//                                                        a GET on Supabase's Management API, the path
+//                                                        under /v1/projects/<Bloom's project>
+//                                                        (/functions, /advisors/security); each
+//                                                        name=value is a query parameter. SKILL.md
+//                                                        lists the paths
+//   supabase-sql [--env prod|staging] <query or @<file>> runs read-only Postgres SQL on the project's
+//                                                        database and prints the rows as JSON
 //   contentful <api path>                                a GET on Contentful's Delivery API (published
 //                                                        content) in Bloom Library's space, master
 //   contentful-preview <api path>                        the same on the Preview API: drafts as well
@@ -123,8 +131,8 @@ const PARSE = "https://server.bloomlibrary.org/parse";
 const PARSE_APP_ID = "R6qNTeumQXjJCMutAJYAwPtip1qBulkFyLefkCE5";
 // The tool server's services that reach each Parse server with its read-only master key.
 const PARSE_READONLY_SERVICES = { prod: "parse", dev: "parse-dev", unittest: "parse-unittest" };
-// The tool server's services that read each Supabase project's logs.
-const SUPABASE_LOGS_SERVICES = { prod: "supabase-logs", staging: "supabase-logs-staging" };
+// The tool server's services that read each Supabase project.
+const SUPABASE_SERVICES = { prod: "supabase", staging: "supabase-staging" };
 const HOUR_MS = 60 * 60 * 1000;
 // Supabase refuses a logs query over a longer time than this.
 const SUPABASE_LOGS_MAX_MS = 24 * HOUR_MS;
@@ -200,13 +208,13 @@ async function fetchWithTimeout(url, init = {}, timeoutMs = 120_000) {
 const callsDirectly = () => Boolean(settings.direct && !settings.workerUrl && !process.env.BLOOM_BOT_WORKER_URL);
 
 /** Sends a request to one of the tool server's services ("youtrack", "sentry", "slack", "notion",
- * "cloudflare", "contentful", "mixpanel", "parse", "supabase-logs") and returns the checked Response. Scripts in the team skills and the
+ * "cloudflare", "contentful", "mixpanel", "parse", "supabase") and returns the checked Response. Scripts in the team skills and the
  * bot's jobs call it too, for the services they use themselves. */
-export async function callService(service, apiPath, { method = "GET", body, bodyBytes, contentType } = {}) {
+export async function callService(service, apiPath, { method = "GET", body, bodyBytes, contentType, accept = "application/json" } = {}) {
     // The tool server passes the request on as it is, so the body goes as text or as bytes, such as
     // a file upload, and the headers here are the ones the service sees.
     const sent = bodyBytes ?? body;
-    const headers = { Accept: "application/json" };
+    const headers = { Accept: accept };
     if (sent !== undefined) headers["Content-Type"] = contentType || "application/json";
     const where = `${service} ${method} ${apiPath}`;
     if (callsDirectly()) {
@@ -322,6 +330,9 @@ export function requestBody(arg) {
     if (!arg.startsWith("@")) throw new Error(`expected the body as @<file>, got ${arg.slice(0, 80)}`);
     return fs.readFileSync(sendableFile(arg.slice(1)), "utf8");
 }
+
+/** A query given as it is, or as @<file>. */
+const queryText = (argument) => (argument?.startsWith("@") ? requestBody(argument) : argument);
 
 // What YouTrack is told each uploaded file is, by its extension.
 const UPLOAD_TYPES = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp",
@@ -874,6 +885,20 @@ export const sourceCommands = {
     async "supabase-logs"(args) {
         return supabaseLogs(args);
     },
+    async supabase(args) {
+        const { service, path: p } = supabaseTarget(args);
+        // A function's source comes as text only when asked for as form data; otherwise it comes as
+        // one compiled bundle.
+        const accept = /^\/functions\/[^/]+\/body$/.test(p) ? "multipart/form-data" : undefined;
+        return json(await serviceJson(service, p, { accept }));
+    },
+    async "supabase-sql"(args) {
+        const { service, rest } = environmentService(SUPABASE_SERVICES, args);
+        if (!service || rest.length !== 1) throw new Error("usage: supabase-sql [--env prod|staging] <query or @<file>>");
+        // Supabase lifts the database's time limit on a query unless told not to.
+        const body = JSON.stringify({ query: queryText(rest[0]), disable_statement_timeout: false });
+        return json(await serviceJson(service, "/database/query/read-only", { method: "POST", body }));
+    },
     async contentful(args) {
         return json(await contentfulPublic("cdn.contentful.com", CONTENTFUL_DELIVERY_KEY, args[0]));
     },
@@ -888,14 +913,25 @@ export const sourceCommands = {
     },
 };
 
-/** The tool server's service and the API path that `parse-readonly`'s arguments ask for. */
-export function parseReadonlyTarget(args) {
-    const [environment, p, ...parameters] = args[0] === "--env" ? args.slice(1) : ["prod", ...args];
-    if (!Object.hasOwn(PARSE_READONLY_SERVICES, environment) || p === undefined) {
-        throw new Error("usage: parse-readonly [--env prod|dev|unittest] <api path> [<name>=<value>...]");
-    }
-    return { service: PARSE_READONLY_SERVICES[environment], path: withQueryParameters(apiPath(p), parameters) };
+/** The one of `services` that `--env`, when it comes first, names (prod otherwise; undefined when
+ * there is no such environment), and the arguments after it. */
+function environmentService(services, args) {
+    const [environment, ...rest] = args[0] === "--env" ? args.slice(1) : ["prod", ...args];
+    return { service: Object.hasOwn(services, environment) ? services[environment] : undefined, rest };
 }
+
+/** The tool server's service and the API path that a command's arguments ask for:
+ * [--env <environment>] <api path> [<name>=<value>...]. */
+function environmentTarget(services, args, usage) {
+    const { service, rest: [p, ...parameters] } = environmentService(services, args);
+    if (!service || p === undefined) throw new Error(usage);
+    return { service, path: withQueryParameters(apiPath(p), parameters) };
+}
+
+export const parseReadonlyTarget = (args) => environmentTarget(PARSE_READONLY_SERVICES, args,
+    "usage: parse-readonly [--env prod|dev|unittest] <api path> [<name>=<value>...]");
+export const supabaseTarget = (args) => environmentTarget(SUPABASE_SERVICES, args,
+    "usage: supabase [--env prod|staging] <api path> [<name>=<value>...]");
 
 const SUPABASE_LOGS_USAGE = "usage: supabase-logs [--env prod|staging] [--since <time>] [--until <time>] "
     + "[--function <name>] [--errors] [--search <text>] [--limit <n>], or --sql <query or @<file>> in place of the last four";
@@ -934,19 +970,19 @@ export function supabaseLogsRequest(args, now = Date.now()) {
     }
     const { env, since, until, function: functionName, errors = false, search, limit = "100", sql } = values;
     const filtered = functionName !== undefined || errors || search !== undefined || values.limit !== undefined;
-    if (!Object.hasOwn(SUPABASE_LOGS_SERVICES, env) || (sql !== undefined && filtered) || !/^[1-9]\d*$/.test(limit)) throw new Error(SUPABASE_LOGS_USAGE);
+    if (!Object.hasOwn(SUPABASE_SERVICES, env) || (sql !== undefined && filtered) || !/^[1-9]\d*$/.test(limit)) throw new Error(SUPABASE_LOGS_USAGE);
     if (Number(limit) > SUPABASE_LOGS_MAX_ROWS) throw new Error(`--limit can be at most ${SUPABASE_LOGS_MAX_ROWS}; for older rows, give an earlier --until`);
     const end = until === undefined ? now : logTime(until, now);
     const start = since === undefined ? end - HOUR_MS : logTime(since, now);
     if (start >= end) throw new Error("--since must be before --until");
     if (end - start > SUPABASE_LOGS_MAX_MS) throw new Error("Supabase reads at most 24 hours of logs at a time; give a --since and an --until that are closer together");
-    return { service: SUPABASE_LOGS_SERVICES[env], start, end, functionName, errors, search: undoGitBashPath(search), limit: Number(limit), sql: sql?.startsWith("@") ? requestBody(sql) : sql };
+    return { service: SUPABASE_SERVICES[env], start, end, functionName, errors, search: undoGitBashPath(search), limit: Number(limit), sql: queryText(sql) };
 }
 
 /** The rows that a ClickHouse query finds in a Supabase project's logs of that time. */
 async function supabaseLogRows(service, start, end, sql) {
     const query = new URLSearchParams({ sql, iso_timestamp_start: new Date(start).toISOString(), iso_timestamp_end: new Date(end).toISOString() });
-    const reply = await serviceJson(service, `/logs?${query}`);
+    const reply = await serviceJson(service, `/analytics/endpoints/logs?${query}`);
     // Supabase reports a query that it can't run in the reply, with status 200.
     if (reply.error) throw new Error(`Supabase could not run the query: ${typeof reply.error === "string" ? reply.error : reply.error.message}`);
     return reply.result ?? [];

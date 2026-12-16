@@ -3,8 +3,8 @@
 Configuring Azure, Supabase or Sentry (resources, Edge Functions, alert rules, project settings)
 goes through that service's own command-line tool, signed in as the person at the keyboard. Each
 service then records the change under their name, and its own roles decide what they may do. The
-tool server takes no part in these changes. It does read Supabase's logs, with no login of your own:
-`supabase-logs`, in [SKILL.md](SKILL.md).
+tool server takes no part in these changes. It does read Supabase, with no login of your own: the
+`supabase` commands in [SKILL.md](SKILL.md).
 
 Each tool signs in once per machine with a browser login. When a command fails because the tool
 isn't signed in, run the login, which opens a browser for the person to confirm:
