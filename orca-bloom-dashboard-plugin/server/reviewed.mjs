@@ -465,7 +465,7 @@ function prQuery(alias, url) {
  *
  * With no open PR (draft or not), the card waits for nobody's review. "merged" when its PRs are
  * all merged or closed and the developer merged the last one to merge, so the card should be in
- * Ready For Testing; someone else's merge is theirs to follow through.
+ * Waiting for build, for the testers; someone else's merge is theirs to follow through.
  */
 export function cardFollowUps(prs, me) {
   const open = prs.filter(p => !p.merged && !p.closed);

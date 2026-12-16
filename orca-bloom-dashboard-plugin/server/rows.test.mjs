@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { allowAction, cardRows, codeSince, computeRow, groupOf, originalBranch, originalPrNote, prRowTitle, parseSequencePlan, reviewLine, testLine, runTarget, shownBuilds, mergeRefusal, readyForTestingRefusal, withCarried, keptCarried, withClaims, claimShown, leftReviewRequests, prSets, sequenceOf, sequencePosition, sequenceViews, splitOffBrief, splitOffCheck, splittingWorktree, stateOf, wantsRow, readyForWork, workUpForGrabs } from "./rows.mjs";
+import { allowAction, cardRows, codeSince, computeRow, groupOf, originalBranch, originalPrNote, prRowTitle, parseSequencePlan, reviewLine, testLine, runTarget, shownBuilds, mergeRefusal, handOffRefusal, withCarried, keptCarried, withClaims, claimShown, leftReviewRequests, prSets, sequenceOf, sequencePosition, sequenceViews, splitOffBrief, splitOffCheck, splittingWorktree, stateOf, wantsRow, readyForWork, workUpForGrabs } from "./rows.mjs";
 
 const card = { id: "BL-1", url: "u", summary: "A card", state: "In Progress", approvedPlan: false, updated: "2026-11-01" };
 const pr = { url: "https://github.com/BloomBooks/BloomDesktop/pull/9", isDraft: true, mergeable: "MERGEABLE", checks: "SUCCESS", changedFiles: 3, additions: 10, deletions: 2, report: "https://bloombooks.github.io/dev-process-artifacts/r.html", reportDecisions: 0 };
@@ -580,15 +580,15 @@ test("runTarget: an open PR runs itself, a merged one the branch it went into, o
   assert.equal(runTarget({ pr: url, merged: true }), null);
 });
 
-test("readyForTestingRefusal: the flask moves only a card that a full gather judged, from all its PRs, as one whose last PR you merged", () => {
+test("handOffRefusal: the flask moves only a card that a full gather judged, from all its PRs, as one whose last PR you merged", () => {
   const back = [{ id: "BL-1", followUp: "merged" }, { id: "BL-2", followUp: "approved" }];
   const carried = [{ line: { id: "BL-4", followUp: "merged" } }];
   const review = "Ready For Code Review";
-  assert.equal(readyForTestingRefusal(back, carried, "BL-1", review), "");
-  assert.match(readyForTestingRefusal(back, carried, "BL-1", "Has Comments"), /BL-1 is in Has Comments in YouTrack now/, "a teammate moved the card after the gather");
-  assert.match(readyForTestingRefusal(back, carried, "BL-2", review), /BL-2 as one whose last PR you merged/);
-  assert.match(readyForTestingRefusal(back, carried, "BL-4", review), /still reading BL-4's PRs/, "a carried line judged one PR only");
-  assert.match(readyForTestingRefusal(null, [], "BL-1", review), /press Refresh/);
+  assert.equal(handOffRefusal(back, carried, "BL-1", review), "");
+  assert.match(handOffRefusal(back, carried, "BL-1", "Has Comments"), /BL-1 is in Has Comments in YouTrack now/, "a teammate moved the card after the gather");
+  assert.match(handOffRefusal(back, carried, "BL-2", review), /BL-2 as one whose last PR you merged/);
+  assert.match(handOffRefusal(back, carried, "BL-4", review), /still reading BL-4's PRs/, "a carried line judged one PR only");
+  assert.match(handOffRefusal(null, [], "BL-1", review), /press Refresh/);
 });
 
 test("withCarried: a carried line replaces its PR's gathered line, or comes first when the gather has none", () => {

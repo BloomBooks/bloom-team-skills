@@ -64,7 +64,7 @@ test("a draft is not ready for review, and while it is open the card waits for n
   assert.deepEqual(verdicts([pr(1, { draft: true }), merged(2, ME, "2026-11-01T00:00:00Z")]), []);
 });
 
-test("with every PR merged: Ready For Testing only when you merged the last one", () => {
+test("with every PR merged: 'merged' only when you merged the last one", () => {
   assert.deepEqual(verdicts([merged(1, "hatton", "2026-11-01T00:00:00Z"), merged(2, ME, "2026-11-02T00:00:00Z")]), ["2 merged"]);
   assert.deepEqual(verdicts([merged(1, ME, "2026-11-01T00:00:00Z"), merged(2, "hatton", "2026-11-02T00:00:00Z")]), []);
 });

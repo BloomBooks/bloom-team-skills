@@ -266,12 +266,13 @@ that such a line offers (`mergeRefusal` in `server/rows.mjs`), with `gh pr merge
 A card in Ready For Code Review whose last PR the developer merged, with no PR still open (the
 follow-up `merged`), is listed under "Merged by you" at the top of the PRs tab, not under "Back
 with you for review". Its line has the card and PR links, a Bloom button that runs the branch that
-the PR merged into (see below), and a flask button that posts `ready-for-testing` with the card.
+the PR merged into (see below), and a flask button that posts `hand-off` with the card.
 The developer either tests the change with the Bloom button and then moves the card to Closed or
 Has Comments in YouTrack, or hands it to the testers untested with the flask.
 The service moves only a card that such a line offers, and that YouTrack, read at the click, still
-has in Ready For Code Review (`readyForTestingRefusal` in `server/rows.mjs`), to Ready For Testing,
-which takes the card off the list. A card that a teammate has moved since the gather stays where
+has in Ready For Code Review (`handOffRefusal` in `server/rows.mjs`), to Waiting for build
+(`HAND_OFF_STATE`), where it waits for a build that the testers can test; that takes the card off
+the list. A card that a teammate has moved since the gather stays where
 they put it. A card whose PR the developer merged without commenting or reviewing is listed here
 too, but never under "Back with you for review" (`cardsUnderReview` and `backFollowUps` in
 `server/reviewed.mjs`).

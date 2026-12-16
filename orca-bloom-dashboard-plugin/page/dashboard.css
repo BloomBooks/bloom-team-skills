@@ -381,7 +381,7 @@ button.refresh:focus-visible { outline: 2px solid var(--accent); outline-offset:
 @media (prefers-reduced-motion: reduce) { button.refresh:disabled svg { animation: none; } }
 /* Reviewed cards back in Ready For Code Review: orange when the author has answered since your
    last comment; amber when the card is probably in the wrong State (the author hasn't answered,
-   so it belongs in Has Comments, or the PR is merged, so it belongs in Ready For Testing). */
+   so it belongs in Has Comments, or the PR is merged, so it belongs in Waiting for build). */
 ul.lines li.fu-responded, ul.lines li.fu-new, ul.lines li.fu-stale-claim, ul.lines li.fu-approved { box-shadow: inset 3px 0 0 var(--you); background: var(--you-bg); }
 ul.lines li.fu-forgot, ul.lines li.fu-merged { box-shadow: inset 3px 0 0 var(--you); background: var(--you-bg); }
 /* A History line starts with what the developer did, in words, over a bar in the same colour:
