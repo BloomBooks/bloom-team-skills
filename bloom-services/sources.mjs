@@ -1,7 +1,7 @@
 // The commands that read and write the team's web services: YouTrack, Sentry, Slack, Notion,
-// Cloudflare, Crowdin, Mixpanel, Contentful, Bloom Library's books and Parse server, the community
-// forum, TeamCity and the status pages. tools.mjs beside this file runs them for a developer's Claude; the Bloom bot's
-// bot-tools.mjs (in the private BloomBooks/bloom-bot repo) runs the same ones for the bot. Each
+// Cloudflare, Crowdin, Mixpanel, Contentful, Supabase's logs, Bloom Library's books and Parse
+// server, the community forum, TeamCity and the status pages. tools.mjs beside this file runs them
+// for a developer's Claude; the Bloom bot's bot-tools.mjs (in the private BloomBooks/bloom-bot repo) runs the same ones for the bot. Each
 // command takes its arguments and the text of its @<file> body, and returns the text to print.
 //
 // A service that needs a token is called through `callService`, which sends the request to the
@@ -69,6 +69,21 @@
 //                                                        its read-only master key: every class and
 //                                                        field, past ACLs (/classes/apiAccount, /schemas);
 //                                                        each name=value is a query parameter
+//   supabase-logs [--env prod|staging] [--function <name>] [--since <time>] [--until <time>]
+//                 [--errors] [--search <text>] [--limit <n>]
+//                                                        what the Edge Functions logged (production
+//                                                        unless --env says otherwise), newest first:
+//                                                        each request with its status, the functions'
+//                                                        console output, and why and with how much CPU
+//                                                        and memory each worker shut down. A time is
+//                                                        UTC, or a time ago (30m, 6h, 1d). By default,
+//                                                        the 100 newest rows of the last hour; 24 hours
+//                                                        at most. --errors keeps responses of 500 and
+//                                                        over, console errors, crashes, and workers
+//                                                        stopped for using too much CPU or memory
+//   supabase-logs [--env prod|staging] [--since <time>] [--until <time>] --sql <query or @<file>>
+//                                                        your own ClickHouse SQL on the table `logs`,
+//                                                        as JSON; SKILL.md says what it holds
 //   contentful <api path>                                a GET on Contentful's Delivery API (published
 //                                                        content) in Bloom Library's space, master
 //   contentful-preview <api path>                        the same on the Preview API: drafts as well
@@ -80,6 +95,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { parseArgs } from "node:util";
 import zlib from "node:zlib";
 
 // Where the tool server runs: the Worker on Cloudflare (bloom-bot's worker/README.md), so that
@@ -107,6 +123,13 @@ const PARSE = "https://server.bloomlibrary.org/parse";
 const PARSE_APP_ID = "R6qNTeumQXjJCMutAJYAwPtip1qBulkFyLefkCE5";
 // The tool server's services that reach each Parse server with its read-only master key.
 const PARSE_READONLY_SERVICES = { prod: "parse", dev: "parse-dev", unittest: "parse-unittest" };
+// The tool server's services that read each Supabase project's logs.
+const SUPABASE_LOGS_SERVICES = { prod: "supabase-logs", staging: "supabase-logs-staging" };
+const HOUR_MS = 60 * 60 * 1000;
+// Supabase refuses a logs query over a longer time than this.
+const SUPABASE_LOGS_MAX_MS = 24 * HOUR_MS;
+// The most rows that Supabase's own command-line tool asks for at once.
+const SUPABASE_LOGS_MAX_ROWS = 1000;
 const TEAMCITY_URL = "https://build.palaso.org";
 // Bloom Library's Contentful space and the two read-only keys that its website sends
 // (BloomLibrary2's src/ContentfulContext.tsx): one reads published content, the other drafts too.
@@ -177,7 +200,7 @@ async function fetchWithTimeout(url, init = {}, timeoutMs = 120_000) {
 const callsDirectly = () => Boolean(settings.direct && !settings.workerUrl && !process.env.BLOOM_BOT_WORKER_URL);
 
 /** Sends a request to one of the tool server's services ("youtrack", "sentry", "slack", "notion",
- * "cloudflare", "contentful", "mixpanel", "parse") and returns the checked Response. Scripts in the team skills and the
+ * "cloudflare", "contentful", "mixpanel", "parse", "supabase-logs") and returns the checked Response. Scripts in the team skills and the
  * bot's jobs call it too, for the services they use themselves. */
 export async function callService(service, apiPath, { method = "GET", body, bodyBytes, contentType } = {}) {
     // The tool server passes the request on as it is, so the body goes as text or as bytes, such as
@@ -848,6 +871,14 @@ export const sourceCommands = {
         const { service, path: p } = parseReadonlyTarget(args);
         return json(await serviceJson(service, p));
     },
+    async "supabase-logs"(args) {
+        // Supabase's errors can quote the values that a query failed on, so they are covered too.
+        try {
+            return hideOpdsSecrets(await supabaseLogs(args));
+        } catch (error) {
+            throw new Error(hideOpdsSecrets(error.message));
+        }
+    },
     async contentful(args) {
         return json(await contentfulPublic("cdn.contentful.com", CONTENTFUL_DELIVERY_KEY, args[0]));
     },
@@ -869,6 +900,127 @@ export function parseReadonlyTarget(args) {
         throw new Error("usage: parse-readonly [--env prod|dev|unittest] <api path> [<name>=<value>...]");
     }
     return { service: PARSE_READONLY_SERVICES[environment], path: withQueryParameters(apiPath(p), parameters) };
+}
+
+const SUPABASE_LOGS_USAGE = "usage: supabase-logs [--env prod|staging] [--since <time>] [--until <time>] "
+    + "[--function <name>] [--errors] [--search <text>] [--limit <n>], or --sql <query or @<file>> in place of the last four";
+
+/** A point in time from "30m", "6h" or "1d" (that long before `now`), or from an ISO date or time,
+ * which is UTC unless it names a zone, because the times that the logs show are UTC. */
+function logTime(text, now) {
+    const ago = /^(\d+)([mhd])$/.exec(text);
+    if (ago) return now - Number(ago[1]) * { m: HOUR_MS / 60, h: HOUR_MS, d: 24 * HOUR_MS }[ago[2]];
+    const iso = text.replace(" ", "T");
+    const namesNoZone = /T[\d:.]+$/.test(iso);
+    const time = /^\d{4}-\d\d-\d\d(T\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d)?)?$/.test(iso) ? Date.parse(namesNoZone ? `${iso}Z` : iso) : NaN;
+    if (Number.isNaN(time)) throw new Error(`expected a time such as 30m, 6h, 1d or 2026-12-15T22:40Z, got ${text}`);
+    return time;
+}
+
+/** A ClickHouse string. Supabase refuses a query with a backslash or two apostrophes together in a
+ * string, however they are escaped. */
+function clickHouseString(text) {
+    if (/\\|''/.test(text)) throw new Error(`Supabase's logs can't be searched for a backslash or for two apostrophes together: ${text}`);
+    return `'${text.replaceAll("'", "''")}'`;
+}
+
+/** What `supabase-logs`'s arguments ask for: the tool server's `service`, the time range as
+ * `start` and `end`, and either the caller's own `sql` or the filters of the usual query. */
+export function supabaseLogsRequest(args, now = Date.now()) {
+    let values;
+    try {
+        ({ values } = parseArgs({ args, options: {
+            env: { type: "string", default: "prod" }, since: { type: "string" }, until: { type: "string" },
+            function: { type: "string" }, errors: { type: "boolean" }, search: { type: "string" }, limit: { type: "string" },
+            sql: { type: "string" },
+        } }));
+    } catch (error) {
+        throw new Error(`${error.message}\n${SUPABASE_LOGS_USAGE}`);
+    }
+    const { env, since, until, function: functionName, errors = false, search, limit = "100", sql } = values;
+    const filtered = functionName !== undefined || errors || search !== undefined || values.limit !== undefined;
+    if (!Object.hasOwn(SUPABASE_LOGS_SERVICES, env) || (sql !== undefined && filtered) || !/^[1-9]\d*$/.test(limit)) throw new Error(SUPABASE_LOGS_USAGE);
+    if (Number(limit) > SUPABASE_LOGS_MAX_ROWS) throw new Error(`--limit can be at most ${SUPABASE_LOGS_MAX_ROWS}; for older rows, give an earlier --until`);
+    const end = until === undefined ? now : logTime(until, now);
+    const start = since === undefined ? end - HOUR_MS : logTime(since, now);
+    if (start >= end) throw new Error("--since must be before --until");
+    if (end - start > SUPABASE_LOGS_MAX_MS) throw new Error("Supabase reads at most 24 hours of logs at a time; give a --since and an --until that are closer together");
+    return { service: SUPABASE_LOGS_SERVICES[env], start, end, functionName, errors, search: undoGitBashPath(search), limit: Number(limit), sql: sql?.startsWith("@") ? requestBody(sql) : sql };
+}
+
+/**
+ * Hides the secret half of each OPDS key (key=<user name>:<secret>) in a text, all but its last 4
+ * characters, so that the key can still be told from another. The colon may be URL-encoded, more
+ * than once when the URL was itself a parameter of another. The user name's length is bounded, well
+ * over an encoded email address, to keep this quick on a text that repeats "key=".
+ */
+export function hideOpdsSecrets(text) {
+    return text.replace(/(key(?:=|%(?:25)*3D)(?:(?!%(?:25)*3A)[^\s&:"<>|]){0,400}(?::|%(?:25)*3A))((?:(?!%(?:25)*26)[^\s&"'<>|\\])+)/gi,
+        (_, start, secret) => `${start}***${secret.length > 4 ? secret.slice(-4) : ""}`);
+}
+
+/** The rows that a ClickHouse query finds in a Supabase project's logs of that time. */
+async function supabaseLogRows(service, start, end, sql) {
+    const query = new URLSearchParams({ sql, iso_timestamp_start: new Date(start).toISOString(), iso_timestamp_end: new Date(end).toISOString() });
+    const reply = await serviceJson(service, `/logs?${query}`);
+    // Supabase reports a query that it can't run in the reply, with status 200.
+    if (reply.error) throw new Error(`Supabase could not run the query: ${typeof reply.error === "string" ? reply.error : reply.error.message}`);
+    return reply.result ?? [];
+}
+
+/** The name of each Edge Function, by its id, that had a request in the 24 hours before `end`.
+ * The console output in the logs has only the function's id; the requests have its path too. */
+async function edgeFunctionNames(service, end) {
+    const rows = await supabaseLogRows(service, end - SUPABASE_LOGS_MAX_MS, end, `select log_attributes['function_id'] as function_id, min(log_attributes['request.pathname']) as pathname
+from logs where source = 'function_edge_logs' group by function_id limit 1000`);
+    return new Map(rows.map((row) => [row.function_id, /^\/functions\/v1\/([^/]+)/.exec(row.pathname)?.[1] ?? row.pathname]));
+}
+
+/** One line of `supabase-logs`: time | function | level | status | message. */
+function supabaseLogLine(row, functionNames) {
+    const megabytes = (bytes) => `${(Number(bytes) / 1_000_000).toFixed(1)} MB`;
+    let message = row.event_message.trim().replace(/\s*\n\s*/g, " ");
+    if (row.event_type === "Shutdown") {
+        message += `: reason ${row.reason}, cpu_time_used ${row.cpu_time_used} ms, memory_used ${megabytes(row.memory_total)} (heap ${megabytes(row.memory_heap)}, external ${megabytes(row.memory_external)})`;
+    }
+    return [`${row.timestamp.slice(0, 23)}Z`, functionNames.get(row.function_id) ?? row.function_id, row.level || "-", row.status || "-", message].join(" | ");
+}
+
+/** Runs `supabase-logs`. */
+async function supabaseLogs(args) {
+    const { service, start, end, functionName, errors, search, limit, sql } = supabaseLogsRequest(args);
+    if (sql !== undefined) return json(await supabaseLogRows(service, start, end, sql));
+
+    const conditions = ["source in ('function_edge_logs', 'function_logs')"];
+    if (errors) {
+        conditions.push(`(toInt32OrZero(log_attributes['response.status_code']) >= 500 or lower(log_attributes['level']) in ('error', 'fatal')
+  or log_attributes['event_type'] in ('UncaughtException', 'BootFailure') or log_attributes['reason'] in ('CPUTime', 'Memory'))`);
+    }
+    // Not ilike, in which a % or _ of the text would match anything.
+    if (search !== undefined) conditions.push(`positionCaseInsensitiveUTF8(event_message, ${clickHouseString(search)}) > 0`);
+    const namesQuery = edgeFunctionNames(service, end);
+    if (functionName !== undefined) {
+        const functionNames = await namesQuery;
+        const ids = [...functionNames].filter(([, name]) => name === functionName).map(([id]) => id);
+        if (ids.length === 0) {
+            throw new Error(`no request reached an Edge Function named ${functionName} in the 24 hours before ${new Date(end).toISOString()}, so its logs can't be found by name; `
+                + `the functions that had requests: ${[...new Set(functionNames.values())].sort().join(", ") || "none"}`);
+        }
+        conditions.push(`log_attributes['function_id'] in (${ids.map(clickHouseString).join(", ")})`);
+    }
+    const rowsQuery = supabaseLogRows(service, start, end, `select timestamp, event_message, log_attributes['function_id'] as function_id, log_attributes['level'] as level,
+  log_attributes['response.status_code'] as status, log_attributes['event_type'] as event_type, log_attributes['reason'] as reason,
+  log_attributes['cpu_time_used'] as cpu_time_used, log_attributes['memory_used.total'] as memory_total,
+  log_attributes['memory_used.heap'] as memory_heap, log_attributes['memory_used.external'] as memory_external
+from logs where ${conditions.join("\n  and ")}
+order by timestamp desc limit ${limit}`);
+    const [rows, functionNames] = await Promise.all([rowsQuery, namesQuery]);
+    const range = `between ${new Date(start).toISOString()} and ${new Date(end).toISOString()}`;
+    if (rows.length === 0) return `no log rows ${range}`;
+    const lines = rows.map((row) => supabaseLogLine(row, functionNames));
+    // Before the rows, because json() cuts the end off a long text.
+    if (rows.length >= limit) lines.unshift(`only the ${limit} newest rows ${range}; for older ones, give a larger --limit (at most ${SUPABASE_LOGS_MAX_ROWS}) or an earlier --until`);
+    return json(lines.join("\n"));
 }
 
 /** A GET on one of Contentful's read-only APIs (Delivery or Preview) in Bloom Library's space and

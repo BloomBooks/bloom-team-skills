@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
-import { bookFolderName, configure, parseReadonlyTarget, s3Listing, sourceCommands, unzip, withQueryParameters } from "./sources.mjs";
+import { bookFolderName, configure, hideOpdsSecrets, parseReadonlyTarget, s3Listing, sourceCommands, supabaseLogsRequest, unzip, withQueryParameters } from "./sources.mjs";
 
 test("s3Listing reads each file's key and size whatever other elements S3 puts between them", () => {
     const xml = `<?xml version="1.0" encoding="UTF-8"?><ListBucketResult><KeyCount>2</KeyCount><IsTruncated>true</IsTruncated>`
@@ -175,6 +175,155 @@ test("parse-readonly passes on the tool server's word when it lacks that server'
     const error = "PARSE_READ_ONLY_MASTER_KEY_UNITTEST is not among the bot's service tokens yet, so the bot has no parse-unittest access. The maintainer adds it.";
     await withToolServer(() => Response.json({ error }, { status: 400 }), async () => {
         await assert.rejects(sourceCommands["parse-readonly"](["--env", "unittest", "/schemas"]), { message: error });
+    });
+});
+
+const NOW = Date.parse("2026-12-16T12:00:00Z");
+const isoRange = ({ start, end }) => [start, end].map((time) => new Date(time).toISOString());
+
+test("supabase-logs reads the last hour of production unless told otherwise", () => {
+    const request = supabaseLogsRequest([], NOW);
+    assert.equal(request.service, "supabase-logs");
+    assert.deepEqual(isoRange(request), ["2026-12-16T11:00:00.000Z", "2026-12-16T12:00:00.000Z"]);
+    assert.equal(request.limit, 100);
+    assert.equal(supabaseLogsRequest(["--env", "staging"], NOW).service, "supabase-logs-staging");
+});
+
+test("supabase-logs takes a time as how long ago or as a UTC time", () => {
+    const range = (...args) => isoRange(supabaseLogsRequest(args, NOW));
+    assert.deepEqual(range("--since", "30m"), ["2026-12-16T11:30:00.000Z", "2026-12-16T12:00:00.000Z"]);
+    assert.deepEqual(range("--since", "1d"), ["2026-12-15T12:00:00.000Z", "2026-12-16T12:00:00.000Z"]);
+    assert.deepEqual(range("--until", "3h"), ["2026-12-16T08:00:00.000Z", "2026-12-16T09:00:00.000Z"]);
+    assert.deepEqual(range("--since", "2026-12-15T22:40", "--until", "2026-12-15 23:10:30.5Z"), ["2026-12-15T22:40:00.000Z", "2026-12-15T23:10:30.500Z"]);
+    assert.deepEqual(range("--since", "2026-12-16", "--until", "2026-12-16T03:00+02:00"), ["2026-12-16T00:00:00.000Z", "2026-12-16T01:00:00.000Z"]);
+});
+
+test("supabase-logs refuses arguments that it can't carry out", () => {
+    const refused = (message, ...args) => assert.throws(() => supabaseLogsRequest(args, NOW), message, args.join(" "));
+    refused(/usage: supabase-logs/, "--env", "dev");
+    refused(/usage: supabase-logs/, "--env", "toString");
+    refused(/usage: supabase-logs/, "--functions", "fs");
+    refused(/usage: supabase-logs/, "fs");
+    refused(/usage: supabase-logs/, "--limit", "0");
+    for (const filter of [["--function", "fs"], ["--errors"], ["--search", "x"], ["--limit", "5"]]) refused(/usage: supabase-logs/, "--sql", "select 1", ...filter);
+    refused(/--limit can be at most 1000/, "--limit", "1001");
+    refused(/expected a time such as/, "--since", "yesterday");
+    refused(/expected a time such as/, "--since", "2026-13-45");
+    refused(/--since must be before --until/, "--since", "1h", "--until", "2h");
+    refused(/at most 24 hours/, "--since", "25h");
+});
+
+test("hideOpdsSecrets leaves a key's user name and last 4 characters, however its address is encoded", () => {
+    const hidden = [
+        ["opds?lang=en&key=user%40example.com%3AaBcD1234wxyz&src=dev", "opds?lang=en&key=user%40example.com%3A***wxyz&src=dev"],
+        ["opds?key=user@example.com:aBcD1234wxyz", "opds?key=user@example.com:***wxyz"],
+        ["opds?key=user%40example.com%3aaBcD%2B34wxyz | next", "opds?key=user%40example.com%3a***wxyz | next"],
+        ["r?to=%2Fopds%3Fkey%3Duser%2540example.com%253AaBcD1234wxyz%26lang%3Den", "r?to=%2Fopds%3Fkey%3Duser%2540example.com%253A***wxyz%26lang%3Den"],
+        ["opds?key=o'brien%40example.com%3AaBcD1234wxyz&src=dev", "opds?key=o'brien%40example.com%3A***wxyz&src=dev"],
+        ["opds?key=a%26b%40example.com%3AaBcD1234wxyz", "opds?key=a%26b%40example.com%3A***wxyz"],
+        ["key=a%40b.org%3Asecret1111 key=c%40d.org:secret2222", "key=a%40b.org%3A***1111 key=c%40d.org:***2222"],
+        ["key=user%40example.com%3AaBcD", "key=user%40example.com%3A***"],
+        ['{"url":"https://x.co/opds?key=u:secret5555","key":"a:b"}', '{"url":"https://x.co/opds?key=u:***5555","key":"a:b"}'],
+    ];
+    for (const [text, expected] of hidden) assert.equal(hideOpdsSecrets(text), expected);
+    for (const text of ["opds?key=user%40example.com&src=a:bcdefghij", "GET | 200 | https://x.co/functions/v1/fs/a%3Ab"]) assert.equal(hideOpdsSecrets(text), text);
+});
+
+// What Supabase holds of one function's request, its console output and its shutdown.
+const opdsId = "55f4a63f-d9a3-46aa-b5b8-1af1487cedfb";
+const opdsRows = [
+    { timestamp: "2026-12-15T23:39:12.907000", event_message: "shutdown", function_id: opdsId, level: "log", status: "", event_type: "Shutdown", reason: "EarlyDrop",
+        cpu_time_used: "915", memory_total: "11156883", memory_heap: "8123864", memory_external: "3033019" },
+    { timestamp: "2026-12-15T22:52:16.214000", event_message: "GET | 200 | https://x.supabase.co/functions/v1/opds?key=user%40example.com%3AaBcD1234wxyz", function_id: opdsId, level: "", status: "200", event_type: "" },
+    { timestamp: "2026-12-15T22:52:15.576000", event_message: "opds: page\nsize 500\n", function_id: "another-id", level: "warning", status: "", event_type: "Log" },
+];
+
+/** Answers as Supabase does: the functions' names for the query that groups by function, and
+ * `rows` for any other. */
+const supabase = (rows) => (url) => {
+    const result = /group by function_id/.test(new URL(url).searchParams.get("sql")) ? [{ function_id: opdsId, pathname: "/functions/v1/opds" }, { function_id: "fs-id", pathname: "/functions/v1/fs/upload/a" }] : rows;
+    return new Response(JSON.stringify({ result }), { headers: { "Bloom-Bot-Forwarded": "yes" } });
+};
+
+test("supabase-logs prints each row's time, function, level, status and message, what a shutdown used, and no key's secret", async () => {
+    await withToolServer(supabase(opdsRows), async () => {
+        assert.deepEqual((await sourceCommands["supabase-logs"](["--env", "staging"])).split("\n"), [
+            "2026-12-15T23:39:12.907Z | opds | log | - | shutdown: reason EarlyDrop, cpu_time_used 915 ms, memory_used 11.2 MB (heap 8.1 MB, external 3.0 MB)",
+            "2026-12-15T22:52:16.214Z | opds | - | 200 | GET | 200 | https://x.supabase.co/functions/v1/opds?key=user%40example.com%3A***wxyz",
+            "2026-12-15T22:52:15.576Z | another-id | warning | - | opds: page size 500",
+        ]);
+        assert.match(await sourceCommands["supabase-logs"](["--limit", "3"]), /^only the 3 newest rows between /);
+    });
+    await withToolServer(supabase([]), async () => {
+        assert.match(await sourceCommands["supabase-logs"]([]), /^no log rows between /);
+    });
+});
+
+test("supabase-logs asks the tool server for the rows that its options name", async () => {
+    const sent = await withToolServer(supabase([]), async () => {
+        await sourceCommands["supabase-logs"](["--env", "staging", "--function", "opds", "--errors", "--search", "can't 50%", "--limit", "7",
+            "--since", "2026-12-15T22:00", "--until", "2026-12-15T23:00"]);
+    });
+    assert.equal(sent.length, 2);
+    for (const { url, init } of sent) {
+        assert.ok(url.startsWith("http://tools.test/supabase-logs-staging/logs?"), url);
+        assert.equal(init.method, "GET");
+    }
+    // The function's name is looked for over a whole day, so that it is found after a quiet spell.
+    assert.equal(new URL(sent[0].url).searchParams.get("iso_timestamp_start"), "2026-12-14T23:00:00.000Z");
+    const query = new URL(sent[1].url).searchParams;
+    assert.equal(query.get("iso_timestamp_start"), "2026-12-15T22:00:00.000Z");
+    assert.equal(query.get("iso_timestamp_end"), "2026-12-15T23:00:00.000Z");
+    const sql = query.get("sql");
+    assert.ok(sql.includes(`log_attributes['function_id'] in ('${opdsId}')`), sql);
+    assert.ok(sql.includes(">= 500"), sql);
+    assert.ok(sql.includes("positionCaseInsensitiveUTF8(event_message, 'can''t 50%') > 0"), sql);
+    assert.ok(sql.endsWith("limit 7"), sql);
+});
+
+test("supabase-logs filters nothing but the two function sources when no option asks for it", async () => {
+    const sent = await withToolServer(supabase([]), async () => {
+        await sourceCommands["supabase-logs"]([]);
+    });
+    assert.match(new URL(sent[1].url).searchParams.get("sql"), /from logs where source in \('function_edge_logs', 'function_logs'\)\norder by timestamp desc limit 100$/);
+});
+
+test("supabase-logs names the functions that had requests when the one asked for had none", async () => {
+    await withToolServer(supabase([]), async () => {
+        await assert.rejects(sourceCommands["supabase-logs"](["--function", "odps"]), /no request reached an Edge Function named odps .* had requests: fs, opds$/);
+    });
+});
+
+test("supabase-logs refuses a search that Supabase can't run, before sending it", async () => {
+    for (const text of ["a\\b", "''"]) {
+        await withToolServer(supabase([]), async () => {
+            await assert.rejects(sourceCommands["supabase-logs"](["--search", text]), /can't be searched for a backslash or for two apostrophes/);
+        });
+    }
+});
+
+test("supabase-logs sends a query of your own as it is, from a file too, and prints its rows as JSON without any key's secret", async (t) => {
+    const file = tempDir(t);
+    const sql = "select log_attributes['request.url'] as url\nfrom logs limit 1";
+    fs.writeFileSync(file, sql);
+    for (const argument of [sql, `@${file}`]) {
+        const sent = await withToolServer(supabase([{ url: "https://x.co/opds?key=user%40example.com:aBcD1234wxyz" }]), async () => {
+            assert.deepEqual(JSON.parse(await sourceCommands["supabase-logs"](["--sql", argument])), [{ url: "https://x.co/opds?key=user%40example.com:***wxyz" }]);
+        });
+        assert.equal(sent.length, 1);
+        assert.equal(new URL(sent[0].url).searchParams.get("sql"), sql);
+    }
+});
+
+test("supabase-logs reports a query that Supabase answers with an error, without any key's secret", async () => {
+    const message = "Cannot parse string 'https://x.co/opds?key=user%40example.com%3AaBcD1234wxyz&src=dev' as Int32";
+    for (const error of [message, { code: 400, errors: [], message, status: "INVALID_ARGUMENT" }]) {
+        await withToolServer(() => new Response(JSON.stringify({ error }), { headers: { "Bloom-Bot-Forwarded": "yes" } }), async () => {
+            await assert.rejects(sourceCommands["supabase-logs"](["--sql", "select x from logs"]), { message: `Supabase could not run the query: ${message.replace("aBcD1234", "***")}` });
+        });
+    }
+    await withToolServer(() => new Response(message, { status: 400, headers: { "Bloom-Bot-Forwarded": "yes" } }), async () => {
+        await assert.rejects(sourceCommands["supabase-logs"](["--sql", "select x from logs"]), (error) => /\*\*\*wxyz/.test(error.message) && !error.message.includes("1234"));
     });
 });
 

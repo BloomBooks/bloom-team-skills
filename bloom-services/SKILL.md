@@ -1,6 +1,6 @@
 ---
 name: bloom-services
-description: Reach the Bloom team's services with no token of your own, through the team's tool server, signed in by your GitHub login. Use to read YouTrack cards (and comment or change them as the Bot), Sentry issues, Slack channel history, Notion (the roadmap, the docs site's pages, the manual test cases in Test Case Runs), Cloudflare, Crowdin (reading), Mixpanel, Bloom Library's Contentful content and Parse server, the community forum, TeamCity builds or a Bloom Library book; and before changing Azure, Supabase or Sentry settings with your own account.
+description: Reach the Bloom team's services with no token of your own, through the team's tool server, signed in by your GitHub login. Use to read YouTrack cards (and comment or change them as the Bot), Sentry issues, Slack channel history, Notion (the roadmap, the docs site's pages, the manual test cases in Test Case Runs), Cloudflare, Crowdin (reading), Mixpanel, Bloom Library's Contentful content and Parse server, the logs of Bloom's Supabase Edge Functions, the community forum, TeamCity builds or a Bloom Library book; and before changing Azure, Supabase or Sentry settings with your own account.
 ---
 
 # The team's services
@@ -45,8 +45,8 @@ gh api repos/BloomBooks/bloom-bot/contents/ARCHITECTURE.md -H "Accept: applicati
 
 The tool server holds each service's token and adds it. It lets in any member of the BloomBooks
 GitHub organization, signed in with `gh auth token`, so `gh auth login` is the only setup. It
-records each call with your GitHub login. It passes a request on as it is: it doesn't check what
-you ask for, so the rules below are yours to keep.
+records each call with your GitHub login. It passes a request on as it is: except for Parse and
+Supabase, it doesn't check what you ask for, so the rules below are yours to keep.
 
 - **Reads** go through here, except Sentry events and other Sentry data about users (their email
   and IP addresses, feedback, replays, attachments). For those, use your own Sentry login.
@@ -75,8 +75,47 @@ you ask for, so the rules below are yours to keep.
   write, so a change to Parse data can't go through here. Give each query parameter as its own
   `name=value` argument, as for `youtrack`: `parse-readonly --env dev /classes/apiAccount
   limit=1 keys=objectId`.
+- **Supabase's logs** go through here, for production and staging: [supabase-logs](#supabases-logs)
+  below. The tool server passes on only a GET of the logs of those two projects, so nothing else in
+  Supabase can be read or changed this way.
 - **Crowdin** reads go through here (`crowdin /projects/261564/...`); the token is read-only. A write
   goes in as SILCrowdinBot, never as you: the `crowdin-api` skill.
+
+## Supabase's logs
+
+`supabase-logs` prints what the Edge Functions logged, newest first, one line each:
+`time (UTC) | function | level | status | message`. A request's line has its status, a function's
+console output has its level, and a `shutdown` line says why the worker stopped (`reason`) and the
+`cpu_time_used` and `memory_used` that it ended with.
+
+```
+supabase-logs --env staging --function opds --since 3h
+supabase-logs --errors --since 1d
+supabase-logs --function fs --since 2026-12-15T22:40Z --until 2026-12-15T23:10Z --search "timed out"
+```
+
+- It reads production unless `--env staging` says otherwise, the last hour unless `--since` and
+  `--until` do, and at most the 100 newest rows unless `--limit` (up to 1000) does. Supabase reads no more than
+  24 hours at a time, and keeps logs only for some days.
+- `--errors` keeps responses of 500 and over, console errors, crashes, and workers that were stopped
+  for using too much CPU or memory (`CPUTime`, `Memory`). A 4xx response is not one of them.
+- `--function` finds a function by the requests that it had in the 24 hours before `--until`, because
+  the console output names a function only by an id.
+- `--sql` takes a query of your own, or `@<file>`, and prints the rows as JSON. It is ClickHouse SQL
+  on one table, `logs`, with the columns `timestamp`, `id`, `source`, `event_message`,
+  `severity_text` and `log_attributes`, a map whose values are all strings. Pick a `source`
+  (`function_edge_logs`, `function_logs`, `edge_logs`, `postgres_logs`, ...), and give a `limit`.
+  Supabase refuses `select *`, `count(*)` (use `count()`) and a backslash in a string. The fields of
+  each source: https://supabase.com/docs/guides/observability/log-field-reference.
+
+  ```
+  supabase-logs --since 6h --sql "select log_attributes['response.status_code'] as status, count() as n from logs where source = 'function_edge_logs' group by status limit 50"
+  ```
+
+Logged request addresses hold the callers' OPDS keys (`key=<user name>:<secret>`). The command hides
+the secret, all but its last 4 characters, in everything it prints. It can't recognize a secret that
+your own query has cut out of its address, so don't write such a query. The logs also hold users'
+email and IP addresses: don't copy those to a card or a PR.
 
 ## When a command fails
 
