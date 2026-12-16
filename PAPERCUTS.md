@@ -2,6 +2,12 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
 
 ---
 
+## 2026-12-16 — A decider answered in the terminal keeps the dashboard's "Needs your decision" badge for days
+
+- **Cut:** During preflight of BloomDesktop PR 9256, the session showed a chat decider, and its `watcher.mjs` registered the form with the dashboard. The decisions were then settled another way: the developer answered in the terminal, and the session removed them from the report and stopped its own background task. Nobody ran `claude-decider.mjs --settled <id>`, so the watcher kept running. The dashboard's abandonment check (`isAbandoned`) never fires while a watcher waits, so the card showed "Needs your decision" the next day, after the handoff was done. The watcher would only have ended at `--max-hours` (72).
+- **Idea:** Have preflight and request-peer-review run `claude-decider.mjs --settled` for every decider of the worktree whenever they record that the report has no decisions left. Or have the dashboard drop a worktree's chat decider when that worktree's report count goes to 0 after the form was created.
+- **Context:** BloomDesktop BL-13051, PR 9256; Claude Opus 5.5 following a prompt from Steve McConnel.
+
 ## 2026-12-15 — A `git push` over SSH hung with no prompt partway through a session
 
 - **Cut:** On Steve's machine the first `git push` of a session went through, but a second push 40 minutes later (and a `git fetch`) hung for over 5 minutes with an open `ssh.exe ... git-receive-pack` and no output, twice. Git Bash's own `ssh` has no key (`Permission denied (publickey)`), so git uses Windows OpenSSH, whose agent was probably waiting on an approval prompt the agent could not see. A push over HTTPS with `-c credential.helper="!gh auth git-credential"` worked at once.
