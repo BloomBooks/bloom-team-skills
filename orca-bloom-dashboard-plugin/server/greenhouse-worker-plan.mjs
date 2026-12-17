@@ -8,7 +8,13 @@ export const DEFAULTS = {
   // The only hours when the worker may have this machine: on these weekdays, from `start` to `end`,
   // which runs past midnight when it is earlier than `start`. The developer does not work in them.
   workerHours: { days: [0, 1, 2, 3, 4, 5, 6], start: "18:00", end: "21:00" },
-  wakeForWorkerHours: false,         // wake the machine from sleep when the worker's hours begin
+  // Wake the machine from sleep when the worker's hours begin. Nothing reads this yet, so the
+  // Greenhouse window shows its checkbox disabled, as a to-do. Waking the machine is not enough on
+  // its own: many bot tasks also need the machine unlocked, and the machine's settings may not let
+  // that happen without a person. Waking also has risks that whoever builds it must handle: the
+  // machine may be off mains power or offline when the hours begin, or be a laptop shut in a
+  // backpack, where running a worker could overheat it.
+  wakeForWorkerHours: false,
   shutDownAfterWorker: false,        // shut the machine down when the worker's hours end or the worker stops in them
 };
 // The values that the developer sets for how the worker uses their plan. The work week serves the
