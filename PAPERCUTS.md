@@ -2,6 +2,11 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
 
 ---
 
+## 2026-12-17 — preflight's report-artifact.md names a skill that is not installed, and says both to open the report and never to open it
+
+- **Cut:** `preflight/references/report-artifact.md` starts with "Load the `artifact-design` skill first", but no skill of that name is in bloom-team-skills or in the session's skill list, so the step cannot be done and the agent has to decide alone to skip it. Its Publishing section then says "After publishing, open the report in the user's default browser exactly once" and, two sentences on, "When you published to the public repo, the Pages URL is a written-down fallback: print it, never open it", which leaves it unclear whether a report on Pages is opened at all.
+- **Idea:** Remove the `artifact-design` line or name the skill that replaced it, and rewrite the Publishing bullet to say which URL is opened and when (in an Orca chat the decider already shows inline, so perhaps nothing is opened).
+- **Context:** preflight of BloomDesktop PR 9310 (BL-15892); the session printed the Pages URL and opened nothing.
 ## 2026-12-16 — A decider answered in the terminal keeps the dashboard's "Needs your decision" badge for days
 
 - **Cut:** During preflight of BloomDesktop PR 9256, the session showed a chat decider, and its `watcher.mjs` registered the form with the dashboard. The decisions were then settled another way: the developer answered in the terminal, and the session removed them from the report and stopped its own background task. Nobody ran `claude-decider.mjs --settled <id>`, so the watcher kept running. The dashboard's abandonment check (`isAbandoned`) never fires while a watcher waits, so the card showed "Needs your decision" the next day, after the handoff was done. The watcher would only have ended at `--max-hours` (72).
