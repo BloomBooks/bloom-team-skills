@@ -180,6 +180,10 @@ tags differ from the English.
   strings are held back until their feature is stable. Others have no entry at all, though the code
   passes their id. Report the ones that the release's code uses; whether to release them to
   translators is the developer's decision.
+- **Giving an id its first entry changes what English users see too.** Bloom shows the entry's text
+  in place of the code's, even in English. So before you add or uncomment an entry, find every use
+  of its id, including C# calls that pass only the part after `TeamCollection.`, and check that
+  each passes the same English. A use with other text needs an id of its own.
 - **`not-on-crowdin.json`** lists the release's other strings that translators cannot see. One that
   is absent from Crowdin is usually a string that master has removed because nothing uses it.
   Check the commit that removed it, and that the release's code doesn't use it.
