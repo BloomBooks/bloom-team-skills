@@ -32,6 +32,9 @@ node <bloom-services>/tools.mjs crowdin "/projects/261564/languages/fr/progress"
 The path is anything under `https://api.crowdin.com/api/v2`. Only writes need the bot's token,
 below.
 
+**The tool server cuts a reply at 40,000 characters**, which leaves broken JSON. A page of 500
+strings is far over that, so ask for about 32 at a time, and halve a page that is still cut.
+
 ## Never write to Crowdin as a person
 
 Every write must go in as **SILCrowdinBot**, never a developer's account. BloomDesktop's
@@ -139,6 +142,48 @@ The project's target languages include `es-ES` and `pt-PT`, with **no** `pt-BR` 
 `es` or `pt`. The region halves of those codes do not describe Bloom's actual readership; the
 next section says which variety to write.
 
+## Making sure a Bloom release has a translation for every string
+
+The languages that a release must cover are French, Spanish, Indonesian and Portuguese (`fr`,
+`es-ES`, `id`, `pt-PT`). `find-gaps.mjs`, beside this file, lists the strings of a BloomDesktop
+release that have no suggestion in them:
+
+```
+node <this skill's folder>/find-gaps.mjs <BloomDesktop checkout> origin/Version6.5 <scratch folder>
+```
+
+It takes the strings from the release branch, because Crowdin's own percentages count master's
+strings. It writes `todo-<language>.json`, the strings to translate with their notes, and
+`existing-<language>.tsv`, every current translation, which gives the term already in use for each
+feature, tab and button. Write for the varieties in [Which regional variety to
+write](#which-regional-variety-to-write), then upload the drafts as unapproved suggestions with
+`upload-suggestions.mjs`, also beside this file. It refuses a token that isn't SILCrowdinBot's, and
+changes nothing unless it is given `--upload`:
+
+```powershell
+$env:BOT_TOKEN = [System.Environment]::GetEnvironmentVariable('SIL_CROWDIN_BOT_HATTON_ENV','User')
+node <this skill's folder>/upload-suggestions.mjs fr <drafts.json> "--upload"
+```
+
+The top of the script describes the drafts file, which can carry a second suggestion and the
+comment that explains the two. Read the dry run first: it prints each draft whose placeholders or
+tags differ from the English.
+
+- **A suggestion is not enough for users to see it.** Bloom shows only approved translations
+  (`ReturnOnlyApprovedStrings` in `Program.cs`) unless the user turns on "Show
+  translations which have not been approved yet" in the language menu. A string is done when a
+  volunteer has approved it and a later Crowdin merge (the `merge-crowdin-translations` skill in
+  BloomDesktop) has brought it to the release branch. So report the unapproved count along with
+  the missing count.
+- **Crowdin never sees some strings**, so its 100% can hide English in the UI: entries with
+  `translate="no"`, and entries inside an XML comment in the English file, which is how
+  strings are held back until their feature is stable. Others have no entry at all, though the code
+  passes their id. Report the ones that the release's code uses; whether to release them to
+  translators is the developer's decision.
+- **`not-on-crowdin.json`** lists the release's other strings that translators cannot see. One that
+  is absent from Crowdin is usually a string that master has removed because nothing uses it.
+  Check the commit that removed it, and that the release's code doesn't use it.
+
 ## One string, several suggestions
 
 A string takes any number of suggestions in each language, and the approver picks one. So when
@@ -148,8 +193,8 @@ on the string, scoped to that language, that explains the suggestions: how they 
 each one suits, giving each equal weight. The approver chooses; the comment gives her what she
 needs to choose. A suggestion that you had no reason to doubt needs no comment.
 
-A file upload carries one translation per string, so upload the first rendering in the file
-(see "Uploading translations") and add each further one with
+`upload-suggestions.mjs` does both. A file upload carries one translation per string, so with one,
+upload the first rendering in the file (see "Uploading translations") and add each further one with
 `POST /projects/{id}/translations` (`stringId`, `languageId`, `text`), after listing the
 string's suggestions so a re-run doesn't add the same text twice.
 
@@ -411,7 +456,12 @@ its own.
 reaches the translator as the literal text `Theme &amp; Layout`. This is not a mistake in the
 XLF — `&amp;` is the correct escape, and Bloom has written it that way throughout — and it
 affects every XLF string containing an ampersand. Worth knowing before diagnosing it as a fault
-in a new string.
+in a new string. A translation sent through the API needs the same literal entities, and no
+spaces or line breaks around it, because Crowdin trims them from the source.
+
+**Text inside braces may be for translating.** In "click {here}", the code makes a link of whatever
+the braces hold, so a translation that keeps `{here}` shows the English word. Read the code that
+uses the string before you treat a word in braces as a placeholder.
 
 **Screenshots are visible in the editor without being announced**, so a note telling a
 translator to look for one adds nothing.
