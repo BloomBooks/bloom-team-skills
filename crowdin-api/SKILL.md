@@ -174,7 +174,8 @@ tags differ from the English.
   translations which have not been approved yet" in the language menu. A string is done when a
   volunteer has approved it and a later Crowdin merge (the `merge-crowdin-translations` skill in
   BloomDesktop) has brought it to the release branch. So report the unapproved count along with
-  the missing count.
+  the missing count, and offer to write to each language's maintainers asking them to approve
+  the suggestions: the `email-translators` skill covers those emails.
 - **Crowdin never sees some strings**, so its 100% can hide English in the UI: entries with
   `translate="no"`, and entries inside an XML comment in the English file, which is how
   strings are held back until their feature is stable. Others have no entry at all, though the code
@@ -278,6 +279,19 @@ It has to be the fragment: a `?q=` query parameter is ignored, and the Editor op
 file. Where the ids of a feature share a prefix, that search isolates them, costs nothing (no
 writes to the project), and keeps working as later strings with the prefix arrive. Use it in any
 mail or comment that sends someone to a file.
+
+**To show one file's unapproved strings in one language**, end the link with
+`?view=comfortable&filter=basic&value=5`, which is the editor's "Not Approved" filter:
+
+```
+https://crowdin.com/editor/sil-bloom/34/en-fr?view=comfortable&filter=basic&value=5
+```
+
+(Checked in a logged-in browser on 2026-12-17: a fresh link opens with the filter applied.) Use one
+link per file. `all` in place of the file id opens every file in the project, so it brings in the
+unapproved strings of the other products too, thousands of them in some languages. The
+editor's Advanced Filter is no way around that: the link it makes names a filter saved on your
+own account (`filter=advanced&value=12`), which nobody else can open.
 
 When the set has no shared prefix, attach a **label** to its strings instead, and say which label
 to choose in the Editor's filter. Labels live at `/projects/{id}/labels`, and a string carries its
@@ -405,7 +419,8 @@ Sending them something: `notificationsApi.sendNotificationToProjectMembers(PROJE
 by default, emails. There is no reply channel, so put a contact address in the text, and it
 carries the same `[AI-generated message to translators]` rule as any other text. The
 person-to-person "Send message" on a profile page (`https://crowdin.com/profile/<username>`)
-exists only in the web UI.
+exists only in the web UI. To ask maintainers to review a release's suggestions, write them an
+email from the developer instead, which they can answer: the `email-translators` skill.
 
 ## Deleting a translation
 
