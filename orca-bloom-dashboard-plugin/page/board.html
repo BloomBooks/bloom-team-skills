@@ -119,7 +119,7 @@
   </section>
 
   <section class="group" id="requests" hidden>
-    <h2>Yours to review <span class="info" tabindex="0" role="button" aria-label="About this list" aria-describedby="requests-tip"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg><span class="tip" role="tooltip" id="requests-tip">Open PRs in BloomBooks and sillsdev that ask you, by name, for a review, and the ones you claimed from "Review up for grabs", the one that has waited longest first. Drafts are left out. A PR leaves the list when you submit a review, and comes back when its author asks again. A request that you added yourself has an Unclaim button, which takes it back. A review that you claimed and have not reviewed in more than 18 weekday hours (Saturday and Sunday do not count) goes to the top of the list in orange, saying how long ago you claimed it, and shows on My Work under "Reviews you claimed"; from then on it is back on everyone else's "Review up for grabs" too. Read every minute while this window shows.</span></span></h2>
+    <h2>Yours to review <span class="info" tabindex="0" role="button" aria-label="About this list" aria-describedby="requests-tip"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg><span class="tip" role="tooltip" id="requests-tip">Open PRs in BloomBooks and sillsdev that ask you, by name, for a review, and the ones you claimed from "Review up for grabs", the one that has waited longest first. Drafts are left out. A PR leaves the list when you submit a review, and comes back when its author asks again. A PR that someone else opened and assigned to you is listed while it is your turn: "Assigned to you" until you comment, then "Author responded" once its author comments or pushes after you, or "Approved" when your latest review approved it; while it waits on its author, it is off the list. A request that you added yourself has an Unclaim button, which takes it back. A review that you claimed and have not reviewed in more than 18 weekday hours (Saturday and Sunday do not count) goes to the top of the list in orange, saying how long ago you claimed it, and shows on My Work under "Reviews you claimed"; from then on it is back on everyone else's "Review up for grabs" too. Read every minute while this window shows.</span></span></h2>
     <ul class="lines" id="requests-list"></ul>
   </section>
 
@@ -601,6 +601,8 @@ const FOLLOW_UP = {
   approved: { text: "Approved: merge?", title: "Your latest review approved this PR and GitHub says it can merge now" },
   forgot: { text: "Move to Has Comments?", title: "In Ready For Code Review, but the author hasn't responded since your last comment on this PR" },
   merged: { text: "Merged", title: "You merged the card's last PR and it has no open one. Test it yourself and move the card to Closed or Has Comments, or hand it to the testers with the flask" },
+  // Under "Yours to review": a PR assigned to the developer on GitHub that they have not commented on yet (review-requests.mjs).
+  assigned: { text: "Assigned to you", title: "This PR is assigned to you on GitHub, and you haven't commented on it yet" },
   // A claim of the developer's own that has waited too long (claims.mjs), under "Yours to review" and "Reviews you claimed".
   "stale-claim": { text: f => `Claimed ${claimAgo(f.claim.hours)}, no review yet`,
     title: f => `You claimed this PR's review on ${new Date(f.claim.at).toLocaleString()} and have submitted no review since. Its age counts weekday hours only, and after 18 of them the PR is back on everyone else's Review up for grabs, where they can take it over.` },
@@ -619,7 +621,7 @@ const NOT_MERGEABLE_YET = { text: "Approved; not mergeable yet", title: "You app
 // What a line's label says: FOLLOW_UP, except for an approved PR that cannot merge now.
 const followUpLabel = f => f.followUp === "approved" && !f.readyToMerge ? NOT_MERGEABLE[f.mergeState] ?? NOT_MERGEABLE_YET : FOLLOW_UP[f.followUp];
 // The follow-ups whose next step is the developer's own work on the PR, rather than moving the card.
-const REVIEW_NEXT = new Set(["responded", "new", "requested", "stale-claim", "grab", "grab-claimed", "approved"]);
+const REVIEW_NEXT = new Set(["responded", "new", "requested", "assigned","stale-claim", "grab", "grab-claimed", "approved"]);
 // Claim or Unclaim, at the end of a line under "Review up for grabs" or "Yours to review":
 // GitHub's request for the developer's own review of the PR, added or taken back. A PR that someone
 // else claimed and left unreviewed (takeOver) says Take over, and is claimed the same way.
@@ -751,8 +753,15 @@ function showUnreadable(list, reason, items = []) {
 // A review that the developer claimed and has left too long (claims.mjs) is on top, in the "needs
 // you" colour, and shows on My Work too, under "Reviews you claimed".
 // The list shows twice: under PRs and on My Work.
+// A PR that is assigned to the developer says whose turn it is, as "Back with you for review" does:
+// "Assigned to you" until they comment, then "Author responded" or "Approved: merge?".
 let requestedPrs = new Set();
-const requestLine = f => lineItem({ ...f, url: f.url === f.pr ? null : f.url, followUp: f.claim?.stale ? "stale-claim" : "requested" },
+function requestFollowUp(f) {
+  if (f.claim?.stale) return "stale-claim";
+  if (f.assigned === "new") return "assigned";
+  return f.assigned || "requested";
+}
+const requestLine = f => lineItem({ ...f, url: f.url === f.pr ? null : f.url, followUp: requestFollowUp(f) },
   f.openedAt, `Opened by ${f.author}`, [f.claimed ? claimButton(f.pr, false) : null, bloomButton(f.pr), reviewOrcaButton(f.pr)]);
 function renderRequests(items) {
   requestedPrs = new Set((items || []).map(f => f.pr));

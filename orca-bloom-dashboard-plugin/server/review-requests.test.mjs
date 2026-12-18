@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { requestLines, selfRequested } from "./review-requests.mjs";
+import { assignedFollowUp, requestLines, selfRequested } from "./review-requests.mjs";
 
 const asked = (actor, reviewer) => ({ actor: { login: actor }, requestedReviewer: { login: reviewer } });
 
@@ -54,4 +54,20 @@ test("requestLines shows a worker's PR under its workstream's emoji and without 
   const [line] = requestLines([item("BloomBooks/BloomDesktop", 9091, "🐝 🌙 BL-17385 Close the dialog", "2026-12-01T10:00:00Z")]);
   assert.equal(line.summary, "BL-17385 Close the dialog");
   assert.equal(line.workstream, "🌙");
+});
+
+// An open PR as prFacts gives it, with only what assignedFollowUp reads.
+const assignedPr = (more = {}) => ({ url: "u", merged: false, closed: false, draft: false, requested: [], mine: [], myVerdict: "", authorAt: "2026-12-16T21:42:15.000Z", ...more });
+const ME = "andrew-polk";
+
+test("assignedFollowUp lists an assigned PR only while it is the developer's turn", () => {
+  assert.equal(assignedFollowUp(assignedPr(), ME), "new", "never commented on");
+  assert.equal(assignedFollowUp(assignedPr({ requested: ["johnthomson"] }), ME), "new", "being assigned makes it yours though it asks someone else");
+  const mine = ["2026-12-17T10:00:00.000Z"];
+  assert.equal(assignedFollowUp(assignedPr({ mine }), ME), null, "you commented last: it waits on its author");
+  assert.equal(assignedFollowUp(assignedPr({ mine, authorAt: "2026-12-18T10:00:00.000Z" }), ME), "responded");
+  assert.equal(assignedFollowUp(assignedPr({ mine, myVerdict: "approved" }), ME), "approved");
+  assert.equal(assignedFollowUp(assignedPr({ draft: true }), ME), null, "a draft");
+  assert.equal(assignedFollowUp(assignedPr({ merged: true, mergedBy: ME, mergedAt: "2026-12-18T10:00:00Z" }), ME), null, "merged");
+  assert.equal(assignedFollowUp(assignedPr({ closed: true }), ME), null, "closed");
 });
