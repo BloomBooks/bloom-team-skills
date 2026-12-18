@@ -2,6 +2,12 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
 
 ---
 
+## 2026-12-17 — add-human-test-ideas keeps one test-ideas comment per card, but a card can carry several open PRs
+
+- **Cut:** BL-15892 (System.Drawing) is worked in slices, and two PRs were open on it at once (BloomDesktop 9310 and 9313). `add-human-test-ideas` updates "the most recent marked comment" on the card, so preflight of 9313 would have overwritten 9310's test ideas with its own, and the next preflight of 9310 will overwrite 9313's. This session posted a second marked comment for 9313 by hand, which only moves the problem to the next refresh.
+- **Idea:** Key the marker by PR, e.g. `<!-- test-ideas pr=9313 -->`, and have the find-or-create step match on it (falling back to the bare marker when the card has a single PR).
+- **Context:** preflight of BloomDesktop PR 9313 (BL-15892); Claude Opus 5.5 from Steve McConnel's machine.
+
 ## 2026-12-17 — preflight's report-artifact.md names a skill that is not installed, and says both to open the report and never to open it
 
 - **Cut:** `preflight/references/report-artifact.md` starts with "Load the `artifact-design` skill first", but no skill of that name is in bloom-team-skills or in the session's skill list, so the step cannot be done and the agent has to decide alone to skip it. Its Publishing section then says "After publishing, open the report in the user's default browser exactly once" and, two sentences on, "When you published to the public repo, the Pages URL is a written-down fallback: print it, never open it", which leaves it unclear whether a report on Pages is opened at all.
