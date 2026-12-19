@@ -715,6 +715,25 @@ export function claimShown(lists, { pr, claimed }) {
 }
 
 /**
+ * The `lines` of a review list (or null) that show with `board` chosen in the board picker: those
+ * whose card is on it, and those with no board, a PR that names no card or whose card has no
+ * board, since no choice of one board would show them otherwise. With no board ("every board"), all.
+ */
+export function linesOnBoard(lines, board) {
+  return board && lines ? lines.filter(l => !l.board || l.board.toLowerCase() === board.toLowerCase()) : lines;
+}
+/**
+ * The board picker's `boards` ([{ name, cards }], gather.mjs's boardCounts) with each board that
+ * only a line of the review `lists` is on, with 0 cards of the developer's, so that every PR that
+ * linesOnBoard leaves out is on a board that can be chosen.
+ */
+export function boardsWithLines(boards, lists) {
+  const names = new Set(boards.map(b => b.name));
+  const more = new Set(lists.flatMap(l => l || []).map(l => l.board).filter(b => b && !names.has(b)));
+  return [...boards, ...[...more].map(name => ({ name, cards: 0 }))].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+}
+
+/**
  * The PRs that were under "Yours to review" (`before`, a list of lines or null) and that a newer
  * gather (`after`) no longer lists there. When the developer reviews such a PR, GitHub drops the
  * request, so the PR leaves "Yours to review" at the next quick gather. It then belongs under "Back

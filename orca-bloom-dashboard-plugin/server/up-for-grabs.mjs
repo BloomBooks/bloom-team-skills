@@ -91,7 +91,7 @@ export function grabOrder(lines, emojis = []) {
  * yt(path, params) calls the YouTrack REST API; board is a Kanban Board value ("Bloom 6.6"), or
  * null for every board; githubLogin and youtrackLogin are the developer's; blocking is the
  * Greenhouse's PRs that block something (blockingByPr in blocking.mjs). Returns
- * [{ id, url, summary, state, pr, author, byWorker, workstream, additions, deletions, readyAt,
+ * [{ id, url, summary, state, board, pr, author, byWorker, workstream, additions, deletions, readyAt,
  * blocks, commenters, claims }], one line per PR, in grabOrder by the priority of the Greenhouse's orders.
  * claims is the PR's open claims ([{ by, at }]), only on a PR that someone claimed.
  */
@@ -109,7 +109,7 @@ export async function upForGrabs(yt, board, githubLogin, youtrackLogin, blocking
     for (const p of grabbable(byCard.get(id), f.assignees, me, known)) {
       // The PR's own title, not the card's, so that a card with several PRs gets a different line
       // for each; a worker's title loses its bee, and its workstream's emoji shows before it.
-      out.push({ id, url: "https://issues.bloomlibrary.org/youtrack/issue/" + id, summary: bareTitle(p.title), state: f.state, pr: p.url, author: p.author, byWorker: p.byWorker, commenters: p.commenters, workstream: p.workstream, additions: p.additions, deletions: p.deletions, readyAt: f.readyAt || p.openedAt, ...(p.requested.length ? { claims: p.claims } : {}) });
+      out.push({ id, url: "https://issues.bloomlibrary.org/youtrack/issue/" + id, summary: bareTitle(p.title), state: f.state, board: f.board, pr: p.url, author: p.author, byWorker: p.byWorker, commenters: p.commenters, workstream: p.workstream, additions: p.additions, deletions: p.deletions, readyAt: f.readyAt || p.openedAt, ...(p.requested.length ? { claims: p.claims } : {}) });
     }
   }
   return grabOrder(markLines(out, blocking), await readOrderEmojis());

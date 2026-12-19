@@ -362,6 +362,13 @@ writes to `board.json` and keeps until the next choice. With no `board.json` (a 
 gather picks the unarchived `Bloom <version>` board with the most cards updated in the last 14
 days, and the service writes that down as the choice.
 
+The choice also picks the PRs under "Yours to review", "Back with you for review", "Merged by you"
+and "Review up for grabs": those whose card is on the board, and those with no board, because they
+name no card or their card has none (`linesOnBoard` in `rows.mjs`). The service keeps the review
+requests and the "Back with you" lines of every board, so a PR that the choice hides is never taken
+for one that left its list. The picker also lists each board that only such a PR is on
+(`boardsWithLines`).
+
 The panel's buttons go to the session the panel shows (`paneKey`); a session that has closed is an
 error, never another session.
 

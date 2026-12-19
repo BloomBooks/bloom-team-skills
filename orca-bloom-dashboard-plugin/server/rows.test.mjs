@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { allowAction, cardRows, codeSince, computeRow, groupOf, originalBranch, originalPrNote, prRowTitle, parseSequencePlan, reviewLine, testLine, runTarget, shownBuilds, mergeRefusal, readyForTestingRefusal, withCarried, keptCarried, withClaims, claimShown, leftReviewRequests, prSets, sequenceOf, sequencePosition, sequenceViews, splitOffBrief, splitOffCheck, splittingWorktree, stateOf, wantsRow, readyForWork, workUpForGrabs } from "./rows.mjs";
+import { allowAction, cardRows, codeSince, computeRow, groupOf, originalBranch, originalPrNote, prRowTitle, parseSequencePlan, reviewLine, testLine, runTarget, shownBuilds, mergeRefusal, readyForTestingRefusal, withCarried, keptCarried, withClaims, claimShown, leftReviewRequests, linesOnBoard, boardsWithLines, prSets, sequenceOf, sequencePosition, sequenceViews, splitOffBrief, splitOffCheck, splittingWorktree, stateOf, wantsRow, readyForWork, workUpForGrabs } from "./rows.mjs";
 
 const card = { id: "BL-1", url: "u", summary: "A card", state: "In Progress", approvedPlan: false, updated: "2026-11-01" };
 const pr = { url: "https://github.com/BloomBooks/BloomDesktop/pull/9", isDraft: true, mergeable: "MERGEABLE", checks: "SUCCESS", changedFiles: 3, additions: 10, deletions: 2, report: "https://bloombooks.github.io/dev-process-artifacts/r.html", reportDecisions: 0 };
@@ -668,6 +668,21 @@ test("claimShown: whether the gathered lists show a claim or unclaim yet", () =>
   assert.equal(claimShown({ reviewRequests: [{ pr, claimed: true }], upForGrabs: [] }, unclaim), false, "search not caught up");
   assert.equal(claimShown({ reviewRequests: [], upForGrabs: [{ pr }] }, unclaim), true);
   assert.equal(claimShown({ reviewRequests: null, upForGrabs: null }, unclaim), false, "not read");
+});
+
+test("linesOnBoard: the chosen board's PRs and those with no board; every PR with every board", () => {
+  const lines = [{ pr: "a", board: "Bloom 6.6" }, { pr: "b", board: "Bloom 6.7" }, { pr: "c", board: null }];
+  const shown = board => linesOnBoard(lines, board).map(l => l.pr);
+  assert.deepEqual(shown("Bloom 6.6"), ["a", "c"]);
+  assert.deepEqual(shown("bloom 6.7"), ["b", "c"], "whatever the case of the board's name");
+  assert.deepEqual(shown(""), ["a", "b", "c"]);
+  assert.equal(linesOnBoard(null, "Bloom 6.6"), null, "a list not read yet stays so");
+});
+
+test("boardsWithLines: the picker also offers a board that only a PR to review is on", () => {
+  const boards = [{ name: "Bloom 6.6", cards: 3 }, { name: "Bloom 6.10", cards: 1 }];
+  assert.deepEqual(boardsWithLines(boards, [[{ board: "Bloom 6.7" }, { board: "Bloom 6.6" }], null, [{ board: "Bloom 6.7" }, { board: null }]]),
+    [{ name: "Bloom 6.6", cards: 3 }, { name: "Bloom 6.7", cards: 0 }, { name: "Bloom 6.10", cards: 1 }]);
 });
 
 test("leftReviewRequests: the PRs that a newer gather no longer lists under Yours to review", () => {

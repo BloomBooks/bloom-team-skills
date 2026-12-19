@@ -13,8 +13,7 @@
 // Run on its own to see what it finds: node quick-check.mjs
 
 import { ghGraphql } from "./gh.mjs";
-import { FIELDS, cardFrom, forBoard, perCard, prRecord, prRepos, yt } from "./gather.mjs";
-import { reviewRequests as requestsFor } from "./review-requests.mjs";
+import { FIELDS, cardFrom, forBoard, issuesById, perCard, prRecord, prRepos, requestsWithBoards, yt } from "./gather.mjs";
 import { isMain } from "../../is-main.mjs";
 
 // The fields of a PR that the dashboard's PR records (gather.mjs, openPrs) are made from.
@@ -54,17 +53,6 @@ export function prNodes(data) {
 export const gatheredRepos = remote => prRepos(remote.worktrees || []).map(r => r.toLowerCase());
 
 /**
- * The YouTrack issues `ids` ([] for none). One search reads them all; YouTrack refuses the whole
- * search when one id no longer exists (a card moved or deleted), so then each is read on its own
- * and a missing one is left out.
- */
-export async function issuesById(ids, yt) {
-  if (!ids.length) return [];
-  try { return await yt("/issues", { query: "issue id: " + ids.join(", "), fields: FIELDS, $top: "500" }); }
-  catch { return (await Promise.all(ids.map(id => yt("/issues/" + id, { fields: FIELDS }).catch(() => null)))).filter(Boolean); }
-}
-
-/**
  * The URLs of the `found` PRs that are not in `shown` and that the board keeps (gather.mjs,
  * forBoard), given `cards`, the fresh cards that the page shows or may gain.
  */
@@ -78,7 +66,7 @@ export function prsToAdd(found, shown, cards, board) {
  * Reads the facts: { issues: [YouTrack issue] (the shown cards by id, and the unresolved ones
  * assigned to the developer), prs: [GitHub PR node] (the shown PRs by id, and the developer's open
  * PRs that the page lacks and may gain, prsToAdd), reviewRequests
- * (review-requests.mjs's lines) }. Throws when YouTrack or GitHub cannot be read.
+ * (gather.mjs, requestsWithBoards) }. Throws when YouTrack or GitHub cannot be read.
  *   remote  the service's last gather, whose cards and PRs are read by id
  *   dev     { github, youtrack: { login } }
  *   yt      (path, params) -> the JSON YouTrack answers
@@ -89,7 +77,7 @@ export async function quickRead(remote, dev, yt) {
     issuesById((remote.cards || []).map(c => c.id), yt),
     yt("/issues", { query: `Assignee: {${dev.youtrack.login}} #Unresolved`, fields: FIELDS, $top: "500" }),
     ghGraphql(prQuery(urls, dev.github, gatheredRepos(remote))),
-    requestsFor(dev.github),
+    requestsWithBoards(dev.github, yt),
   ]);
   const { byId: prs, found } = prNodes(gh.data);
   const cards = [...byId, ...assigned].map(i => cardFrom(i, dev.youtrack.login));

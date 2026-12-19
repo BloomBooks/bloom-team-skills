@@ -468,10 +468,10 @@ test("grabOrder then claimAges: a stale claimed PR comes back in its normal prio
 
 test("leftLine: a PR that left Yours to review is back with you at once when you merged or approved it", () => {
   // BL-17274: claimed, then approved and merged on GitHub within a minute, while GitHub's search did not know of the review yet.
-  const card = { id: "BL-17274", url: "https://issues.bloomlibrary.org/youtrack/issue/BL-17274", summary: "Read-only collection", state: "Ready For Code Review" };
+  const card = { id: "BL-17274", url: "https://issues.bloomlibrary.org/youtrack/issue/BL-17274", summary: "Read-only collection", state: "Ready For Code Review", board: "Bloom 6.7" };
   const mine = ["2026-12-14T20:06:19.000Z"];
   const done = leftLine(card, merged(9031, ME, "2026-12-14T20:06:35Z", { mine, myVerdict: "approved", base: "master" }), ME);
-  assert.deepEqual([done.id, done.followUp, done.merged, done.base, done.commentedAt], ["BL-17274", "merged", true, "master", mine[0]]);
+  assert.deepEqual([done.id, done.board, done.followUp, done.merged, done.base, done.commentedAt], ["BL-17274", "Bloom 6.7", "merged", true, "master", mine[0]]);
   assert.equal(leftLine(card, pr(9031, { mine, myVerdict: "approved", authorAt: "2026-12-14T19:00:00.000Z" }), ME).followUp, "approved");
   assert.equal(leftLine(card, merged(9031, ME, "2026-12-14T20:06:35Z"), ME).followUp, "merged", "merged with no review of yours");
   assert.equal(leftLine(card, merged(9031, "hatton", "2026-12-14T20:06:35Z", { mine }), ME), null, "someone else's merge is theirs to follow through");

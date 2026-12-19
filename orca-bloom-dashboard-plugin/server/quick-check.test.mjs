@@ -1,7 +1,8 @@
 // Tests for the first step of Refresh (quick-check.mjs). Run: node --test "orca-bloom-dashboard-plugin/**/*.test.mjs"
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { applyQuick, gatheredRepos, issuesById, prNodes, prQuery, prsToAdd } from "./quick-check.mjs";
+import { issuesById } from "./gather.mjs";
+import { applyQuick, gatheredRepos, prNodes, prQuery, prsToAdd } from "./quick-check.mjs";
 
 const ME = "Hatton";
 // A YouTrack issue as the quick check reads it (gather.mjs, FIELDS).

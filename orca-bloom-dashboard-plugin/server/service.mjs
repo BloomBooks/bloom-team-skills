@@ -61,7 +61,7 @@ import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { PORT, ORIGIN, serviceDir, dashboardDir, repoDir, dataDir, dataFile, serviceKey, readJsonFile, writeJsonFile, ownEnvironment, orcaRunning, log, TRIAL, trialRefusal } from "./env.mjs";
 import { emptyState, applyHook, applyProgress, applyInterrupt, checkLiveness, openRun, latestRun, sessionsIn, prune, isOpen, SKILLS } from "./runs.mjs";
-import { computeRow, allowAction, orderOf, wantsRow, prSets, prRowTitle, sequenceOf, sequencePosition, sequenceViews, originalBranch, splittingWorktree, cardRows, splitOffCheck, splitOffBrief, originalPrNote, reviewLine, testLine, runnableLines, runTarget, shownBuilds, mergeRefusal, readyForTestingRefusal, withCarried, keptCarried, withClaims, claimShown, leftReviewRequests, readyForWork, workUpForGrabs, GROUPS, ROW_STATES, IN_REVIEW } from "./rows.mjs";
+import { linesOnBoard, boardsWithLines, computeRow, allowAction, orderOf, wantsRow, prSets, prRowTitle, sequenceOf, sequencePosition, sequenceViews, originalBranch, splittingWorktree, cardRows, splitOffCheck, splitOffBrief, originalPrNote, reviewLine, testLine, runnableLines, runTarget, shownBuilds, mergeRefusal, readyForTestingRefusal, withCarried, keptCarried, withClaims, claimShown, leftReviewRequests, readyForWork, workUpForGrabs, GROUPS, ROW_STATES, IN_REVIEW } from "./rows.mjs";
 import { readGit, gitWatcher, checkoutNow, unchanged } from "./git.mjs";
 import { commentRunSteps, WORKING } from "./comment-runs.mjs";
 import { callService } from "../../bloom-services/sources.mjs";
@@ -454,7 +454,7 @@ async function carryLeft(lines, cards) {
   let any = false;
   for (const l of lines) {
     const state = cards.find(c => c.id === l.id)?.state ?? IN_REVIEW;
-    const line = prs.has(l.pr) && state === IN_REVIEW ? leftLine({ id: l.id, url: l.url, summary: l.summary, state }, prs.get(l.pr), (dev.github || "").toLowerCase()) : null;
+    const line = prs.has(l.pr) && state === IN_REVIEW ? leftLine({ id: l.id, url: l.url, summary: l.summary, state, board: l.board }, prs.get(l.pr), (dev.github || "").toLowerCase()) : null;
     if (!line) continue;
     const now = Date.now();
     carried = [...carried.filter(c => c.line.pr !== line.pr), { line, at: now }];
@@ -837,11 +837,15 @@ function buildState() {
   // (blocking.mjs), with what the last full gather read from the Greenhouse.
   const blocking = extras.blocking || {};
   const { reviewRequests, upForGrabs } = reviewLists();
+  const back = backLines();
+  const board = remote?.board ?? boardWanted() ?? "";
+  // The review lists are kept for every board, and only the chosen board's lines go to the page.
+  const shown = lines => markLines(linesOnBoard(lines, board), blocking);
   return {
-    service: status(), board: remote?.board ?? boardWanted() ?? "", boards, developer: (dev.name || "").split(" ")[0],
+    service: status(), board, boards: boardsWithLines(boards, [reviewRequests, back, upForGrabs]), developer: (dev.name || "").split(" ")[0],
     rows: rows.map(r => markRow(r, blocking)), inReview: inReview.map(r => markRow(r, blocking)), deciders,
-    reviewRequests: markLines(reviewRequests, blocking), upForGrabs: markLines(upForGrabs, blocking), ...workLists(), testBuilds: testBuilds(),
-    backForReview: markLines(backLines(), blocking)?.map(f => ({ ...f, run: runTarget(f) })) ?? null, standup: extras.standup ?? null, standupAt: STANDUP,
+    reviewRequests: shown(reviewRequests), upForGrabs: shown(upForGrabs), ...workLists(), testBuilds: testBuilds(),
+    backForReview: shown(back)?.map(f => ({ ...f, run: runTarget(f) })) ?? null, standup: extras.standup ?? null, standupAt: STANDUP,
     staleWorktrees: extras.staleWorktrees?.filter(w => !removedWorktrees.has(norm(w.path))) ?? null,
     tasks: readTasks(dataFile("tasks.json")), checkedAt: sources.gather.at, gathering: sources.gather.running,
     // Why a list could not be read in full (gather.mjs); the review requests and the Ready For
@@ -1017,7 +1021,14 @@ async function act(b) {
   if (action === "claim" || action === "unclaim") return claimReview(action, String(b.pr || ""));
   if (action === "merge-pr") return mergeApprovedPr(String(b.pr || ""));
   if (action === "ready-for-testing") return moveToTesting(String(b.card || ""));
-  if (action === "set-board") { writeJsonFile(dataFile("board.json"), { board: String(b.board || "") }); remote = null; gather(true); return {}; }
+  if (action === "set-board") {
+    writeJsonFile(dataFile("board.json"), { board: String(b.board || "") });
+    remote = null;
+    // "Review up for grabs" is read for one board only, so the page says that it is being read.
+    extras = { ...extras, upForGrabs: null };
+    gather(true);
+    return {};
+  }
   if (action === "split-off") return splitOff(String(b.card || ""), Number(b.place), b.front === true);
   if (action === "review-pr") return openReviewPr(String(b.pr || ""), b.front === true);
   if (action === "test-pr") return testPr(String(b.pr || ""), b.front === true);

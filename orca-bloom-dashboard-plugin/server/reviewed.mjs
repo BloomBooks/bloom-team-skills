@@ -162,7 +162,8 @@ export function cardReviewers(prs, assignees, known = {}) {
 }
 
 /**
- * What the reviewer rules need from YouTrack about card `id`: { summary, state, assignees, readyAt }.
+ * What the reviewer rules need from YouTrack about card `id`: { summary, state, board, assignees, readyAt }.
+ * board is its Kanban Board, or null.
  * assignees is everyone whose own work it is ([{ login, fullName }]): its assignee now, and everyone
  * assigned to it before it first reached Ready For Code Review. An assignment after that has often
  * only asked a reviewer a question, so once it ends it does not count. readyAt is
@@ -184,7 +185,7 @@ export async function cardFacts(yt, id) {
     // Someone removed but never added was assigned when the card was made.
     for (const u of a.removed || []) if (u?.login && !added.has(u.login)) assignees.set(u.login, u);
   }
-  return { summary: i.summary, state: value("State")?.name ?? "", assignees: [...assignees.values()], readyAt: ready ? new Date(ready).toISOString() : "" };
+  return { summary: i.summary, state: value("State")?.name ?? "", board: value("Kanban Board")?.name ?? null, assignees: [...assignees.values()], readyAt: ready ? new Date(ready).toISOString() : "" };
 }
 
 /**
@@ -258,7 +259,7 @@ export async function mergedByMe(githubLogin, from = historyStart(), ask = query
  * youtrackLogin are the developer's logins, and gh must be signed in. justHandled are the URLs of
  * PRs that the developer has just reviewed or merged, which are read whether the searches list
  * them yet or not. Returns
- * [{ id, url, summary, state, pr, merged, commentedAt, acts, said, author, owner, byWorker,
+ * [{ id, url, summary, state, board, pr, merged, commentedAt, acts, said, author, owner, byWorker,
  * mergedByOther }], newest first. id is the card id, or "<repo>#<number>" for a PR that names no
  * card (whose url is then the PR's, and whose state is ""); commentedAt is the time of the
  * developer's latest act; acts and owner are as prFacts gives them (myActs, owner); said is
@@ -307,13 +308,13 @@ export async function reviewedCards(yt, githubLogin, youtrackLogin, justHandled 
     mergedByOther: l.merged && l.mergedBy !== me ? l.mergedByName : "", ...more,
   });
   for (const l of lines) {
-    if (!l.cards.length) { if (recent(l)) out.push(line(l, { id: `${l.repo}#${l.number}`, url: l.url, summary: bareTitle(l.title), state: "" })); continue; }
+    if (!l.cards.length) { if (recent(l)) out.push(line(l, { id: `${l.repo}#${l.number}`, url: l.url, summary: bareTitle(l.title), state: "", board: null })); continue; }
     for (const id of l.cards) {
       const f = facts.get(id);
       if (isAssignee(me, l.people[me]?.name || (l.mergedBy === me ? l.mergedByName : ""), f?.assignees || [], known)) continue;
       const state = f?.state ?? "";
       if (!recent(l) && state !== READY_FOR_REVIEW) continue;
-      out.push(line(l, { id, url: "https://issues.bloomlibrary.org/youtrack/issue/" + id, summary: f?.summary || bareTitle(l.title), state }));
+      out.push(line(l, { id, url: "https://issues.bloomlibrary.org/youtrack/issue/" + id, summary: f?.summary || bareTitle(l.title), state, board: f?.board ?? null }));
     }
   }
   return out.sort((a, b) => b.commentedAt.localeCompare(a.commentedAt));
@@ -383,7 +384,7 @@ export function foundByBranch(reviewed, id, known) {
  * The "Back with you for review" list, from reviewedCards' lines: for each reviewed card in Ready
  * For Code Review, every PR whose title or branch names the card is fetched from GitHub, and
  * cardFollowUps says what, if anything, the card needs from the developer. Returns
- * [{ id, url, summary, state, pr, base, author, additions, deletions, merged, mergeState, readyToMerge,
+ * [{ id, url, summary, state, board, pr, base, author, additions, deletions, merged, mergeState, readyToMerge,
  * commentedAt, followUp }] (backLine), the ones needing the developer most first; base is the
  * branch that the PR merges into, author is the PR's GitHub login, additions and deletions the lines it adds and removes, mergeState GitHub's
  * mergeStateStatus and readyToMerge whether that lets the PR merge now, and commentedAt is the developer's latest comment on
@@ -413,12 +414,12 @@ export async function backForReview(reviewed, githubLogin) {
 
 /**
  * A line of "Back with you for review", as backForReview gives it, for the card `card`
- * ({ id, url, summary, state }) and one of cardFollowUps' answers `f` ({ pr, followUp }).
+ * ({ id, url, summary, state, board }) and one of cardFollowUps' answers `f` ({ pr, followUp }).
  * commentedAt is the developer's latest comment on any of the card's PRs; base is the branch that
  * the PR merges into.
  */
 export function backLine(card, f, commentedAt) {
-  return { id: card.id, url: card.url, summary: card.summary, state: card.state, pr: f.pr.url, base: f.pr.base, author: f.pr.author, byWorker: f.pr.byWorker,
+  return { id: card.id, url: card.url, summary: card.summary, state: card.state, board: card.board ?? null, pr: f.pr.url, base: f.pr.base, author: f.pr.author, byWorker: f.pr.byWorker,
     workstream: f.pr.workstream, additions: f.pr.additions, deletions: f.pr.deletions, merged: f.pr.merged, mergeState: f.pr.mergeState,
     readyToMerge: readyToMerge(f.pr.mergeState), commentedAt, followUp: f.followUp };
 }
@@ -426,7 +427,7 @@ export function backLine(card, f, commentedAt) {
 /**
  * The line of "Back with you for review" for a PR that has just left "Yours to review", until the
  * full gather that reads it (gather.mjs, `known`) shows the card judged from all its PRs. `pr` is
- * the PR as prFacts gives it for the developer `me`, and `card` ({ id, url, summary, state }) the
+ * the PR as prFacts gives it for the developer `me`, and `card` ({ id, url, summary, state, board }) the
  * line under "Yours to review" that it left. Judged from this PR alone, as cardFollowUps judges a
  * card's PRs; null when it needs nothing of the developer, or the developer has neither reviewed
  * nor merged it.

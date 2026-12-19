@@ -124,6 +124,30 @@ export function cardFrom(i, youtrackLogin) {
   };
 }
 /**
+ * The YouTrack issues `ids` ([] for none). One search reads them all; YouTrack refuses the whole
+ * search when one id no longer exists (a card moved or deleted), so then each is read on its own
+ * and a missing one is left out.
+ */
+export async function issuesById(ids, yt) {
+  if (!ids.length) return [];
+  try { return await yt("/issues", { query: "issue id: " + ids.join(", "), fields: FIELDS, $top: "500" }); }
+  catch { return (await Promise.all(ids.map(id => yt("/issues/" + id, { fields: FIELDS }).catch(() => null)))).filter(Boolean); }
+}
+
+/** The review requests' `lines` (review-requests.mjs), each with `board`, its card's Kanban Board
+ * among the YouTrack `issues`, or null for a PR that names no card or whose card has no board. */
+export function withBoards(lines, issues) {
+  const boards = new Map(issues.map(i => [i.idReadable, field(i, "Kanban Board")]));
+  return lines.map(l => ({ ...l, board: boards.get(l.id) ?? null }));
+}
+/** The open PRs that ask `githubLogin` for a review (review-requests.mjs), withBoards. Throws when
+ * GitHub or YouTrack cannot be read. yt is as for issuesById. */
+export async function requestsWithBoards(githubLogin, yt) {
+  const lines = await requestsFor(githubLogin);
+  return withBoards(lines, await issuesById([...new Set(lines.filter(l => l.url !== l.pr).map(l => l.id))], yt));
+}
+
+/**
  * The dashboard's record of a PR in `repo`, from the PR as `gh pr list --json PR_FIELDS` gives it:
  * the reviewers asked as logins, the state of its checks, and the preflight report it links. Its
  * card and reportDecisions are added by the caller.
@@ -325,10 +349,10 @@ export async function gather({ board: boardArg = null, core = false, known = [] 
   const cannot = (key, what, e) => { unavailable[key] = unreadableReason(e); console.warn(`could not ${what}: ${unavailable[key]}`); };
 
   // The open PRs that ask the developer for a review, from every board and repo
-  // (review-requests.mjs). null when GitHub would not give them, so the page keeps no stale list.
+  // (requestsWithBoards); the service shows those for the board (rows.mjs, linesOnBoard). null when GitHub would not give them, so the page keeps no stale list.
   let reviewRequests = null;
   const readRequests = async () => {
-    try { reviewRequests = await requestsFor(dev.github); }
+    try { reviewRequests = await requestsWithBoards(dev.github, yt); }
     catch (e) { cannot("reviewRequests", "list the review requests", e); }
   };
 

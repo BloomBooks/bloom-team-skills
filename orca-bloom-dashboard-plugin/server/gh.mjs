@@ -39,12 +39,20 @@ export async function ghJson(args, input) {
   try {
     return JSON.parse(await ghText(args, input));
   } catch (e) {
-    const text = String(e.stdout || "");
-    // Anything else it prints, such as GitHub's refusal of a search, is the error, not the result.
-    const partial = text.includes("{") ? JSON.parse(text) : null;
-    if (partial?.data) return partial;
-    throw new Error(`gh ${args.slice(0, 2).join(" ")} failed: ` + String(e.stderr || e.message).split("\n")[0]);
+    return partialAnswer(args, e);
   }
+}
+/**
+ * What ghJson makes of the error `e` of a gh call with `args`: the answer that gh printed, when it
+ * is JSON with data, or else it throws the Error. Anything else that gh prints is the error, not the
+ * result: GitHub's refusal of a search, or the HTML page that it sends with an HTTP 502, whose
+ * status graphqlBatches (reviewed.mjs) must see in the message to ask again.
+ */
+export function partialAnswer(args, e) {
+  let answer = null;
+  try { answer = JSON.parse(e.stdout); } catch { /* not JSON, so not an answer */ }
+  if (answer?.data) return answer;
+  throw new Error(`gh ${args.slice(0, 2).join(" ")} failed: ` + String(e.stderr || e.message).split("\n")[0]);
 }
 
 /** A GraphQL query's answer, through ghJson, with the query sent on gh's standard input: a query

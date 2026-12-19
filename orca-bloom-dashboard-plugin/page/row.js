@@ -42,7 +42,7 @@ function drawWhenReleased(target, later = f => setTimeout(f, 0)) {
 // list at all, as after it starts with no cache; it fills the list when its first read ends.
 function listNote(items, reason) {
   if (reason) return `Couldn't read all of this list: ${reason}. The next refresh will try again.`;
-  return items == null ? "Still reading this list from GitHub…" : "";
+  return items == null ? "Querying GitHub…" : "";
 }
 
 function link(href, text) {

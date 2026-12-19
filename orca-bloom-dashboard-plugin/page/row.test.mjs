@@ -43,8 +43,8 @@ test("historyVerb says what the developer did on a History line", () => {
 });
 
 test("listNote says a list is still being read until the service has read it from GitHub", () => {
-  assert.equal(listNote(null, undefined), "Still reading this list from GitHub…", "not read since the service started");
-  assert.equal(listNote(undefined, undefined), "Still reading this list from GitHub…", "missing from the state");
+  assert.equal(listNote(null, undefined), "Querying GitHub…", "not read since the service started");
+  assert.equal(listNote(undefined, undefined), "Querying GitHub…", "missing from the state");
   assert.equal(listNote([], undefined), "", "read, and empty");
   assert.equal(listNote([{ pr: "x" }], undefined), "");
   assert.match(listNote(null, "rate limited"), /^Couldn't read all of this list: rate limited\./, "a failed read gives its reason");
