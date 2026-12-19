@@ -12,7 +12,7 @@ import os from "node:os";
 import path from "node:path";
 import { EventEmitter } from "node:events";
 import { pathToFileURL } from "node:url";
-import { watch, serviceClient, parseArgs, eventQueue, sessionThere, clipboardReaderArgs, watcherFiles, takeSettled, logDeath, SENDING, END_TRIES } from "./watcher.mjs";
+import { watch, serviceClient, parseArgs, eventQueue, sessionThere, sendToChat, SESSION_IDENTITY, clipboardReaderArgs, watcherFiles, takeSettled, logDeath, SENDING, END_TRIES } from "./watcher.mjs";
 import { blockStart, BLOCK_END } from "./decider-format.mjs";
 
 const MIN = 60_000, HOUR = 60 * MIN;
@@ -362,6 +362,17 @@ test("a session counts as gone when Orca does not know it or shows no place for 
   assert.equal(await sessionThere("s-1", orcaSays(() => ({ places: [] }))), false, "a closed chat");
   assert.equal(await sessionThere("s-1", orcaSays(fails("agent_unknown"))), false);
   await assert.rejects(sessionThere("s-1", orcaSays(fails("runtime_unavailable"))), /runtime_unavailable/);
+});
+
+test("the answers go into the chat with agent send, from an environment that names no calling session", async () => {
+  const env = { PATH: "p", ORCA_CLI_COMMAND: "orca.exe", ...Object.fromEntries(SESSION_IDENTITY.map(k => [k, "the chat's own"])) };
+  let call;
+  const run = async (runEnv, ...args) => { call = { runEnv, args }; return { status: "accepted", receipt: { requestId: "r-1" } }; };
+  assert.equal(await sendToChat("s-1", "the block\nof answers", run, env), "r-1");
+  assert.deepEqual(call.args, ["agent", "send", "orca_session_id:s-1", "--text", "the block\nof answers"]);
+  assert.deepEqual(call.runEnv, { PATH: "p", ORCA_CLI_COMMAND: "orca.exe" });
+  assert.equal(env.ORCA_AGENT_SESSION_ID, "the chat's own", "the watcher's own environment is left as it was");
+  await assert.rejects(sendToChat("s-1", "b", async () => ({ status: "refused" }), env), /did not accept the message \(refused\)/);
 });
 
 test("parseArgs takes the watcher's arguments and refuses what is missing", () => {

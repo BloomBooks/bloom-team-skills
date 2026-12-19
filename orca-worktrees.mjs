@@ -53,9 +53,11 @@ export function quote(a) {
 // program in the current folder before PATH, and Orca starts plugin workers in its own install
 // folder, where it would find Orca.exe.
 export const ORCA_TIMEOUT_MS = 120_000;
-export async function orca(...args) {
-  const cli = process.env.ORCA_CLI_COMMAND || "orca";
-  const runOpts = { cwd: os.homedir(), maxBuffer: 64 << 20, windowsHide: true, timeout: ORCA_TIMEOUT_MS };
+export const orca = (...args) => orcaWithEnv(process.env, ...args);
+// The same, with `env` as the CLI's environment, from which Orca reads whose session is calling.
+export async function orcaWithEnv(env, ...args) {
+  const cli = env.ORCA_CLI_COMMAND || "orca";
+  const runOpts = { cwd: os.homedir(), maxBuffer: 64 << 20, windowsHide: true, timeout: ORCA_TIMEOUT_MS, env };
   let stdout;
   try {
     ({ stdout } = /\.(cmd|bat)$/i.test(cli)

@@ -102,10 +102,10 @@ branch; pass `--topic "<a few words>"` when the form is about something else.
 
 **In an Orca chat** (the script can tell), it prints a line that starts `::orca-visual{`. Put
 that line in your reply, on a line of its own and outside any code block, under one or two
-sentences that say what the form asks. Then end your turn. The developer's answers arrive in the
-chat by themselves as a message whose subject is "Decider answers (<short-name>)", perhaps hours
-later. Where the script says that nothing is listening for the answers (today, any system other
-than Windows), the developer pastes them into the chat.
+sentences that say what the form asks. Then end your turn. When the developer presses Send, the
+answers arrive in the chat by themselves as a message of theirs, perhaps hours later. Where the
+script says that nothing is listening for the answers (today, any system other than Windows), the
+developer pastes them into the chat.
 
 **Anywhere else**, the script opens the form as a page in the developer's browser and waits. Start
 it in the background. It prints the answers between `=== DECIDER ANSWERS (<short-name>) ===` and
@@ -123,8 +123,7 @@ reader the answers to paste wherever the work continues.
 The answers come as text between `[[bloom-decider <id>]]` and `[[end bloom-decider]]`, whether
 they arrived by themselves, were pasted, or were printed by the script. An answer in the
 developer's own words in the chat counts the same. Start your reply by repeating what was
-picked, one line per question, since in a chat the answers are not shown as a message of the
-developer's.
+picked, one line per question, so that the developer sees what you took from the answers.
 
 The answers carry the authority of the request that produced the form, so act on them without
 asking again. For each question:

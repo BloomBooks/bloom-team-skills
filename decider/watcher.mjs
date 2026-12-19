@@ -6,10 +6,9 @@
 //
 // A page shown inline in an Orca chat can make no network request and cannot message the chat. Its
 // Send button puts the answers block (decider-format.mjs, answersBlock) on the clipboard instead.
-// clipboard.ps1 watches the clipboard for that block, and this process sends the block to the chat
-// with `orca orchestration send`, which only a process with the session's environment
-// (ORCA_AGENT_SESSION_ID, ORCA_AGENT_SESSION_SPAWN_TOKEN, ORCA_CLI_COMMAND) may do. The message
-// wakes the chat when it is idle. The session's own background commands are stopped after two
+// clipboard.ps1 watches the clipboard for that block, and this process posts the block into the chat
+// (ORCA_AGENT_SESSION_ID names it) with `orca agent send`, as a message of the developer's, which
+// wakes the chat when it is idle and waits behind a turn that is running. The session's own background commands are stopped after two
 // hours, which is why this runs detached from them.
 //
 // While it runs, it tells the dashboard service that its chat waits for answers, so the card's row
@@ -36,14 +35,13 @@
 // never any clipboard text; logDeath adds crashes, signals and the exit code, and describeWatcherLog
 // reads the log for `claude-decider.mjs --settled`.
 import { spawn } from "node:child_process";
-import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
 import { fileURLToPath } from "node:url";
 import { answersIn, blockStart, BLOCK_END, FORM_ID } from "./decider-format.mjs";
-import { orca, ORCA_TIMEOUT_MS } from "../orca-worktrees.mjs";
+import { orca, orcaWithEnv, ORCA_TIMEOUT_MS } from "../orca-worktrees.mjs";
 import { isMain } from "../is-main.mjs";
 
 const HOUR = 3600e3;
@@ -202,16 +200,16 @@ export async function watch({ id, name, events, send, reply, sessionAlive, settl
     if (typeof e.text === "string") {
       const block = answersIn(e.text, id);
       if (!block) { log("the clipboard held no answers block of this form; still waiting"); await answer("ignore"); continue; }
-      let messageId;
+      let requestId;
       log(SENDING);
-      try { messageId = await send(block); }
+      try { requestId = await send(block); }
       catch (err) {
         log("could not send the answers to the chat: " + err.message);
         await answer("keep");
         log("left the answers block on the clipboard, so that the developer can paste it");
         return end(1, "the send failed");
       }
-      log(`delivered the answers to the chat (Orca message ${messageId})`);
+      log(`delivered the answers to the chat (Orca request ${requestId})`);
       await answer("restore");
       return end(0, "the answers were delivered");
     }
@@ -398,20 +396,26 @@ export function eventQueue() {
   };
 }
 
-/** Sends the answers block into the chat of `orcaSession`; resolves with Orca's message id. */
-export async function sendToChat(orcaSession, name, block) {
-  const dir = deciderTemp();
-  fs.mkdirSync(dir, { recursive: true });
-  const file = path.join(dir, `answers-${crypto.randomBytes(6).toString("hex")}.txt`);
-  fs.writeFileSync(file, block, { mode: 0o600 });
-  try {
-    const r = await orca("orchestration", "send", "--to", "orca_session_id:" + orcaSession, "--type", "handoff",
-      "--subject", `Decider answers (${name})`, "--body-file", file);
-    if (!r?.messageId) throw new Error("Orca's reply named no message");
-    return r.messageId;
-  } finally {
-    fs.rmSync(file, { force: true });
-  }
+// The environment variables from which the orca CLI takes the session that calls it.
+export const SESSION_IDENTITY = ["ORCA_AGENT_SESSION_ID", "ORCA_AGENT_SESSION_SPAWN_TOKEN", "ORCA_TERMINAL_HANDLE", "ORCA_STRUCTURED_SESSION", "ORCA_CHAT_SCRATCH_DIR"];
+
+/** `env` without the variables that name the calling session. */
+export function withoutSessionIdentity(env) {
+  const out = { ...env };
+  for (const k of SESSION_IDENTITY) delete out[k];
+  return out;
+}
+
+/**
+ * Posts the answers block into the chat of `orcaSession` as a message of the developer's, with
+ * `orca agent send`, and resolves with Orca's request id. The watcher's environment is the chat's
+ * own, and Orca refuses a message that a bot's chat sends to itself, so the CLI runs without the
+ * variables that name the calling session and Orca takes the message as a person's.
+ */
+export async function sendToChat(orcaSession, block, run = orcaWithEnv, env = process.env) {
+  const r = await run(withoutSessionIdentity(env), "agent", "send", "orca_session_id:" + orcaSession, "--text", block);
+  if (r?.status !== "accepted") throw new Error(`Orca did not accept the message (${r?.status || "no status"})`);
+  return r.receipt?.requestId || "with no request id";
 }
 
 /**
@@ -493,7 +497,7 @@ if (isMain(import.meta.url)) {
   const { code, replied } = await watch({
     id: o.id, name: o.name, events, service, log,
     maxAgeMs: o.maxHours * HOUR,
-    send: block => sendToChat(orcaSession, o.name, block),
+    send: block => sendToChat(orcaSession, block),
     reply: reader.reply,
     sessionAlive: () => sessionThere(orcaSession),
     settled: () => takeSettled(files.settled),

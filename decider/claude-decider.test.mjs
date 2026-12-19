@@ -222,7 +222,7 @@ test("in a chat on Windows: the page is written for a watcher, the watcher start
   assert.ok(r.out.includes('::orca-visual{file="decider-plan-plan-5d2e.html" title="Decisions: BL-1-x"}'));
   const settleLine = r.out.find(l => l.includes("--settled"));
   assert.match(settleLine, /^If the answers reach you any other way \(typed or pasted in this chat\), or you replace this form with a newer one, run `node ".*claude-decider\.mjs" --settled plan-5d2e` so that its watcher stops\.$/);
-  assert.ok(r.out.some(l => l.includes("subject is 'Decider answers (plan)'")));
+  assert.ok(r.out.some(l => l.includes("a message of theirs that starts '[[bloom-decider plan-5d2e]]'")));
 });
 
 test("in a chat with no watcher: no watcher starts, and the agent is told that the developer will paste the answers", () => {

@@ -110,7 +110,7 @@ export function showInChat({ form, name, topic, scratchDir, platform = process.p
     "Put this line in your reply, on a line of its own:",
     `::orca-visual{file="${file}" title="${visualTitle(topic)}"}`,
     watcher
-      ? `End your turn after your reply. The developer's answers will arrive in this chat as a message whose subject is 'Decider answers (${name})'.`
+      ? `End your turn after your reply. The developer's answers will arrive in this chat as a message of theirs that starts '[[bloom-decider ${decider.id}]]'.`
       : "No watcher can run on this machine, so the page's Send button puts the answers on the clipboard and the developer will paste them into this chat. End your turn after your reply.",
   ];
   if (watcher) out.push(
