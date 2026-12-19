@@ -2,6 +2,12 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
 
 ---
 
+## 2026-12-19 — The PowerShell tool splits an argument with double quotes in it when it runs a native program
+
+- **Cut:** Windows PowerShell 5.1 passes an argument that contains `"` to a native exe in pieces. `git commit -m @'... "No lost books found." ...'@` committed nothing and reported the words after the quote as pathspecs, and `gh pr edit --title 'BL-17544 (4/17 in stack) Rename "Bloom Reader Lite" to ...'` failed with "accepts at most 1 arg(s), received 4" while the loop's other titles went through.
+- **Idea:** Add it to `windows-agent-gotchas` and to TEAM-AGENTS.md's "Tooling traps": pass text that may contain quotes through a file (`git commit -F`, `gh pr edit --body-file`, `gh api --input` with JSON) or use the Bash tool.
+- **Context:** BloomReader-Lite PR 62 (BL-17544-f12-cutover), preflight; Claude Opus 5.5 from Andrew Polk's machine.
+
 ## 2026-12-17 — add-human-test-ideas keeps one test-ideas comment per card, but a card can carry several open PRs
 
 - **Cut:** BL-15892 (System.Drawing) is worked in slices, and two PRs were open on it at once (BloomDesktop 9310 and 9313). `add-human-test-ideas` updates "the most recent marked comment" on the card, so preflight of 9313 would have overwritten 9310's test ideas with its own, and the next preflight of 9310 will overwrite 9313's. This session posted a second marked comment for 9313 by hand, which only moves the problem to the next refresh.
