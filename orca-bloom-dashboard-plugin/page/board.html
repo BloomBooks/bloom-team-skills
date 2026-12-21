@@ -1185,7 +1185,10 @@ function renderNightly(n) {
     return el("li", { class: "nightly-line" + (l.nobody ? " nobody" : "") },
       blockingMark(l.blocks ? [{ what: "nightly", reason: l.blocks.reason }] : null),
       el("span", { class: "title", title: [l.label, why && "On this list because " + why].filter(Boolean).join("\n") }, l.label || l.card),
-      l.person ? el("span", { class: "rr-who", title: l.person + " has it In Progress" }, l.person) : null,
+      l.person && !l.holds ? el("span", { class: "rr-who", title: l.person + " has it In Progress" }, l.person) : null,
+      // A blocker assigned to a person, in any State but Has Comments, waits on that person (nightly.mjs, holderOf).
+      l.holds ? el("span", { class: "rr-who", title: `The card blocks the nightly, is in ${l.state ?? "an unknown State"} and is assigned to ${l.holds.person}, so it waits on them` + (l.holds.since ? `; assigned to them on ${new Date(l.holds.since).toLocaleString()}` : "") },
+        `${l.holds.person} has held it` + (l.holds.since ? " for " + agoText(Date.parse(l.holds.since)).replace(/ ago$/, "") : "")) : null,
       // A card in Has Comments, assigned to a person, waits on that person's answer (nightly.mjs, waitsOnOf).
       l.waitsOn ? el("span", { class: "rr-who", title: `The card is in Has Comments and assigned to ${l.waitsOn.person}, so it waits on their answer` + (l.waitsOn.since ? `; assigned to them on ${new Date(l.waitsOn.since).toLocaleString()}` : "") },
         `Waits on ${l.waitsOn.person}'s answer` + (l.waitsOn.since ? " since " + whenText(l.waitsOn.since).toLowerCase() : "")) : null,

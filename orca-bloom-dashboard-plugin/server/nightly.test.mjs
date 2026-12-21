@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { assignedAt, cardsIn, e2eRan, fixItemsOf, fixOrdersOf, fixStateOf, jobsWithoutTests, nightlyLines, nightlySummary, personOf, readFixItems, streakOf, waitsOnOf } from "./nightly.mjs";
+import { assignedAt, cardsIn, e2eRan, fixItemsOf, fixOrdersOf, fixStateOf, holderOf, jobsWithoutTests, nightlyLines, nightlySummary, personOf, readFixItems, streakOf, waitsOnOf } from "./nightly.mjs";
 
 const shard = (n, conclusion, step) => ({ name: `BloomE2E shard ${n}`, conclusion, steps: step ? [{ name: "Set up toolchains and dependencies", conclusion: "success" }, { name: "Run BloomE2E tests", conclusion: step }] : [] });
 const allJobs = [shard(1, "success", "success"), shard(2, "failure", "failure"), { name: "report", conclusion: "failure", steps: [] }];
@@ -222,6 +222,43 @@ test("nightlyLines: a card that waits on a person's answer has someone on it; on
   assert.equal(of("BL-3").nobody, false);
   assert.deepEqual(lines.map(l => l.card), ["BL-2", "BL-1", "BL-3", "BL-4"], "the waiting cards sort with the cards someone is on");
   assert.equal(nightlySummary({ lines }).nobody, 1);
+});
+
+test("holderOf: a blocker's assignee holds it in any State but Has Comments, unless the Greenhouse's worker account has it", () => {
+  assert.equal(holderOf({ state: "Ready For Code Review", ...john }, true), "John Thomson");
+  assert.equal(holderOf({ state: "In Progress", ...john }, true), "John Thomson");
+  assert.equal(holderOf({ state: "Ready For Code Review", ...worker }, true), null, "the worker account is no person");
+  assert.equal(holderOf({ state: "Has Comments", ...john }, true), null, "Has Comments is waitsOnOf's");
+  assert.equal(holderOf({ state: "Ready For Code Review", ...john }, false), null, "a card that blocks nothing");
+  assert.equal(holderOf({ state: "Ready For Code Review", assignee: null, assigneeLogin: null }, true), null);
+});
+
+test("nightlyLines: a blocker that a person holds names them with when they were assigned, and is not nobody's; Has Comments still waits on them", () => {
+  const draft = { state: "OPEN", isDraft: true, createdAt: "2026-12-10T00:00:00Z", mergedAt: null };
+  const lines = nightlyLines({
+    blockers: ["BL-1", "BL-2", "BL-3", "BL-4"].map(c => ({ card: c, reason: "the nightly cannot pass without it" })),
+    tagged: ["BL-5"],
+    cards: {
+      "BL-1": card("John's draft fix", { state: "Ready For Code Review", ...john, assignedAt: "2026-12-15T22:28:00Z" }),
+      "BL-2": card("the worker's draft fix", { state: "Ready For Code Review", ...worker, assignedAt: "2026-12-15T22:28:00Z" }),
+      "BL-3": card("asks John", { state: "Has Comments", ...john, assignedAt: "2026-12-11T20:11:14.494Z" }),
+      "BL-4": card("John has it", { state: "In Progress", ...john }),
+      "BL-5": card("not a blocker", { state: "Ready For Code Review", ...john, assignedAt: "2026-12-15T22:28:00Z" }),
+    },
+    items: [1, 2, 3, 4, 5].map(n => ({ id: n, card: `BL-${n}`, status: n === 2 ? "cancelled" : "succeeded", pr_url: pr(n) })),
+    prs: Object.fromEntries([1, 3, 4, 5].map(n => [pr(n).toLowerCase(), draft])),
+  });
+  const of = id => lines.find(l => l.card === id);
+  assert.deepEqual(of("BL-1").holds, { person: "John Thomson", since: "2026-12-15T22:28:00Z" });
+  assert.equal(of("BL-1").fix.kind, "pr-draft");
+  assert.equal(of("BL-1").nobody, false);
+  assert.equal(of("BL-2").holds, null, "the worker account is no person");
+  assert.equal(of("BL-2").nobody, true, "its work item was cancelled and the worker account holds it");
+  assert.equal(of("BL-3").holds, null);
+  assert.deepEqual(of("BL-3").waitsOn, { person: "John Thomson", since: "2026-12-11T20:11:14.494Z" }, "Has Comments keeps its waits-on wording");
+  assert.deepEqual(of("BL-4").holds, { person: "John Thomson", since: null });
+  assert.equal(of("BL-4").person, "John Thomson");
+  assert.equal(of("BL-5").holds, null, "only blocking lines name who holds them");
 });
 
 test("fixOrdersOf: the nightly-fix order 3 and every card-fixing order, whatever its status; only 3 when the orders could not be read", () => {

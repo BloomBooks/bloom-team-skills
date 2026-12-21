@@ -131,6 +131,12 @@ export const personOf = card => (card?.state === "In Progress" && card.assignee 
  * Supervisor puts a card there when it moves a worker's question onto the card. */
 export const waitsOnOf = card => (card?.state === "Has Comments" && card.assignee && card.assigneeLogin !== WORKER_LOGIN ? card.assignee : null);
 
+/** The person who holds a card that blocks the nightly (`blocks` truthy): its assignee, in any State
+ * but Has Comments (which waitsOnOf names), while it is assigned to someone other than the
+ * Greenhouse's worker account; null otherwise, and for a card that blocks nothing. A blocker's fix
+ * can sit for days in Ready For Code Review or as a draft PR, and the tab must say whom it waits on. */
+export const holderOf = (card, blocks) => (blocks && card?.state !== "Has Comments" && card?.assignee && card.assigneeLogin !== WORKER_LOGIN ? card.assignee : null);
+
 /** When a card was last assigned to `login`, as an ISO time, from YouTrack's activities on the card
  * (oldest first, each { timestamp, field: { name }, added: [{ login }] }); null when none says. */
 export function assignedAt(activities, login) {
@@ -153,7 +159,9 @@ export function assignedAt(activities, login) {
  * A line's `claims` is who claimed its fix's PR for review and when ([{ by, at }]), while the PR is
  * open; [] for none. A line's `waitsOn` is { person, since } while the card waits on that person's
  * answer (waitsOnOf), `since` being when the card was last assigned to them (null when not known);
- * null otherwise. Someone is on a card that waits on a person, so it is not `nobody`. A line's
+ * null otherwise. A blocking line's `holds` is { person, since } while its card is assigned to a
+ * person in any other State (holderOf), `since` again being when it was assigned to them; null
+ * otherwise. Someone is on a card that waits on or is held by a person, so it is not `nobody`. A line's
  * `workItem` is its work item's id, and `workItemOrder` the id of the order that holds it (null when
  * the work item comes from a blocker, which does not say). */
 export function nightlyLines({ named = [], tagged = [], blockers = [], cards = {}, items = [], prs = {}, triages = [] }) {
@@ -169,6 +177,7 @@ export function nightlyLines({ named = [], tagged = [], blockers = [], cards = {
     const fix = item ? fixStateOf(item, prs[prKey(prUrl)]) : prUrl ? fixStateOf({ status: "succeeded", pr_url: prUrl }, prs[prKey(prUrl)]) : fixStateOf(undefined);
     const person = personOf(card);
     const waiter = waitsOnOf(card);
+    const holder = holderOf(card, blocker);
     return {
       card: id, label: id ? card?.summary ?? "" : blocker.label, url: id ? `https://issues.bloomlibrary.org/youtrack/issue/${id}` : null,
       state: card?.state ?? null, person, fix, workItem: item?.id ?? blocker?.workItem ?? null, workItemOrder: item ? item.order ?? null : null,
@@ -177,7 +186,8 @@ export function nightlyLines({ named = [], tagged = [], blockers = [], cards = {
       nights: id ? inARow(id) : 0,
       claims: OPEN_PR.has(fix.kind) ? prs[prKey(fix.pr)]?.claims ?? [] : [],
       waitsOn: waiter ? { person: waiter, since: card.assignedAt ?? null } : null,
-      nobody: !person && !waiter && NOBODY.has(fix.kind),
+      holds: holder ? { person: holder, since: card.assignedAt ?? null } : null,
+      nobody: !person && !waiter && !holder && NOBODY.has(fix.kind),
     };
   };
   const lines = [...ids.map(id => line(id, blockerOf.get(id))), ...blockers.filter(b => !b.card).map(b => line(null, b))];
@@ -285,8 +295,10 @@ export async function readNightly() {
   const named = cardsIn(triage?.note);
   const others = [...new Set([...named, ...blockers.map(b => b.card).filter(Boolean)])].filter(id => !tagged[id]);
   const cards = { ...tagged, ...(others.length ? await attempt("the triage's cards in YouTrack", () => ytCards(`issue id: ${others.join(", ")}`), {}) : {}) };
-  // A card that waits on a person's answer says since when: one read of its activities each.
-  await Promise.all(Object.entries(cards).filter(([, c]) => waitsOnOf(c)).map(([id, c]) =>
+  // A card that waits on a person's answer, or a blocker that a person holds, says since when: one
+  // read of its activities each.
+  const blocking = new Set(blockers.map(b => b.card).filter(Boolean));
+  await Promise.all(Object.entries(cards).filter(([id, c]) => waitsOnOf(c) || holderOf(c, blocking.has(id))).map(([id, c]) =>
     attempt(`when ${id} was assigned to ${c.assignee}`, async () => { c.assignedAt = await ytAssignedAt(id, c.assigneeLogin); })));
   const wanted = new Set([...Object.keys(cards), ...blockers.map(b => b.card).filter(Boolean)]);
   const prUrls = [...items.filter(i => wanted.has(String(i.card).toUpperCase())).map(i => i.pr_url), ...blockers.map(b => b.prUrl)];
