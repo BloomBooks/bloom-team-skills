@@ -262,7 +262,8 @@ async function everyMinute() {
     else if (settings && restBegan(settings, restWindow(ownSettings(), weekResetsAt()), { now, since })) await startIfMayWork("the time came to use the rest of the week");
     else if (settings) await startIfMayWork("a session may start");
     keepAwakeNow(now);
-    await syncWakeTimer(settings);
+    // Read again rather than `settings`: a save during the awaits above has queued newer settings.
+    await syncWakeTimer(savedSettings());
     await checkShutDown("tick", since);
     if (workerStoppedAt) await checkShutDown("workerStopped", since);
   } catch (error) {
