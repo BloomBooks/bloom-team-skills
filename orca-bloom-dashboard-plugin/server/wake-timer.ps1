@@ -27,7 +27,8 @@ $at = [datetime]::ParseExact($Start, "HH:mm", [Globalization.CultureInfo]::Invar
 $weekdays = $Days -split "," | ForEach-Object { [DayOfWeek][int]$_ }
 $trigger = New-ScheduledTaskTrigger -Weekly -WeeksInterval 1 -DaysOfWeek $weekdays -At $at
 # A start with no time zone offset keeps to the clock on the wall across a change to or from summer time.
-$trigger.StartBoundary = $at.ToString("yyyy-MM-ddTHH:mm:ss")
+# "s" is ISO 8601 in the invariant culture, so the year is Gregorian whatever calendar the account uses.
+$trigger.StartBoundary = $at.ToString("s")
 # A weekly trigger takes its repetition from a one-time trigger's.
 if ($RepeatMinutes -gt 0) {
   $trigger.Repetition = (New-ScheduledTaskTrigger -Once -At $at -RepetitionInterval (New-TimeSpan -Minutes $RepeatMinutes) -RepetitionDuration (New-TimeSpan -Minutes $ForMinutes)).Repetition

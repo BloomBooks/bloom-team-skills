@@ -154,14 +154,18 @@ export function savedSettings() {
 // The page saves each change as it is made, so the worker is considered once the changes stop.
 const SETTLE_MS = 5_000;
 let settleTimer = null;
-export function saveSettings(input) {
+/** Saves the settings that the page sends, and resolves once Task Scheduler has the wake timer that
+ * they ask for, so that the page says "Saved" only then. */
+export async function saveSettings(input) {
   const settings = cleanSettings(input);
   // On the plan that the Greenhouse Supervisor runs on, the worker gets at most what its share leaves.
   settings.values.weekShare = workerShareBeside(settings.values.weekShare, board.supervisor);
   writeJsonFile(settingsFile(), settings);
+  const wakeSet = syncWakeTimer(settings, { force: true });
   clearTimeout(settleTimer);
   // A worker that was Off has read nothing for a while, so the Greenhouse is read before the start.
-  settleTimer = setTimeout(async () => { syncWakeTimer(savedSettings(), { force: true }); board.at = 0; await readBoard(); startIfMayWork("its settings changed"); }, SETTLE_MS);
+  settleTimer = setTimeout(async () => { board.at = 0; await readBoard(); startIfMayWork("its settings changed"); }, SETTLE_MS);
+  await wakeSet;
   return settings;
 }
 

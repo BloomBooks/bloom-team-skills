@@ -32,7 +32,7 @@ const ACTIVE = !TRIAL && process.platform === "win32";
 // when; and "Allow wake timers" ({ ac, dc } from wakeTimerSetting(), null when unknown) and when it
 // was read.
 const stateFile = () => dataFile("wake-timer.json");
-const wake = { task: readJsonFile(stateFile(), {})?.task, error: "", failedAt: 0, syncing: false, setting: null, settingAt: 0 };
+const wake = { task: readJsonFile(stateFile(), {})?.task, error: "", failedAt: 0, setting: null, settingAt: 0 };
 
 /** Reads "Allow wake timers" from the power plan when it was read longer ago than WAKE_SETTING_MS,
  * and logs when it keeps Windows from waking the machine on AC power. */
@@ -46,34 +46,51 @@ async function readWakeSetting() {
   wake.setting = setting;
 }
 
+// Each sync waits for the one before it, so that the last change of the settings is the one that
+// Task Scheduler keeps, and a sync that a later one has replaced before it began does nothing.
+let syncs = Promise.resolve();
+let queued = 0;
+// Whether a sync since the last one that ran was forced, so that the one that replaces it is too.
+let forced = false;
 /** Sets the wake timer to wakeSchedule() for `settings` (null when none are saved), or removes it when
  * there is none, unless it already is so. After a failure it tries again only after WAKE_RETRY_MS,
  * or at once with `force` (a change of the settings). */
-export async function syncWakeTimer(settings, { force = false } = {}) {
-  if (!ACTIVE || wake.syncing) return;
-  wake.syncing = true;
+export function syncWakeTimer(settings, { force = false } = {}) {
+  if (!ACTIVE) return syncs;
+  const n = ++queued;
+  forced ||= force;
+  return (syncs = syncs.then(() => {
+    if (n !== queued) return undefined;
+    const f = forced;
+    forced = false;
+    return sync(settings, f);
+  }));
+}
+async function sync(settings, force) {
+  const schedule = settings ? wakeSchedule(settings) : null;
+  if (schedule) await readWakeSetting();
+  const args = schedule
+    ? ["-Task", WAKE_TASK, "-Days", schedule.days.join(","), "-Start", schedule.start, "-RepeatMinutes", String(schedule.repeatMinutes), "-ForMinutes", String(schedule.forMinutes),
+      "-KeepAwake", path.join(serviceDir, "keep-awake.ps1"), "-Log", dataFile("service.log"), "-Seconds", String(WAKE_HOLD_S)]
+    : ["-Task", WAKE_TASK, "-Remove"];
+  const task = args.join(" ");
+  if (task === wake.task || (!force && Date.now() - wake.failedAt < WAKE_RETRY_MS)) return;
   try {
-    const schedule = settings ? wakeSchedule(settings) : null;
-    if (schedule) await readWakeSetting();
-    const args = schedule
-      ? ["-Task", WAKE_TASK, "-Days", schedule.days.join(","), "-Start", schedule.start, "-RepeatMinutes", String(schedule.repeatMinutes), "-ForMinutes", String(schedule.forMinutes),
-        "-KeepAwake", path.join(serviceDir, "keep-awake.ps1"), "-Log", dataFile("service.log"), "-Seconds", String(WAKE_HOLD_S)]
-      : ["-Task", WAKE_TASK, "-Remove"];
-    const task = args.join(" ");
-    if (task === wake.task || (!force && Date.now() - wake.failedAt < WAKE_RETRY_MS)) return;
-    try {
-      await execFileP("powershell.exe", powershell("wake-timer.ps1", args), { windowsHide: true, timeout: 60_000 });
-      log(schedule ? `greenhouse worker: the wake timer is set for ${schedule.start} on days ${schedule.days.join(",")}${schedule.repeatMinutes ? `, and every ${schedule.repeatMinutes} minutes for ${schedule.forMinutes} minutes after` : ""}` : "greenhouse worker: the wake timer is removed");
-      Object.assign(wake, { task, error: "", failedAt: 0 });
-      writeJsonFile(stateFile(), { task });
-    } catch (error) {
-      const reason = String(error.stderr || error.message).trim().split("\n")[0];
-      if (reason !== wake.error) log(`greenhouse worker: could not ${schedule ? "set" : "remove"} the wake timer: ${reason}`);
-      Object.assign(wake, { error: reason, failedAt: Date.now() });
-    }
-  } finally {
-    wake.syncing = false;
+    await execFileP("powershell.exe", powershell("wake-timer.ps1", args), { windowsHide: true, timeout: 60_000 });
+    log(schedule ? `greenhouse worker: the wake timer is set for ${schedule.start} on days ${schedule.days.join(",")}${schedule.repeatMinutes ? `, and every ${schedule.repeatMinutes} minutes for ${schedule.forMinutes} minutes after` : ""}` : "greenhouse worker: the wake timer is removed");
+    Object.assign(wake, { task, error: "", failedAt: 0 });
+    writeJsonFile(stateFile(), { task });
+  } catch (error) {
+    const reason = String(error.stderr || error.message).trim().split("\n")[0];
+    if (reason !== wake.error) log(`greenhouse worker: could not ${schedule ? "set" : "remove"} the wake timer: ${reason}`);
+    Object.assign(wake, { error: reason, failedAt: Date.now() });
   }
+}
+
+/** Removes the wake timer, for the dashboard's uninstall, and says how that went. */
+export async function removeWakeTimer() {
+  await syncWakeTimer(null, { force: true });
+  return wake.error ? "could not be removed: " + wake.error : "none is set now";
 }
 
 // keep-awake.ps1 while the service holds the machine awake, or null. Closing its standard input ends it.

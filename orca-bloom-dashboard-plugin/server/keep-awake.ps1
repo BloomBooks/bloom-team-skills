@@ -12,7 +12,7 @@ param(
   [string]$LogLine = ""
 )
 if ($Log -and $LogLine) {
-  $stamp = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ")
+  $stamp = (Get-Date).ToUniversalTime().ToString("yyyy-MM-dd'T'HH':'mm':'ss.fff'Z'", [Globalization.CultureInfo]::InvariantCulture)
   try { [IO.File]::AppendAllText($Log, "$stamp $LogLine`n", (New-Object Text.UTF8Encoding $false)) } catch {}
 }
 Add-Type @"
