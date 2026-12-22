@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { assignedAt, cardsIn, e2eRan, fixItemsOf, fixOrdersOf, fixStateOf, holderOf, jobsWithoutTests, nightlyLines, nightlySummary, personOf, readFixItems, streakOf, waitsOnOf } from "./nightly.mjs";
+import { assignedAt, cardsIn, e2eRan, fixItemsOf, fixOrdersOf, fixStateOf, holderOf, isClean, jobsWithoutTests, keepLastGood, nightlyLines, nightlySummary, personOf, readFixItems, reposOf, streakOf, waitsOnOf } from "./nightly.mjs";
 
 const shard = (n, conclusion, step) => ({ name: `BloomE2E shard ${n}`, conclusion, steps: step ? [{ name: "Set up toolchains and dependencies", conclusion: "success" }, { name: "Run BloomE2E tests", conclusion: step }] : [] });
 const allJobs = [shard(1, "success", "success"), shard(2, "failure", "failure"), { name: "report", conclusion: "failure", steps: [] }];
@@ -94,7 +94,7 @@ test("nightlyLines: an In Progress card assigned to the worker account is nobody
   assert.deepEqual([person.person, person.nobody], ["John Thomson", false], "a person's In Progress card is as before");
 });
 
-const card = (summary, more = {}) => ({ summary, state: "Open", assignee: null, resolved: false, ...more });
+const card = (summary, more = {}) => ({ summary, state: "Open", assignee: null, resolved: false, repos: ["BloomBooks/BloomDesktop"], ...more });
 const pr = n => `https://github.com/BloomBooks/BloomDesktop/pull/${n}`;
 
 test("nightlyLines: the triage's unresolved cards, the tagged cards and the blockers, each once", () => {
@@ -141,7 +141,7 @@ test("nightlyLines: 🚧 lines first, then the rest; within each, nobody on it f
       "BL-7": card("a worker on it, failed once long ago"), "BL-8": card("blocker, a worker on it"), "BL-9": card("blocker, a worker on it, never named"),
     },
     items: [{ id: 2, card: "BL-2", status: "needs_help" }, { id: 3, card: "BL-3", status: "working" }, { id: 7, card: "BL-7", status: "working" }, { id: 8, card: "BL-8", status: "working" }, { id: 9, card: "BL-9", status: "working" }],
-    triages,
+    triages: { "BloomBooks/BloomDesktop": triages },
   });
   assert.deepEqual(lines.map(l => l.card), ["BL-5", "BL-8", "BL-4", "BL-9", "BL-1", "BL-2", "BL-3", "BL-6", "BL-7"],
     "a blocker nobody is on, then the other blockers by nights and id; then BL-1 and BL-2, nobody on them, above the cards someone is on");
@@ -173,10 +173,58 @@ test("nightlyLines: a line says who claimed its fix's PR, while the PR is open",
 
 test("nightlySummary: the rail's tone and the count of lines with nobody on them", () => {
   const lines = [{ nobody: true }, { nobody: false }, { nobody: true }];
-  assert.deepEqual(nightlySummary({ lastFinished: { conclusion: "failure" }, streak: { count: 4 }, lines }), { tone: "failing", nobody: 2, streak: 4 });
-  assert.equal(nightlySummary({ lastFinished: { conclusion: "success" }, lines: [] }).tone, "green");
-  assert.equal(nightlySummary({ lastFinished: null, lines: [] }).tone, "unknown");
+  const nightly = (name, conclusion, count = 0) => ({ name, lastFinished: conclusion && { conclusion }, streak: { count } });
+  const tone = (...nightlies) => nightlySummary({ nightlies, lines: [] }).tone;
+  assert.deepEqual(nightlySummary({ nightlies: [nightly("Bloom Desktop", "success"), nightly("Bloom Library", "failure", 4), nightly("Bloom Reader", null)], lines }),
+    { tone: "failing", nobody: 2, failing: [{ name: "Bloom Library", streak: 4 }] }, "one failing nightly is enough");
+  assert.equal(tone(nightly("a", "success"), nightly("b", "success")), "green");
+  assert.equal(tone(nightly("a", "success"), nightly("b", null)), "unknown", "green only when every nightly is known to have passed");
+  assert.equal(tone(nightly("a", "success"), nightly("b", "cancelled")), "unknown");
+  assert.equal(tone(), "unknown");
   assert.equal(nightlySummary(null).nobody, 0);
+});
+
+test("isClean: a nightly that passed, with nothing about it that needs a look", () => {
+  const clean = (more = {}) => isClean({ lastFinished: { conclusion: "success", noTests: [] }, streak: { count: 0 }, triage: null, ...more });
+  assert.equal(clean(), true);
+  assert.equal(clean({ triage: { status: "succeeded" } }), true);
+  assert.equal(clean({ lastFinished: { conclusion: "failure", noTests: [] } }), false);
+  assert.equal(clean({ lastFinished: null }), false);
+  assert.equal(clean({ streak: { count: 2 } }), false, "it passed with BloomE2E unticked, so the streak stands");
+  assert.equal(clean({ lastFinished: { conclusion: "success", noTests: ["build-and-test"] } }), false);
+  assert.equal(clean({ triage: { status: "needs_help" } }), false);
+});
+
+test("reposOf: the repos whose runs the card links; BloomDesktop when it links none", () => {
+  const run = repo => `Failed: ([run 1](https://github.com/BloomBooks/${repo}/actions/runs/1))`;
+  assert.deepEqual(reposOf(run("BloomLibrary2")), ["BloomBooks/BloomLibrary2"]);
+  assert.deepEqual(reposOf(run("BloomReader") + run("bloom-player") + run("BloomReader")), ["BloomBooks/bloom-player", "BloomBooks/BloomReader"]);
+  assert.deepEqual(reposOf("Fixed in https://github.com/BloomBooks/bloom-player/pull/5"), ["BloomBooks/BloomDesktop"], "a PR's link is no failed run");
+  assert.deepEqual(reposOf(null), ["BloomBooks/BloomDesktop"]);
+});
+
+test("nightlyLines: a line names the nightlies its card failed in, and counts only their triages' nights", () => {
+  const library = "BloomBooks/BloomLibrary2", desktop = "BloomBooks/BloomDesktop";
+  const lines = nightlyLines({
+    tagged: ["BL-1", "BL-2", "BL-3"],
+    blockers: [{ card: null, label: "no unzip", reason: "x" }],
+    cards: { "BL-1": card("Bloom Player: x", { repos: [library] }), "BL-2": card("x"), "BL-3": card("x", { repos: [library, desktop] }) },
+    triages: { [desktop]: [{ note: "BL-2 BL-3" }], [library]: [{ note: "BL-1 BL-2 BL-3" }, { note: "BL-1 BL-2 BL-3" }] },
+  });
+  const of = id => { const l = lines.find(x => x.card === id); return [l.nightlies, l.nights]; };
+  assert.deepEqual(of("BL-1"), [["Library"], 2]);
+  assert.deepEqual(of("BL-2"), [["Desktop"], 1], "Bloom Library's triages name it only in passing");
+  assert.deepEqual(of("BL-3"), [["Desktop", "Library"], 2]);
+  assert.deepEqual(of(null), [[], 0], "a blocker with no card");
+});
+
+test("keepLastGood: a nightly whose runs could not be listed keeps its last read; when none could, so do the lines", () => {
+  const n = (repo, id) => ({ repo, newest: id ? { id } : null });
+  const last = { at: 1, errors: [], nightlies: [n("a", 1), n("b", 2)], lines: ["old"] };
+  assert.equal(keepLastGood(null, last), last);
+  assert.deepEqual(keepLastGood(last, { at: 2, errors: ["b"], nightlies: [n("a", 3), n("b")], lines: ["new"] }),
+    { at: 2, errors: ["b"], nightlies: [n("a", 3), n("b", 2)], lines: ["new"] });
+  assert.deepEqual(keepLastGood(last, { at: 2, errors: ["all"], nightlies: [], lines: [] }), { ...last, at: 2, errors: ["all"] });
 });
 
 const john = { assignee: "John Thomson", assigneeLogin: "john_thomson" };

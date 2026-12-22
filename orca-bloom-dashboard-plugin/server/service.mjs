@@ -83,7 +83,7 @@ import { workerState, workerGateNow, saveSettings, saveDeveloperSettings, record
 import { readNeeds, passChange } from "./greenhouse-needs.mjs";
 import { markLines, markRow } from "./blocking.mjs";
 import { CHARTS } from "./charts.mjs";
-import { readNightly, nightlySummary } from "./nightly.mjs";
+import { readNightly, nightlySummary, keepLastGood } from "./nightly.mjs";
 import { claimAges, nightlyClaimAges } from "./claims.mjs";
 import { READINESS_TARGETS, readinessTarget, mergeOffer, followOffer, followEntryOf, isMergeConflict, conflictOf, conflictStill, conflictRunName, conflictWorktree, conflictOffer, conflictBrief, CONFLICT_MODEL, CONFLICT_DONE_FILE } from "./readiness.mjs";
 import { HARVESTER_REPO, HARVESTER_TARGETS, harvesterTarget, lastSource, harvesterMergeOffer } from "./harvester.mjs";
@@ -168,7 +168,7 @@ function setCrowdinReport(report) {
 // while the service runs, and each step's last run report (step key -> { at, worktree, status,
 // report, removeError? }), kept in merge-up-reports.json, because a run's worktree is gone once it ends.
 const chain = { read: null, reading: false, reports: readJsonFile(dataFile("merge-up-reports.json"), null) || {} };
-// The Nightly tab (nightly.mjs): the last read of BloomDesktop's nightly and what holds it up, and
+// The Nightly tab (nightly.mjs): the last read of the repos' nightlies and what holds them up, and
 // whether a read is running, kept only while the service runs.
 const nightly = { read: null, reading: false };
 function setMergeUpReport(key, report) {
@@ -1748,18 +1748,17 @@ function chainState() {
   };
 }
 // Reads the Nightly tab's facts (nightly.mjs). Runs every FULL_MS while a page shows, and on
-// Refresh. A read that could not list the runs keeps the last good read, with the new errors, so a
-// failure of GitHub does not empty the tab.
+// Refresh. What could not be read keeps its last good read (keepLastGood).
 async function readNightlyNow() {
   if (nightly.reading) return;
   nightly.reading = true;
   recompute();
   let read;
   try { read = await readNightly(); }
-  catch (e) { read = { at: Date.now(), errors: [String(e.message).split("\n")[0]], newest: null, lines: [] }; }
-  nightly.read = !read.newest && nightly.read ? { ...nightly.read, at: read.at, errors: read.errors } : read;
+  catch (e) { read = { at: Date.now(), errors: [String(e.message).split("\n")[0]], nightlies: [], lines: [] }; }
+  nightly.read = keepLastGood(nightly.read, read);
   nightly.reading = false;
-  note(null, `nightly read: ${read.errors.length ? read.errors.join("; ") : `${read.lines.length} cards, streak ${read.streak?.count ?? 0}`}`);
+  note(null, `nightly read: ${read.errors.length ? read.errors.join("; ") : `${read.lines.length} cards, ${nightlySummary(read).failing.length} of ${read.nightlies.length} nightlies failing`}`);
   recompute();
 }
 // Reads the chain: the live versions from TeamCity's unpaused Publish configs, then one GitHub

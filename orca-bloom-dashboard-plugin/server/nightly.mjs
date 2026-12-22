@@ -1,13 +1,14 @@
-// The Nightly tab: how far BloomDesktop's nightly ("Nightly Build and Test" on master) is from green
-// and what holds it up, from GitHub, the Greenhouse and YouTrack. The service reads it every 15
+// The Nightly tab: how far each repo's nightly ("Nightly Build and Test" on master, NIGHTLIES) is from
+// green and what holds them up, from GitHub, the Greenhouse and YouTrack. The service reads it every 15
 // minutes while a page shows, and on Refresh (service.mjs, readNightly), and sends it with the state;
 // the rail's Nightly item shows its summary from any tab.
 //
-//   the runs       GitHub's runs of the workflow on master, hand-started ones too; the jobs of each
-//                  finished run that the streak needs
-//   the triage     the Greenhouse's triage of the newest run (order 9, GET .../nightly-runs/newest),
-//                  and the triages of the streak's runs (GET .../nightly-runs?after=)
-//   the cards      the unresolved cards that the newest triage names, the unresolved cards tagged
+//   the runs       GitHub's runs of each repo's workflow on master, hand-started ones too; the jobs of
+//                  each finished run that the streak needs
+//   the triage     the Greenhouse's triage of each repo's newest run (the repo's triage order, GET
+//                  .../nightly-runs/newest), and the triages of the streak's runs (GET
+//                  .../nightly-runs?after=)
+//   the cards      the unresolved cards that the newest triages name, the unresolved cards tagged
 //                  "Nightly Failure", and every blocker of the nightly that the Greenhouse lists (GET
 //                  /api/blocking?what=nightly, read in blocking.mjs's readBlockers)
 //   fix state      each card's work item in the Greenhouse's card-fixing orders (GET /api/orders finds
@@ -19,9 +20,17 @@ import { greenhouseUrl } from "./greenhouse-worker.mjs";
 import { callService } from "../../bloom-services/sources.mjs";
 import { CLAIM_FIELDS, claimsOf } from "./claims.mjs";
 
-export const NIGHTLY_REPO = "BloomBooks/BloomDesktop";
+const DESKTOP = "BloomBooks/BloomDesktop";
+/** The nightlies that the tab shows, in its order: each repo, its short name for the lines, the Greenhouse's
+ * order that triages its runs, and whether a run started by hand can untick its BloomE2E suite. */
+export const NIGHTLIES = [
+  { repo: DESKTOP, name: "Desktop", triageOrder: 9, canUntickE2e: true },
+  { repo: "BloomBooks/bloom-player", name: "Player", triageOrder: 14, canUntickE2e: false },
+  { repo: "BloomBooks/BloomLibrary2", name: "Library", triageOrder: 18, canUntickE2e: false },
+  { repo: "BloomBooks/BloomReader", name: "Reader", triageOrder: 17, canUntickE2e: false },
+];
 export const NIGHTLY_WORKFLOW = "Nightly Build and Test";
-export const TRIAGE_ORDER = 9, FIX_ORDER = 3;
+export const FIX_ORDER = 3;
 export const NIGHTLY_TAG = "Nightly Failure";
 /** The kind of a Greenhouse order whose work items each fix a YouTrack card. */
 export const FIX_KIND = "fix_youtrack_cards";
@@ -64,6 +73,16 @@ export async function streakOf(runs, jobsOf) {
 
 /** The cards that a triage's note names ("BL-17426"), each once, in the order it names them. */
 export const cardsIn = note => [...new Set([...String(note ?? "").matchAll(/\bBL-(\d+)\b/gi)].map(m => "BL-" + m[1]))];
+
+/** The repos whose nightly a card's failure was in, from `text` (its description and comments): every
+ * repo of NIGHTLIES with a run linked there, since each triage links the run on the card. A card with
+ * no such link was tagged by hand and counts as BloomDesktop's. The card's summary cannot say: a
+ * triage tags an existing card without renaming it, so a "Bloom Player: ..." card can be a failure
+ * of Bloom Library's nightly. */
+export function reposOf(text) {
+  const linked = NIGHTLIES.map(n => n.repo).filter(repo => String(text ?? "").toLowerCase().includes(`github.com/${repo}/actions/runs/`.toLowerCase()));
+  return linked.length ? linked : [DESKTOP];
+}
 
 /** The ids of the Greenhouse's card-fixing orders, from GET /api/orders: the nightly-fix order 3
  * always, then every order of the kind FIX_KIND, whatever its status, since a paused or closed
@@ -147,14 +166,17 @@ export function assignedAt(activities, login) {
 /** The Nightly tab's lines, one per card, in the order they show: first the lines that block the
  * nightly (🚧), then the rest; within each, first the lines with nobody on them (no person on the card and a fix state in NOBODY), then the
  * card that has failed the most nights in a row, then by card id.
- *   named     the cards that the newest triage names        tagged   the cards tagged Nightly Failure
+ *   named     the cards that the newest triages name        tagged   the cards tagged Nightly Failure
  *   blockers  readBlockers("nightly")                        cards    { id: { summary, state, assignee, assigneeLogin,
- *                                                                     resolved, assignedAt } } from YouTrack
+ *                                                                     resolved, assignedAt, repos } } from YouTrack,
+ *                                                                     `repos` by reposOf
  *   items     one work item per card (fixItemsOf)            prs      { prKey: PR state } from GitHub, with
  *                                                                     the PR's open claims (claims.mjs)
- *   triages   the streak's triages, oldest first, each with its note; a card's `nights` is how many
- *             of the newest ones in a row name it
- * A card that the triage names and YouTrack says is resolved holds nothing up, so it is left out; a
+ *   triages   { repo: the triages of its streak, oldest first, each with its note }; a card's `nights`
+ *             is how many of the newest ones in a row name it, in the repo of its own (`repos`) where
+ *             that is most. Another repo's triage can name the card in passing, so it does not count
+ * A line's `nightlies` is the names of the nightlies that its card failed in ("Library"), [] for
+ * a line whose card is not known. A card that a triage names and YouTrack says is resolved holds nothing up, so it is left out; a
  * blocker stays whatever its card says. A blocker with no card is a line of its own, by its label.
  * A line's `claims` is who claimed its fix's PR for review and when ([{ by, at }]), while the PR is
  * open; [] for none. A line's `waitsOn` is { person, since } while the card waits on that person's
@@ -164,12 +186,12 @@ export function assignedAt(activities, login) {
  * otherwise. Someone is on a card that waits on or is held by a person, so it is not `nobody`. A line's
  * `workItem` is its work item's id, and `workItemOrder` the id of the order that holds it (null when
  * the work item comes from a blocker, which does not say). */
-export function nightlyLines({ named = [], tagged = [], blockers = [], cards = {}, items = [], prs = {}, triages = [] }) {
+export function nightlyLines({ named = [], tagged = [], blockers = [], cards = {}, items = [], prs = {}, triages = {} }) {
   const blockerOf = new Map(blockers.filter(b => b.card).map(b => [b.card, b]));
   const ids = [...new Set([...blockers.filter(b => b.card).map(b => b.card), ...tagged, ...named.filter(id => cards[id] && !cards[id].resolved)])];
   const itemOf = new Map(items.filter(i => i.card).map(i => [String(i.card).toUpperCase(), i]));
-  const notes = triages.map(t => cardsIn(t.note));
-  const inARow = id => { let n = 0; for (let k = notes.length - 1; k >= 0 && notes[k].includes(id); k--) n++; return n; };
+  const notes = Object.fromEntries(Object.entries(triages).map(([repo, list]) => [repo, list.map(t => cardsIn(t.note))]));
+  const inARow = (id, of = []) => { let n = 0; for (let k = of.length - 1; k >= 0 && of[k].includes(id); k--) n++; return n; };
   const line = (id, blocker) => {
     const card = id ? cards[id] : null;
     const item = id ? itemOf.get(id) : null;
@@ -178,12 +200,14 @@ export function nightlyLines({ named = [], tagged = [], blockers = [], cards = {
     const person = personOf(card);
     const waiter = waitsOnOf(card);
     const holder = holderOf(card, blocker);
+    const repos = card?.repos ?? [];
     return {
       card: id, label: id ? card?.summary ?? "" : blocker.label, url: id ? `https://issues.bloomlibrary.org/youtrack/issue/${id}` : null,
       state: card?.state ?? null, person, fix, workItem: item?.id ?? blocker?.workItem ?? null, workItemOrder: item ? item.order ?? null : null,
       blocks: blocker ? { reason: blocker.reason } : null,
       named: id ? named.includes(id) : false, tagged: id ? tagged.includes(id) : false,
-      nights: id ? inARow(id) : 0,
+      nightlies: NIGHTLIES.filter(n => repos.includes(n.repo)).map(n => n.name),
+      nights: Math.max(0, ...repos.map(repo => inARow(id, notes[repo]))),
       claims: OPEN_PR.has(fix.kind) ? prs[prKey(fix.pr)]?.claims ?? [] : [],
       waitsOn: waiter ? { person: waiter, since: card.assignedAt ?? null } : null,
       holds: holder ? { person: holder, since: card.assignedAt ?? null } : null,
@@ -194,27 +218,47 @@ export function nightlyLines({ named = [], tagged = [], blockers = [], cards = {
   return lines.sort((a, b) => !!b.blocks - !!a.blocks || b.nobody - a.nobody || b.nights - a.nights || String(a.card ?? a.label).localeCompare(String(b.card ?? b.label), undefined, { numeric: true }));
 }
 
-/** The rail's summary of the tab: `tone` "failing" while the newest finished run failed, "green"
- * when it passed, "unknown" when no run could be read; `nobody`, how many lines have nobody on
- * them. */
-export function nightlySummary(nightly) {
-  const last = nightly?.lastFinished;
-  const tone = !last ? "unknown" : last.conclusion === "success" ? "green" : last.conclusion === "failure" ? "failing" : "unknown";
-  return { tone, nobody: (nightly?.lines || []).filter(l => l.nobody).length, streak: nightly?.streak?.count ?? 0 };
+/** Whether a repo's nightly (readOne) needs no look, so that the tab folds it into one line: its newest
+ * finished run passed and ran every job's tests, no streak of failures stands (one does when that run
+ * had BloomE2E unticked), and its triage neither failed nor needs help. */
+export const isClean = n => n.lastFinished?.conclusion === "success" && !n.lastFinished.noTests?.length && !n.streak.count
+  && !["failed", "needs_help"].includes(n.triage?.status);
+
+/** The rail's summary of the tab: `failing`, { name, streak } of each nightly whose newest finished run
+ * failed; `tone` "failing" while there is one, "green" when every nightly's newest finished run
+ * passed, "unknown" otherwise; `nobody`, how many lines have nobody on them. */
+export function nightlySummary(read) {
+  const nightlies = read?.nightlies ?? [];
+  const failing = nightlies.filter(n => n.lastFinished?.conclusion === "failure").map(n => ({ name: n.name, streak: n.streak?.count ?? 0 }));
+  let tone = "unknown";
+  if (failing.length) tone = "failing";
+  else if (nightlies.length && nightlies.every(n => n.lastFinished?.conclusion === "success")) tone = "green";
+  return { tone, nobody: (read?.lines || []).filter(l => l.nobody).length, failing };
+}
+
+/** What the tab shows after `read`, when `last` was shown before it (null at first). A nightly whose
+ * runs could not be listed keeps its last good read, and when none could, so do the lines, so that a
+ * failure of GitHub does not empty the tab. The errors are always the new read's. */
+export function keepLastGood(last, read) {
+  if (!last) return read;
+  if (!read.nightlies.some(n => n.newest)) return { ...last, at: read.at, errors: read.errors };
+  return { ...read, nightlies: read.nightlies.map(n => (n.newest ? n : last.nightlies.find(l => l.repo === n.repo) ?? n)) };
 }
 
 // ---- reading it -----------------------------------------------------------------------------------
 
-/** GitHub's runs of the nightly on master, newest first: the last 50. */
-async function listRuns() {
-  return ghJson(["run", "list", "-R", NIGHTLY_REPO, "--workflow", NIGHTLY_WORKFLOW, "--branch", "master", "-L", "50",
+/** How many of a nightly's newest runs are read. */
+const RUN_LIMIT = 50;
+/** GitHub's runs of `repo`'s nightly on master, newest first: the last RUN_LIMIT. */
+async function listRuns(repo) {
+  return ghJson(["run", "list", "-R", repo, "--workflow", NIGHTLY_WORKFLOW, "--branch", "master", "-L", String(RUN_LIMIT),
     "--json", "databaseId,event,status,conclusion,createdAt,updatedAt,url,headSha,displayTitle"]);
 }
 
 // A finished run's jobs do not change, so each run's are read once while the service runs.
 const jobsCache = new Map();
-async function jobsOf(id) {
-  if (!jobsCache.has(id)) jobsCache.set(id, ghJson(["api", `repos/${NIGHTLY_REPO}/actions/runs/${id}/jobs?per_page=100&filter=latest`]).then(j => j.jobs ?? []).catch(e => { jobsCache.delete(id); throw e; }));
+async function jobsOf(repo, id) {
+  if (!jobsCache.has(id)) jobsCache.set(id, ghJson(["api", `repos/${repo}/actions/runs/${id}/jobs?per_page=100&filter=latest`]).then(j => j.jobs ?? []).catch(e => { jobsCache.delete(id); throw e; }));
   return jobsCache.get(id);
 }
 
@@ -224,15 +268,15 @@ async function greenhouse(base, path) {
   return response.json();
 }
 
-const YT_FIELDS = "idReadable,summary,resolved,customFields(name,value(name,login,fullName))";
+const YT_FIELDS = "idReadable,summary,description,resolved,comments(text),customFields(name,value(name,login,fullName))";
 const fieldOf = (issue, name) => issue.customFields?.find(c => c.name === name)?.value ?? null;
-/** { id: { summary, state, assignee, assigneeLogin, resolved } } for each card that `query` finds. */
+/** { id: { summary, state, assignee, assigneeLogin, resolved, repos } } for each card that `query` finds. */
 async function ytCards(query) {
   const page = await (await callService("youtrack", `/issues?${new URLSearchParams({ query, fields: YT_FIELDS, $top: "200" })}`)).json();
   if (!Array.isArray(page)) throw new Error(page?.error_description || page?.error || "YouTrack did not answer with a list");
   return Object.fromEntries(page.map(i => {
     const assignee = fieldOf(i, "Assignee");
-    return [i.idReadable, { summary: i.summary, state: fieldOf(i, "State")?.name ?? null, assignee: assignee ? assignee.fullName || assignee.name || assignee.login : null, assigneeLogin: assignee?.login ?? null, resolved: !!i.resolved }];
+    return [i.idReadable, { summary: i.summary, state: fieldOf(i, "State")?.name ?? null, assignee: assignee ? assignee.fullName || assignee.name || assignee.login : null, assigneeLogin: assignee?.login ?? null, resolved: !!i.resolved, repos: reposOf([i.description, ...(i.comments ?? []).map(c => c.text)].join("\n")) }];
   }));
 }
 
@@ -268,33 +312,51 @@ export async function readFixItems(get, attempt) {
   return fixItemsOf([{ order: FIX_ORDER, items }, ...others]);
 }
 
-/** Reads everything the Nightly tab shows. Each source that cannot be read is named in `errors`, and
- * the tab shows what the others said. */
+/** One of NIGHTLIES as the tab shows it: { repo, name, newest, lastFinished, streak, triage, clean }, with
+ * `triages`, those of its streak, for the lines. `base` is the Greenhouse's URL, null when unknown;
+ * `attempt` is readNightly's. */
+async function readOne({ repo, name, triageOrder, canUntickE2e }, base, attempt) {
+  const runs = await attempt(`${name}'s runs on GitHub`, () => listRuns(repo), []);
+  const lastFinished = runs.find(r => r.status === "completed") ?? null;
+  const gh = (what, path, fallback) => (base ? attempt(what, () => greenhouse(base, path), fallback) : fallback);
+  const triaged = `/api/orders/${triageOrder}/nightly-runs`;
+  const [streak, lastJobs, triage] = await Promise.all([
+    attempt(`the jobs of ${name}'s runs`, () => streakOf(runs, id => (canUntickE2e ? jobsOf(repo, id) : null)), { count: 0, since: null, runs: [], neutral: [], ended: false }),
+    lastFinished ? attempt(`the jobs of ${name}'s last run`, () => jobsOf(repo, lastFinished.databaseId), null) : null,
+    gh(`${name}'s newest triage`, triaged + "/newest", null),
+  ]);
+  // The streak's triages start after the run before its oldest one.
+  const triages = streak.runs.length ? await gh(`the triages of ${name}'s streak`, `${triaged}?after=${Math.min(...streak.runs) - 1}`, []) : [];
+  const runOf = r => r && { id: r.databaseId, url: r.url, event: r.event, status: r.status, conclusion: r.conclusion, at: r.createdAt, sha: r.headSha?.slice(0, 10) };
+  const shown = {
+    repo, name, newest: runOf(runs[0] ?? null),
+    lastFinished: lastFinished && { ...runOf(lastFinished), e2eRan: !canUntickE2e || e2eRan(lastJobs), noTests: lastJobs ? jobsWithoutTests(lastJobs) : null },
+    streak: { count: streak.count, since: streak.since, ended: streak.ended || runs.length < RUN_LIMIT, skipped: streak.neutral.length },
+    triage: triage && { id: triage.id, run: triage.nightly_run, status: triage.status, needs: triage.needs ?? null, note: triage.note ?? "", failedMachines: triage.failedMachines ?? 0 },
+  };
+  return { ...shown, clean: isClean(shown), triages: Array.isArray(triages) ? triages : [] };
+}
+
+/** Reads everything the Nightly tab shows: { at, errors, nightlies, lines }, `nightlies` being one
+ * readOne for each of NIGHTLIES. Each source that cannot be read is named in `errors`, and the tab
+ * shows what the others said. */
 export async function readNightly() {
   const errors = [];
   const attempt = async (what, fn, fallback) => { try { return await fn(); } catch (e) { errors.push(`${what}: ${String(e.message).split("\n")[0]}`); return fallback; } };
 
-  const runs = await attempt("GitHub's runs", listRuns, []);
-  const newest = runs[0] ?? null;
-  const lastFinished = runs.find(r => r.status === "completed") ?? null;
-  const streak = await attempt("the runs' jobs", () => streakOf(runs, jobsOf), { count: 0, since: null, runs: [], neutral: [], ended: false });
-  const lastJobs = lastFinished ? await attempt("the last run's jobs", () => jobsOf(lastFinished.databaseId), null) : null;
-
   const base = await greenhouseUrl();
   if (!base) errors.push("the Greenhouse: Bloom's tool server did not say where it runs");
-  const gh = (what, path, fallback) => (base ? attempt(what, () => greenhouse(base, path), fallback) : fallback);
-  // The streak's triages start after the run before its oldest one.
-  const after = streak.runs.length ? Math.min(...streak.runs) - 1 : null;
-  const [triage, triages, blockers, items, tagged] = await Promise.all([
-    gh("the newest triage", `/api/orders/${TRIAGE_ORDER}/nightly-runs/newest`, null),
-    after ? gh("the streak's triages", `/api/orders/${TRIAGE_ORDER}/nightly-runs?after=${after}`, []) : [],
+  const [read, blockers, items, tagged] = await Promise.all([
+    Promise.all(NIGHTLIES.map(n => readOne(n, base, attempt))),
     base ? attempt("the nightly's blockers", () => readBlockers("nightly"), []) : [],
     base ? readFixItems(path => greenhouse(base, path), attempt) : [],
     attempt("YouTrack's Nightly Failure cards", () => ytCards(`project: BL tag: {${NIGHTLY_TAG}} #Unresolved`), {}),
   ]);
-  const named = cardsIn(triage?.note);
+  const triages = Object.fromEntries(read.map(n => [n.repo, n.triages]));
+  const nightlies = read.map(({ triages: _, ...n }) => n);
+  const named = [...new Set(nightlies.flatMap(n => cardsIn(n.triage?.note)))];
   const others = [...new Set([...named, ...blockers.map(b => b.card).filter(Boolean)])].filter(id => !tagged[id]);
-  const cards = { ...tagged, ...(others.length ? await attempt("the triage's cards in YouTrack", () => ytCards(`issue id: ${others.join(", ")}`), {}) : {}) };
+  const cards = { ...tagged, ...(others.length ? await attempt("the triages' cards in YouTrack", () => ytCards(`issue id: ${others.join(", ")}`), {}) : {}) };
   // A card that waits on a person's answer, or a blocker that a person holds, says since when: one
   // read of its activities each.
   const blocking = new Set(blockers.map(b => b.card).filter(Boolean));
@@ -303,14 +365,5 @@ export async function readNightly() {
   const wanted = new Set([...Object.keys(cards), ...blockers.map(b => b.card).filter(Boolean)]);
   const prUrls = [...items.filter(i => wanted.has(String(i.card).toUpperCase())).map(i => i.pr_url), ...blockers.map(b => b.prUrl)];
   const prs = await attempt("the fixes' PRs", () => prStates(prUrls), {});
-  const lines = nightlyLines({ named, tagged: Object.keys(tagged), blockers, cards, items, prs, triages: Array.isArray(triages) ? triages : [] });
-
-  const runOf = r => r && { id: r.databaseId, url: r.url, event: r.event, status: r.status, conclusion: r.conclusion, at: r.createdAt, sha: r.headSha?.slice(0, 10) };
-  return {
-    at: Date.now(), errors, repo: NIGHTLY_REPO,
-    newest: runOf(newest), lastFinished: lastFinished && { ...runOf(lastFinished), e2eRan: e2eRan(lastJobs), noTests: lastJobs ? jobsWithoutTests(lastJobs) : null },
-    streak: { count: streak.count, since: streak.since, ended: streak.ended, skipped: streak.neutral.length },
-    triage: triage && { id: triage.id, run: triage.nightly_run, status: triage.status, needs: triage.needs ?? null, note: triage.note ?? "", failedMachines: triage.failedMachines ?? 0 },
-    lines,
-  };
+  return { at: Date.now(), errors, nightlies, lines: nightlyLines({ named, tagged: Object.keys(tagged), blockers, cards, items, prs, triages }) };
 }

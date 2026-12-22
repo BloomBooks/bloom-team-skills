@@ -518,7 +518,7 @@ body.with-rail { display: flex; flex-direction: column; height: 100dvh; overflow
 /* PRs, while a PR waits on the developer's review: bold, with its pill in the "needs you" color. */
 .rail-group:not(.rail-bottom) .rail-item.wanted { color: var(--fg); font-weight: 600; }
 .rail-group:not(.rail-bottom) .rail-item.wanted .rail-count { color: var(--you-bg); background: var(--you); }
-/* The Nightly item while the newest finished nightly failed: red, its pill counting the cards nobody is on. */
+/* The Nightly item while a repo's newest finished nightly failed: red, its pill counting the cards nobody is on. */
 .rail-group:not(.rail-bottom) .rail-item.failing { color: var(--removed); font-weight: 600; }
 .rail-group:not(.rail-bottom) .rail-item.failing .rail-count { color: var(--bg); background: var(--removed); }
 .main { min-width: 0; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; }
@@ -579,3 +579,14 @@ section.chart > h2 { margin: 0 0 2px; }
 /* The Nightly tab's lines: a card that nobody is on says so in the "needs you" colour. */
 ul.lines li.nightly-line { flex-wrap: wrap; row-gap: 2px; }
 ul.lines li.nightly-line .rr-who a { color: inherit; }
+/* Which nightly the line's card failed in: one width, so that the titles line up. */
+ul.lines .chip.nightly-of { flex: none; justify-content: center; box-sizing: border-box; min-width: 66px; padding-inline: 8px; }
+/* A clean nightly: its name, run and result on one line, until it is opened. */
+.nightly-clean .rr-commits summary { margin: 0; }
+.nightly-clean .rr-commits[open] > summary { margin-bottom: 6px; }
+.nightly-clean summary .rr-head { display: inline-flex; margin-left: 4px; vertical-align: middle; }
+.nightly-clean summary h3 { color: var(--fg); }
+.nightly-passed { color: var(--agent); }
+/* A triage that needs nobody stays out of a failed nightly's yellow. */
+.rr.todo .rr-verdict.calm { color: var(--fg); }
+#nightly-read { font-family: var(--font-mono); font-size: 12px; font-weight: 400; color: var(--muted); }
