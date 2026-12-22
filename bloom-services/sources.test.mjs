@@ -229,6 +229,101 @@ const supabase = (rows) => (url) => {
     return new Response(JSON.stringify({ result }), { headers: { "Bloom-Bot-Forwarded": "yes" } });
 };
 
+/** One of the subscription's rates, as Supabase gives it. */
+const supabaseRate = (meter, quantity, rate = {}) => ({
+    meter, variant: null, display_name: meter, unit: { name: "GB", base_units: 1e9 }, included: { quantity, scope: "organization" },
+    overage_behaviour: "service_restriction", effective_to: null, ...rate,
+});
+
+/** Runs supabase-org against an organization with these `rates`, whose meters have used `used`,
+ * by meter and variant: a quantity, or for the projects' own use, `{ total, projects }`. Returns the lines printed and the requests sent. */
+async function runSupabaseOrg(rates, used, plan = { id: "pro", name: "Pro" }) {
+    const day = 24 * 60 * 60 * 1000;
+    const cycle = { start: new Date(Date.now() - 3 * day).toISOString(), end: new Date(Date.now() + 27 * day).toISOString() };
+    let printed;
+    const sent = await withToolServer((url) => {
+        const { pathname, searchParams } = new URL(url);
+        const [, meter, top] = /\/usage\/meters\/(\w+)(\/top-projects)?$/.exec(pathname) ?? [];
+        const quantity = used[[meter, searchParams.get("variants")].filter(Boolean).join(" ")];
+        const data = !meter ? { attributes: { plan, billing_cycle: cycle, rates } }
+            : top ? quantity.projects.map((each) => ({ attributes: { quantity: each } }))
+            : { attributes: { aggregation: "sum", summary: { quantity: quantity?.total ?? quantity } } };
+        return new Response(JSON.stringify({ data }), { headers: { "Bloom-Bot-Forwarded": "yes" } });
+    }, async () => {
+        printed = await sourceCommands["supabase-org"]([]);
+    });
+    return { lines: printed.split("\n"), sent, cycle };
+}
+
+test("supabase-org prints the plan, the spend cap and each quota's use, the fullest first", async () => {
+    const { lines, sent, cycle } = await runSupabaseOrg([
+        supabaseRate("egress", 250e9, { variant: "cached", display_name: "Cached egress" }),
+        supabaseRate("function_invocations", 2_000_000, { display_name: "Edge Function invocations", unit: { name: "invocations", base_units: 1 } }),
+        supabaseRate("logs_ingested", 20e9, { overage_behaviour: "billed_in_future" }),
+        supabaseRate("compute_hours", null, { included: null, overage_behaviour: "billed" }),
+        supabaseRate("realtime_messages", 5, { effective_to: "2020-01-01T00:00:00Z" }),
+    ], { "egress cached": 25e9, function_invocations: 1_900_000, logs_ingested: 0 });
+    assert.deepEqual(lines, [
+        "plan: Pro",
+        "spend cap: on",
+        `billing cycle: ${cycle.start.slice(0, 10)} to ${cycle.end.slice(0, 10)}, 10% elapsed`,
+        "",
+        "metric | used | quota | percent | past the quota",
+        "Edge Function invocations | 1,900,000 | 2,000,000 invocations | 95.0% | projects are restricted",
+        "Cached egress | 25 | 250 GB | 10.0% | projects are restricted",
+        "logs_ingested | 0 | 20 GB | 0.0% | not billed yet",
+    ]);
+    assert.equal(sent[0].url, "http://tools.test/supabase-org/billing/subscription");
+    // Only the quotas in force are asked about, each since the billing cycle began.
+    assert.equal(sent.length, 4);
+    for (const { url } of sent.slice(1)) assert.equal(new URL(url).searchParams.get("start_at"), cycle.start);
+});
+
+test("supabase-org says the spend cap is off when Supabase bills for the extra use, and that the free plan has none", async () => {
+    const billed = [supabaseRate("egress", 1, { overage_behaviour: "billed" })];
+    assert.equal((await runSupabaseOrg(billed, { egress: 0 })).lines[1], "spend cap: off");
+    const free = { id: "free", name: "Free" };
+    assert.equal((await runSupabaseOrg([supabaseRate("egress", 1)], { egress: 0 }, free)).lines[1], "spend cap: none on the free plan");
+});
+
+test("supabase-org compares a quota that each project has with the project that used the most", async () => {
+    const perProject = [supabaseRate("log_drain_events", null, { included: { quantity: 8e9, scope: "project" } })];
+    const { lines, sent } = await runSupabaseOrg(perProject, { log_drain_events: { total: 11e9, projects: [6e9, 5e9] } });
+    assert.equal(lines.at(-1), "log_drain_events | 6 | 8 GB per project | 75.0% | projects are restricted");
+    assert.equal(new URL(sent.at(-1).url).searchParams.get("page[size]"), "1");
+    assert.match((await runSupabaseOrg(perProject, { log_drain_events: { total: 0, projects: [] } })).lines.at(-1), /\| 0\.0% \|/);
+});
+
+test("supabase-org gives no percent when usage is in GB-hours and the quota in GB, and puts that quota first", async () => {
+    const egress = supabaseRate("egress", 10e9);
+    const { lines } = await runSupabaseOrg([egress, supabaseRate("storage_size", 100e9)], { egress: 9e9, storage_size: 720e9 });
+    assert.match(lines.at(-2), /^storage_size \| 720 \| 100 GB \| \? \(used and quota are in different units\)/);
+    const hours = [supabaseRate("storage_size", 1000e9, { unit: { name: "GB-hours", base_units: 1e9 } })];
+    assert.match((await runSupabaseOrg(hours, { storage_size: 720e9 })).lines.at(-1), /\| 72\.0% \|/);
+});
+
+test("supabase-org says that a quota of nothing is over once anything is used", async () => {
+    const nothing = [supabaseRate("egress", null, { included: null })];
+    const { lines } = await runSupabaseOrg(nothing, { egress: 1e9 });
+    assert.equal(lines[1], "spend cap: on");
+    assert.equal(lines.at(-1), "egress | 1 | 0 GB | over | projects are restricted");
+    assert.match((await runSupabaseOrg(nothing, { egress: 0 })).lines.at(-1), /\| 0\.0% \|/);
+});
+
+test("supabase-org fails when a reply has no quotas or no quantity, and doesn't call it nothing used", async () => {
+    await assert.rejects(runSupabaseOrg([], {}), /gives no quotas/);
+    await assert.rejects(runSupabaseOrg([supabaseRate("egress", 1)], {}), /gives no quantity for egress/);
+    const perProject = [supabaseRate("egress", null, { included: { quantity: 1, scope: "project" } })];
+    await assert.rejects(runSupabaseOrg(perProject, { egress: { total: 1, projects: [undefined] } }), /gives no quantity for egress/);
+});
+
+test("supabase-org fails, naming the missing token, until the tool server holds it", async () => {
+    const error = "SUPABASE_ORG_READ_TOKEN is not among the bot's service tokens yet";
+    await withToolServer(() => new Response(JSON.stringify({ error }), { status: 400 }), async () => {
+        await assert.rejects(sourceCommands["supabase-org"]([]), new RegExp(error));
+    });
+});
+
 test("supabase-logs prints each row's time, function, level, status and message, and what a shutdown used", async () => {
     await withToolServer(supabase(opdsRows), async () => {
         assert.deepEqual((await sourceCommands["supabase-logs"](["--env", "staging"])).split("\n"), [
