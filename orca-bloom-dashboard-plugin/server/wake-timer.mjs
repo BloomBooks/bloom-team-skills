@@ -14,7 +14,7 @@ import path from "node:path";
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import crypto from "node:crypto";
-import { serviceDir, dataFile, log, TRIAL } from "./env.mjs";
+import { serviceDir, dataFile, readJsonFile, writeJsonFile, log, TRIAL } from "./env.mjs";
 import { wakeSchedule, nextWake, wakeTimerSetting } from "./greenhouse-worker-plan.mjs";
 
 const execFileP = promisify(execFile);
@@ -31,18 +31,25 @@ const WAKE_CHECK_MS = 15 * 60_000;
 const WAKE_SETTING_MS = 15 * 60_000;
 // Whether this service can set the wake timer and hold the machine awake at all.
 const ACTIVE = !TRIAL && process.platform === "win32";
-// The signature of the task that the service last found or set in Task Scheduler, null for no task,
-// and when it last read the task back; why the last attempt to set the task failed and when; and
-// "Allow wake timers" ({ ac, dc } from wakeTimerSetting(), null when unknown) and when it was read.
-const wake = { signature: undefined, checkedAt: 0, error: "", failedAt: 0, setting: null, settingAt: 0 };
+// The task that the service last set, kept in this file so that it outlives a restart (see wakeTaskIsCurrent).
+const WAKE_RECORD = "wake-timer.json";
+// That record (null for no task), and when the service last read the task back; why the last attempt
+// to set the task failed and when; and "Allow wake timers" ({ ac, dc } from wakeTimerSetting(), null
+// when unknown) and when it was read.
+const wake = { record: ACTIVE ? readJsonFile(dataFile(WAKE_RECORD), null) : null, checkedAt: 0, error: "", failedAt: 0, setting: null, settingAt: 0 };
 
-/** The signature that wake-timer.ps1 writes into the task's description, for its arguments `args`. */
-export const signatureOf = args => "bloom-wake:" + crypto.createHash("sha256").update(args.join("\n")).digest("hex").slice(0, 16);
-/** Whether the task's XML (`schtasks /query /xml`, null when there is no task) is the one that
- * `signature` describes and is enabled; with a null `signature`, whether there is no task. */
-export function wakeTaskIsCurrent(xml, signature) {
+const hash = text => crypto.createHash("sha256").update(text).digest("hex").slice(0, 16);
+/** A hash of wake-timer.ps1's arguments `args`, which stand for the task that they set. */
+export const signatureOf = args => hash(args.join("\n"));
+/** A hash of the triggers, actions, settings and account of the task's XML: what it runs, when, as
+ * whom, and whether it is enabled. A change to any of them in Task Scheduler changes this. */
+export const contentOf = xml => hash((xml.match(/<(Triggers|Actions|Settings|Principals)\b[\s\S]*?<\/\1>/g) || []).join("\n"));
+/** Whether the task's XML (`schtasks /query /xml`, null when there is no task) is the task that the
+ * arguments with `signature` set, as the service found it right after it set it (`record`, from
+ * the last set: { signature, content }); with a null `signature`, whether there is no task. */
+export function wakeTaskIsCurrent(xml, record, signature) {
   if (!signature) return !xml;
-  return !!xml && xml.includes(signature) && !/<Enabled>\s*false\s*<\/Enabled>/i.test(xml);
+  return !!xml && record?.signature === signature && record.content === contentOf(xml);
 }
 /** The wake task as Task Scheduler holds it, in XML, or null when there is none. */
 const taskXml = () => execFileP("schtasks", ["/query", "/tn", WAKE_TASK, "/xml"], { windowsHide: true, timeout: 20_000 }).then(r => r.stdout, () => null);
@@ -89,14 +96,22 @@ async function sync(settings, force) {
     : ["-Task", WAKE_TASK, "-Remove"];
   const signature = schedule ? signatureOf(args) : null;
   const now = Date.now();
-  if (!force && (now - wake.failedAt < WAKE_RETRY_MS || (signature === wake.signature && now - wake.checkedAt < WAKE_CHECK_MS))) return;
+  if (!force && (now - wake.failedAt < WAKE_RETRY_MS || (signature === (wake.record?.signature ?? null) && now - wake.checkedAt < WAKE_CHECK_MS))) return;
   wake.checkedAt = now;
-  if (wakeTaskIsCurrent(await taskXml(), signature)) { wake.signature = signature; return; }
-  if (signature && signature === wake.signature) log("greenhouse worker: the wake timer in Task Scheduler was deleted, disabled or changed, so it is set again");
+  if (wakeTaskIsCurrent(await taskXml(), wake.record, signature)) return;
+  if (schedule && signature === wake.record?.signature) log("greenhouse worker: the wake timer in Task Scheduler was deleted, disabled or changed, so it is set again");
   try {
-    await execFileP("powershell.exe", powershell("wake-timer.ps1", signature ? [...args, "-Signature", signature] : args), { windowsHide: true, timeout: 60_000 });
+    await execFileP("powershell.exe", powershell("wake-timer.ps1", args), { windowsHide: true, timeout: 60_000 });
+    let record = null;
+    if (schedule) {
+      const xml = await taskXml();
+      if (!xml) throw new Error("Task Scheduler does not have the task after wake-timer.ps1 set it");
+      record = { signature, content: contentOf(xml) };
+    }
+    wake.record = record;
+    writeJsonFile(dataFile(WAKE_RECORD), record);
     log(schedule ? `greenhouse worker: the wake timer is set for ${schedule.start} on days ${schedule.days.join(",")}${schedule.repeatMinutes ? `, and every ${schedule.repeatMinutes} minutes for ${schedule.forMinutes} minutes after` : ""}` : "greenhouse worker: the wake timer is removed");
-    Object.assign(wake, { signature, error: "", failedAt: 0 });
+    Object.assign(wake, { error: "", failedAt: 0 });
   } catch (error) {
     const reason = String(error.stderr || error.message).trim().split("\n")[0];
     if (reason !== wake.error) log(`greenhouse worker: could not ${schedule ? "set" : "remove"} the wake timer: ${reason}`);
