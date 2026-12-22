@@ -594,9 +594,11 @@ The Greenhouse worker, an Orca bot, follows these settings through the service
   `wake-timer.ps1`; no administrator needed). Its weekly trigger, from `wakeSchedule` in
   `greenhouse-worker-plan.mjs`, runs on the worker's days at the start of its hours and then every 2
   hours until 30 minutes before their end, so that a work item that became ready after the start is
-  taken the same night. Windows runs it whether or not the service is running. The service sets the
-  task again only when the schedule changes (it keeps what it last set in `wake-timer.json` in the
-  data folder), and removes it when the setting goes off. The task runs `keep-awake.ps1` with no
+  taken the same night. Windows runs it whether or not the service is running. The task's
+  description ends with a signature of what the service set; the service reads the task back every
+  15 minutes and when the settings change, sets it again when it is missing, disabled or not what
+  the settings ask for, and removes it when the setting goes off. Uninstalling the dashboard removes
+  it too. The task runs `keep-awake.ps1` with no
   console window, which writes "the wake timer ran" to the service log and holds a system and
   display power request for 10 minutes, long enough for the service to read the Greenhouse and
   start a session. After a tick that finds that the machine slept, the service reads the Greenhouse

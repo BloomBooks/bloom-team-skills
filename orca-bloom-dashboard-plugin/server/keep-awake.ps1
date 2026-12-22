@@ -35,5 +35,8 @@ public static class KeepAwake {
 "@
 # The request lasts as long as this process; Windows drops it when the process ends.
 $null = [KeepAwake]::Hold($Reason, $Display.IsPresent)
+# Tells the service that Windows has the request.
+[Console]::Out.WriteLine("held")
+[Console]::Out.Flush()
 if ($Seconds -gt 0) { Start-Sleep -Seconds $Seconds }
 else { while ($null -ne [Console]::In.ReadLine()) {} }

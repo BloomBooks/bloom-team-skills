@@ -5,6 +5,8 @@
 # wake in the service's log and holds the machine awake for -Seconds, so that the service has time
 # to check the Greenhouse and start a session of the worker, which then keeps it awake itself.
 # A task of the developer's own, that runs only while they are signed in, needs no administrator.
+# -Signature ends the task's description, so that the service can tell its own task, as it set it,
+# from one that someone has changed.
 param(
   [Parameter(Mandatory)][string]$Task,
   [switch]$Remove,
@@ -14,7 +16,8 @@ param(
   [int]$ForMinutes,
   [string]$KeepAwake,
   [string]$Log,
-  [int]$Seconds
+  [int]$Seconds,
+  [string]$Signature
 )
 $ErrorActionPreference = "Stop"
 if ($Remove) {
@@ -40,5 +43,5 @@ $action = New-ScheduledTaskAction -Execute "conhost.exe" -Argument $arguments
 # The worker never runs on battery, so neither does the task.
 $settings = New-ScheduledTaskSettingsSet -WakeToRun -ExecutionTimeLimit (New-TimeSpan -Seconds ($Seconds + 300)) -MultipleInstances IgnoreNew
 $principal = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Limited
-$description = "Set by the Bloom dashboard service while 'Wake it when these hours begin' is on in the Greenhouse worker's settings. It wakes the machine when the worker's hours begin, and every two hours while they run. The service removes it when the setting is off."
+$description = "Set by the Bloom dashboard service while 'Wake it when these hours begin' is on in the Greenhouse worker's settings. It wakes the machine when the worker's hours begin, and every two hours while they run. The service removes it when the setting is off. $Signature"
 $null = Register-ScheduledTask -TaskName $Task -TaskPath "\" -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Description $description -Force
