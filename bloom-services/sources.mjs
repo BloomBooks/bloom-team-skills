@@ -92,6 +92,9 @@
 //                                                        lists the paths
 //   supabase-sql [--env prod|staging] <query or @<file>> runs read-only Postgres SQL on the project's
 //                                                        database and prints the rows as JSON
+//   supabase-org                                         the plan and spend cap of the Supabase
+//                                                        organization, and each quota with how much of
+//                                                        it this billing cycle has used, fullest first
 //   contentful <api path>                                a GET on Contentful's Delivery API (published
 //                                                        content) in Bloom Library's space, master
 //   contentful-preview <api path>                        the same on the Preview API: drafts as well
@@ -899,6 +902,10 @@ export const sourceCommands = {
         const body = JSON.stringify({ query: queryText(rest[0]), disable_statement_timeout: false });
         return json(await serviceJson(service, "/database/query/read-only", { method: "POST", body }));
     },
+    async "supabase-org"(args) {
+        if (args.length) throw new Error("usage: supabase-org");
+        return supabaseOrg();
+    },
     async contentful(args) {
         return json(await contentfulPublic("cdn.contentful.com", CONTENTFUL_DELIVERY_KEY, args[0]));
     },
@@ -1041,6 +1048,72 @@ order by timestamp desc limit ${limit}`);
     // Before the rows, because json() cuts the end off a long text.
     if (rows.length >= limit) lines.unshift(`only the ${limit} newest rows ${range}; for older ones, give a larger --limit (at most ${SUPABASE_LOGS_MAX_ROWS}) or an earlier --until`);
     return json(lines.join("\n"));
+}
+
+// The meters that record a level every hour. Supabase adds the hours up, in GB-hours for example.
+const SUPABASE_HOURLY_LEVELS = ["disk_size_provisioned", "disk_iops_provisioned", "disk_throughput_provisioned", "database_size", "storage_size"];
+// What Supabase does when usage passes a quota, by its name for it.
+const SUPABASE_OVERAGES = {
+    billed: "billed",
+    billed_in_future: "not billed yet",
+    fair_use: "that feature is restricted",
+    service_restriction: "projects are restricted",
+};
+
+/** The quantity in one of the usage replies. Without this check, a reply that changed shape would
+ * read as nothing used. */
+function supabaseQuantity(quantity, meter) {
+    if (!Number.isFinite(quantity)) throw new Error(`Supabase's reply gives no quantity for ${meter}`);
+    return quantity;
+}
+
+/** How much of one quota (`rate`, from the subscription) has been used from `start` to `end`. For a
+ * quota that each project has, that is the use of the project that used the most. `share` is the
+ * used part of the quota, or undefined when the two are in different units. */
+async function supabaseQuotaUse(rate, start, end) {
+    const { meter, variant, included } = rate;
+    const window = [`start_at=${start}`, `end_at=${end}`, ...(variant ? [`variants=${variant}`] : [])];
+    const read = async (p, parameters = []) => (await serviceJson("supabase-org", withQueryParameters(`/usage/meters/${meter}${p}`, [...window, ...parameters]))).data;
+    const [{ attributes: { aggregation, summary } }, projects] = await Promise.all([
+        read(""),
+        included.scope === "project" ? read("/top-projects", ["page[size]=1"]) : undefined,
+    ]);
+    const used = supabaseQuantity(projects?.length ? projects[0].attributes.quantity : summary.quantity, meter);
+    if (SUPABASE_HOURLY_LEVELS.includes(meter) && (aggregation === "sum") !== /hour/i.test(rate.unit.name)) return { rate, used };
+    return { rate, used, share: used === 0 ? 0 : used / included.quantity };
+}
+
+/** Describes the Supabase organization's plan and spend cap, and each quota with what this billing
+ * cycle has used of it, the fullest first. */
+async function supabaseOrg() {
+    const now = new Date();
+    const { plan, billing_cycle: cycle, rates } = (await serviceJson("supabase-org", "/billing/subscription")).data.attributes;
+    // Supabase gives a quota of nothing as no `included`. It matters where any use at all is restricted.
+    const restricts = (rate) => ["service_restriction", "fair_use"].includes(rate.overage_behaviour);
+    const quotas = rates
+        .filter((rate) => (rate.included || restricts(rate)) && (!rate.effective_to || new Date(rate.effective_to) > now))
+        .map((rate) => ({ ...rate, included: rate.included ?? { quantity: 0, scope: "organization" } }));
+    if (quotas.length === 0) throw new Error("Supabase's reply gives no quotas for the organization");
+    const uses = await Promise.all(quotas.map((rate) => supabaseQuotaUse(rate, cycle.start, now.toISOString())));
+    // One that can't be compared comes first, so that it isn't taken for one with room to spare.
+    uses.sort((a, b) => (b.share ?? Infinity) - (a.share ?? Infinity));
+    // The subscription has no field for the spend cap. With the cap on, passing a quota restricts
+    // the projects; with it off, Supabase bills for the extra use.
+    const capped = quotas.some((rate) => rate.overage_behaviour === "service_restriction");
+    const elapsed = (now - new Date(cycle.start)) / (new Date(cycle.end) - new Date(cycle.start));
+    const lines = uses.map(({ rate: { display_name: name, unit, included, overage_behaviour: overage }, used, share }) => {
+        const amount = (quantity) => (quantity / unit.base_units).toLocaleString("en-US", { maximumFractionDigits: 3 });
+        const percent = share === undefined ? "? (used and quota are in different units)" : share === Infinity ? "over" : `${(share * 100).toFixed(1)}%`;
+        return [name, amount(used), `${amount(included.quantity)} ${unit.name}${included.scope === "project" ? " per project" : ""}`, percent, SUPABASE_OVERAGES[overage] ?? overage].join(" | ");
+    });
+    return json([
+        `plan: ${plan.name}`,
+        `spend cap: ${plan.id === "free" ? "none on the free plan" : capped ? "on" : "off"}`,
+        `billing cycle: ${cycle.start.slice(0, 10)} to ${cycle.end.slice(0, 10)}, ${(elapsed * 100).toFixed(0)}% elapsed`,
+        "",
+        "metric | used | quota | percent | past the quota",
+        ...lines,
+    ].join("\n"));
 }
 
 /** A GET on one of Contentful's read-only APIs (Delivery or Preview) in Bloom Library's space and

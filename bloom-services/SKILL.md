@@ -84,7 +84,8 @@ Supabase, it doesn't check what you ask for, so the rules below are yours to kee
 ## Supabase
 
 Three commands read Bloom's Supabase projects, production unless `--env staging` comes first:
-`supabase-logs` for the logs, `supabase-sql` for the database, and `supabase` for the rest.
+`supabase-logs` for the logs, `supabase-sql` for the database, and `supabase` for the rest. A
+fourth, `supabase-org`, reads the plan and the quotas of the organization that holds them.
 
 ```
 supabase /functions
@@ -110,6 +111,24 @@ with its schema (`public.books`), and give a `limit`: on production, the query r
 database. It runs as a user that reads every table, past row-level security, and can't write. So it
 can show users' personal data and sign-in sessions: select only the columns that you need, and don't
 copy such data to a card or a PR.
+
+### The quotas
+
+`supabase-org` takes no arguments. It prints the organization's plan, its spend cap and how much of
+the billing cycle has gone by, then one line for each quota, the fullest first:
+`metric | used | quota | percent | past the quota`. The last column says what Supabase does when that
+quota runs out. `projects are restricted` is the one that takes Bloom's services down: once the
+organization's grace period is over, the projects answer HTTP 402.
+
+- The quotas cover every project in the organization together. Where a quota is `per project`, the
+  line shows the project that used the most.
+- A `?` in place of the percent means that Supabase gave the usage and the quota in different units
+  (GB-hours and GB), so check that one on the organization's Usage page.
+- Supabase's API doesn't state the spend cap. The command works it out from what happens past the
+  quotas: with the cap on, the projects are restricted; with it off, the extra use is billed.
+- It reads Supabase's v2 Management API, which Supabase calls alpha. HTTP 403 with
+  "This endpoint is not available yet" means that Supabase hasn't opened it to Bloom's
+  organization; until it does, read the quotas on the organization's Usage page in the dashboard.
 
 ### The logs
 
