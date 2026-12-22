@@ -588,6 +588,26 @@ The Greenhouse worker, an Orca bot, follows these settings through the service
   effort whatever the machine's own Claude Code settings say. Orca keeps it after
   the run, so each start removes the ones whose runs have ended. The service log says why it did not
   start a session, each time the reason changes.
+- **Waking the machine, and keeping it awake.** While "Wake it when these hours begin" is on and
+  the worker has a share of the week, the service keeps a task of the developer's in Task Scheduler,
+  "Bloom Greenhouse worker wake", with "Wake the computer to run this task" (`wake-timer.mjs`,
+  `wake-timer.ps1`; no administrator needed). Its weekly trigger, from `wakeSchedule` in
+  `greenhouse-worker-plan.mjs`, runs on the worker's days at the start of its hours and then every 2
+  hours until 30 minutes before their end, so that a work item that became ready after the start is
+  taken the same night. Windows runs it whether or not the service is running. The service sets the
+  task again only when the schedule changes (it keeps what it last set in `wake-timer.json` in the
+  data folder), and removes it when the setting goes off. The task runs `keep-awake.ps1` with no
+  console window, which writes "the wake timer ran" to the service log and holds a system and
+  display power request for 10 minutes, long enough for the service to read the Greenhouse and
+  start a session. After a tick that finds that the machine slept, the service reads the Greenhouse
+  at once, and for the next 15 minutes tries again at each tick a read that failed (the network may
+  not be back yet). While a session of the worker holds a work item, or one that the service started
+  has not claimed one yet, the service holds a system power request through `keep-awake.ps1`
+  ("Bloom Greenhouse worker: a session is at work" in `powercfg /requests`), whatever the wake
+  setting, so that the machine does not sleep in the middle of a work item. Windows wakes the
+  machine only when "Allow wake timers" is Enable for AC power in the power plan; the service reads
+  it with `powercfg /q`, and the window says so under the setting when it is not. The window shows
+  the next wake (`nextWake`).
 - **The shutdown.** With "Shut the machine down" chosen and a share of the week above 0%, the service runs
   Windows' `shutdown /s /t 300` when the worker's hours end, or when a session of the bot ends a
   turn inside those hours and, a minute later, no session is at work and `startDecision` says that

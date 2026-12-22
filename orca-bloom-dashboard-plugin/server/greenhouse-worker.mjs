@@ -19,7 +19,8 @@ import { dataFile, readJsonFile, writeJsonFile, log, TRIAL } from "./env.mjs";
 import { withoutOrcaSession, orcaFailure } from "./orca-call.mjs";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { cleanSettings, withValues, plan, shutDownReason, hoursBegan, restBegan, restWindow, restNow, supervisorOf, workerShareBeside, workerGate, mayWorkBeforeUsage, workToTake, startDecision, startsInFlight, slept, workerWeekLeft, workerChatIds, START_PROMPT } from "./greenhouse-worker-plan.mjs";
+import { cleanSettings, withValues, plan, shutDownReason, hoursBegan, restBegan, restWindow, restNow, supervisorOf, workerShareBeside, workerGate, mayWorkBeforeUsage, workToTake, startDecision, startsInFlight, slept, workerWeekLeft, workerChatIds, keepAwakeReason, START_PROMPT } from "./greenhouse-worker-plan.mjs";
+import { syncWakeTimer, holdAwake, wakeState } from "./wake-timer.mjs";
 
 const settingsFile = () => dataFile("greenhouse-worker.json");
 const historyFile = () => dataFile("greenhouse-history.jsonl");
@@ -51,8 +52,8 @@ export async function greenhouseUrl() {
 // Supervisor's share of the week when it runs on this machine's plan (`supervisor`, from
 // supervisorOf()). The Greenhouse answers this from a few rows (its GET /api/workers/<login>/<machine>).
 // Every read of the Greenhouse counts against its database's daily limit, so a read within a minute
-// of the last one is not made. `ok` is false while the latest read failed.
-const board = { at: 0, plan: null, offer: null, holding: [], ready: [], supervisor: null, ok: false };
+// of the last one is not made. `ok` is false while the latest read failed, and `error` says why.
+const board = { at: 0, plan: null, offer: null, holding: [], ready: [], supervisor: null, ok: false, error: "" };
 const BOARD_MS = 60_000;
 // While the worker on this machine is on, the service reads the Greenhouse this often, so that it
 // learns of work that became ready and of what the developer set from another machine. A machine
@@ -74,10 +75,12 @@ async function readBoard() {
     const response = await fetch(`${url}/api/workers/${encodeURIComponent(login)}/${encodeURIComponent(os.hostname())}${week}`, { signal: AbortSignal.timeout(30_000) });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const answer = await response.json();
-    Object.assign(board, { plan: answer.plan ?? null, offer: answer.offer ?? null, holding: answer.holding ?? [], ready: answer.ready ?? [], supervisor: supervisorOf(answer), at: Date.now(), ok: true });
+    Object.assign(board, { plan: answer.plan ?? null, offer: answer.offer ?? null, holding: answer.holding ?? [], ready: answer.ready ?? [], supervisor: supervisorOf(answer), at: Date.now(), ok: true, error: "" });
   } catch (error) {
     board.ok = false;
-    log(`greenhouse: could not read the Greenhouse: ${error.message}`);
+    // A read that fails after a wake is tried again each minute, so the log says each new reason once.
+    if (error.message !== board.error) log(`greenhouse: could not read the Greenhouse: ${error.message}`);
+    board.error = error.message;
   }
 }
 /** The offer of this machine's plan on the Greenhouse, as last read, when it is for the week that
@@ -158,7 +161,7 @@ export function saveSettings(input) {
   writeJsonFile(settingsFile(), settings);
   clearTimeout(settleTimer);
   // A worker that was Off has read nothing for a while, so the Greenhouse is read before the start.
-  settleTimer = setTimeout(async () => { board.at = 0; await readBoard(); startIfMayWork("its settings changed"); }, SETTLE_MS);
+  settleTimer = setTimeout(async () => { syncWakeTimer(savedSettings(), { force: true }); board.at = 0; await readBoard(); startIfMayWork("its settings changed"); }, SETTLE_MS);
   return settings;
 }
 
@@ -229,9 +232,14 @@ let lastCheck = Date.now();
 let lastWorkerAt = 0;
 let workerStoppedAt = 0;
 let ticking = false;
+// When a tick last found that the machine had slept, and for how long after that a failed read of
+// the Greenhouse is tried again at each tick.
+let wokeAtTick = 0;
+const WAKE_RETRY_READ_MS = 15 * 60_000;
 /** Runs once a minute: starts a session of the worker when startDecision() says so (its hours or the
- * use of the rest of the week may just have begun), and shuts the machine down when its hours have
- * just ended, or when a session of the worker stopped and the worker is done. */
+ * use of the rest of the week may just have begun), keeps the machine awake while a session is at
+ * work or starting, moves the wake timer to the next wake, and shuts the machine down when its hours
+ * have just ended, or when a session of the worker stopped and the worker is done. */
 async function everyMinute() {
   if (ticking) return;
   ticking = true;
@@ -239,11 +247,18 @@ async function everyMinute() {
     const now = new Date();
     const since = lastCheck;
     lastCheck = now.getTime();
-    if (slept(now, since)) noteWake(since);
+    const woke = slept(now, since);
+    if (woke) noteWake(since);
     const settings = savedSettings();
+    // After a sleep the Greenhouse is read now rather than at the next quarter-hour, and a read that
+    // fails then (the network may not be back yet) is tried again at each tick for WAKE_RETRY_READ_MS.
+    if (woke) wokeAtTick = now.getTime();
+    if (settings && workerOn() && (woke || (!board.ok && now.getTime() - wokeAtTick < WAKE_RETRY_READ_MS))) await readBoard();
     if (settings && hoursBegan(settings, { now, since })) await startIfMayWork("its hours began");
     else if (settings && restBegan(settings, restWindow(ownSettings(), weekResetsAt()), { now, since })) await startIfMayWork("the time came to use the rest of the week");
     else if (settings) await startIfMayWork("a session may start");
+    keepAwakeNow(now);
+    await syncWakeTimer(settings);
     await checkShutDown("tick", since);
     if (workerStoppedAt) await checkShutDown("workerStopped", since);
   } catch (error) {
@@ -287,6 +302,14 @@ async function checkShutDown(event, since) {
     shutDownStarted = false;
     log("greenhouse worker: shutdown failed: " + error.message);
   });
+}
+
+// ---- keeping the machine awake ---------------------------------------------------------------
+/** Holds the machine awake while keepAwakeReason() gives a reason (wake-timer.mjs): a session that
+ * the machine's sleep stopped in the middle of a work item would hold the work item until it resumed. */
+function keepAwakeNow(now) {
+  const flight = startsInFlight({ starts, claims: claimTimes(), now, boardAt: board.at });
+  holdAwake(keepAwakeReason({ atWork: claimingSessions(now.getTime() - AT_WORK_MS).length, starting: flight.unclaimed }));
 }
 
 // ---- starting the worker, and whether it may work ------------------------------------------
@@ -539,7 +562,8 @@ const workerOn = () => {
 };
 
 /** Drops old history once a day, reads the Greenhouse while the worker on this machine is on, and
- * checks once a minute whether to start the worker or shut the machine down. A machine whose worker
+ * checks once a minute whether to start the worker, keep the machine awake, set the wake timer or
+ * shut the machine down. A machine whose worker
  * is Off asks the Greenhouse nothing on its own: it learns that the developer turned on the use of
  * the rest of the week from another machine when My Worker is next opened here. */
 export function startRecording() {
@@ -553,6 +577,7 @@ export function startRecording() {
     updateTeamSkills();
   };
   readIfWorking();
+  syncWakeTimer(savedSettings());
   setInterval(readIfWorking, BOARD_EVERY_MS).unref();
   setInterval(prune, 86_400_000).unref();
   setInterval(everyMinute, 60_000).unref();
@@ -590,6 +615,7 @@ export async function workerState({ read = true } = {}) {
     // { share } when the Greenhouse Supervisor runs on this machine's plan, or null.
     supervisor: board.supervisor,
     restFrom: restWindow(ownSettings(), last.usage?.weekResetsAt)?.from.toISOString() ?? null,
+    wake: wakeState(settings),
   };
 }
 

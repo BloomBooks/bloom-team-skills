@@ -125,6 +125,73 @@ export function workerSpans(settings, from, to) {
   return spans;
 }
 
+// While the worker's hours run, the wake timer also wakes the machine this long after their start,
+// and every this long after that, so that a work item that became ready after the start is taken the
+// same night. A machine with a session of the worker at work is kept awake, so these wakes find it
+// awake then and cost nothing.
+export const RECHECK_WAKE_MS = 2 * 60 * 60_000;
+// No re-check wake comes this close to the end of the worker's hours, which leaves too little time
+// for a work item.
+export const LAST_RECHECK_BEFORE_END_MS = 30 * 60_000;
+
+const minutesOf = hhmm => hhmm.split(":").map(Number).reduce((h, m) => h * 60 + m);
+
+/**
+ * The wake timer's schedule, as Task Scheduler takes it, or null when there should be no timer:
+ * the developer did not choose to wake the machine, the worker has no share of the week, or it has
+ * no days. { days, start, repeatMinutes, forMinutes }: on each of `days` (Date.getDay() numbers) at
+ * `start` (HH:MM), and then every `repeatMinutes` for `forMinutes` after it, which stops
+ * LAST_RECHECK_BEFORE_END_MS before the end of the worker's hours. Both are 0 when the hours are too
+ * short for a re-check. Hours that run past midnight start on their own day.
+ */
+export function wakeSchedule(settings) {
+  const h = settings.workerHours;
+  if (!settings.wakeForWorkerHours || shareOf(settings) <= 0 || !h.days.length) return null;
+  const length = (minutesOf(h.end) - minutesOf(h.start) + 1440) % 1440;
+  const forMinutes = length - LAST_RECHECK_BEFORE_END_MS / 60_000;
+  const repeatMinutes = RECHECK_WAKE_MS / 60_000;
+  return forMinutes >= repeatMinutes ? { days: h.days, start: h.start, repeatMinutes, forMinutes } : { days: h.days, start: h.start, repeatMinutes: 0, forMinutes: 0 };
+}
+
+/**
+ * When wakeSchedule() next wakes the machine after `now`, for the page, or null when it never does:
+ * the start of the worker's next span, or, while one is under way, its next re-check, at its start
+ * plus a whole number of RECHECK_WAKE_MS, no later than LAST_RECHECK_BEFORE_END_MS before its end.
+ */
+export function nextWake(settings, now) {
+  if (!wakeSchedule(settings)) return null;
+  const t = now.getTime();
+  for (const span of workerSpans(settings, now, new Date(t + 8 * 86_400_000))) {
+    const start = span.start.getTime();
+    if (start > t) return span.start;
+    const next = start + Math.floor((t - start) / RECHECK_WAKE_MS + 1) * RECHECK_WAKE_MS;
+    if (next <= span.end.getTime() - LAST_RECHECK_BEFORE_END_MS) return new Date(next);
+  }
+  return null;
+}
+
+/**
+ * What "Allow wake timers" in the power plan says, from the output of `powercfg /q SCHEME_CURRENT
+ * SUB_SLEEP RTCWAKE`: { ac, dc }, each "on", "off" or "important" (Important Wake Timers Only, which
+ * does not wake the machine for a task of the developer's), or null when the output says neither.
+ * powercfg's labels are in the language of Windows, so this reads the two indexes that end the output.
+ */
+export function wakeTimerSetting(output) {
+  const indexes = [...String(output ?? "").matchAll(/:\s*0x([0-9a-f]{8})\s*$/gim)].map(m => parseInt(m[1], 16));
+  if (indexes.length < 2) return null;
+  const name = i => (i === 1 ? "on" : i === 2 ? "important" : "off");
+  const [ac, dc] = indexes.slice(-2);
+  return { ac: name(ac), dc: name(dc) };
+}
+
+/** Why the service should keep the machine from sleeping, or null: a session of the worker holds a
+ * work item (`atWork`), or one that the service started has not claimed one yet (`starting`). */
+export function keepAwakeReason({ atWork, starting }) {
+  if (atWork > 0) return `${atWork} session${atWork === 1 ? " is" : "s are"} at work`;
+  if (starting > 0) return "a session of the worker is starting";
+  return null;
+}
+
 // How soon after the worker's hours end the machine may still be shut down for them. A machine that
 // slept through the end and wakes later is being woken by a person.
 export const HOURS_ENDED_GRACE_MS = 5 * 60_000;
