@@ -59,10 +59,9 @@ test builds its own collection unless the fixture is too expensive to build at r
 a collection of 200 books. So prefer a card whose setup a test can perform, and do not build
 anything that assumes dev.bloomlibrary.org is permanent.
 
-- **Upload through Bloom itself** (Publish → Web), not by putting files on S3. Only the Bloom
-upload writes the database record that the site and the download need. Bloom uploads to the
-sandbox when `libraryPublish/useSandbox` is true, and the button then reads
-`UPLOAD BOOK (TO DEV.BLOOMLIBRARY.ORG)`.
+- **Upload with Bloom's command line** (`Bloom.exe upload … -d dev`), as the `upload-bloom-book`
+skill says, not by putting files on S3. Only an upload through Bloom writes the database record
+that the site and the download need.
 - **Name the book for the test**: `TC147 Text Languages Test Book`. The test id goes first, so
 the book is findable from the card and the card is findable from the book.
 - **Put the tie in the summary too**, and warn people off: "TEST BOOK. Do not translate or
