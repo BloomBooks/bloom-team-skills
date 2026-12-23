@@ -119,3 +119,13 @@ Note: When resolving a git merge conflict in this file, keep both sides' entries
   `patch-report-chip.mjs` takes only `ready` or `merged`. I edited the marked span by hand.
 - **Idea:** Accept `draft` too, writing `data-pr-state="draft"` and "Draft PR".
 - **Context:** BL-16822, answering John Thomson's review of PR 8530.
+
+## 2026-12-22 — Taking the first emulator that adb lists installs over another agent's build
+
+- **Cut:** Two workers each ran an Android emulator on one machine. A script that took the first
+  line of `adb devices` installed one worker's APK over the other's build in the middle of its
+  test run. Nothing failed at that moment; the other worker's results were just for the wrong app.
+- **Idea:** Say in the team's agent rules that every `adb` and Maestro call names its device
+  (`adb -s <serial>`, `maestro --device <serial>`), after a check that
+  `adb -s <serial> emu avd name` prints the agent's own AVD.
+- **Context:** BL-17544, the desktop and iOS workers side by side.
