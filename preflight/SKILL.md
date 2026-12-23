@@ -544,7 +544,9 @@ test / build** commands from `package.json` `scripts`; a .NET solution (`*.sln` 
 `*.csproj`) → `dotnet build` / `dotnet test`; likewise any other stack in the repo. Record a
 **non-watch** test command per stack (prefer a `test:ci`/`run` variant; NEVER launch a
 watch-mode runner — it hangs). Fallbacks: typecheck → `<pm> exec tsc --noEmit`; lint → the
-`lint` script. Detecting a stack here does **not** commit you to running its suite — whether
+`lint` script. When a package that the diff touches has a `typecheck` script, that script is
+its typecheck, and running `tsc` alone does not count: the script may run further checks, as
+BloomDesktop's `src/BloomE2E` does. Detecting a stack here does **not** commit you to running its suite — whether
 each one runs is decided from the final diff in Phase 4 step 4.
 - Look for a **private board skill** the user has (a skill whose job is their personal
 work/review board). If found, invoke it to mark this worktree as actively being worked on, and
