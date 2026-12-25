@@ -13,7 +13,10 @@ body{margin:0;background:var(--background,#fff);font-family:var(--font-sans,syst
   --button:light-dark(#f7fcfc,#21474f);--button-line:light-dark(#a5cbd1,#40707a);
   --button-hover:light-dark(#cbe5e9,#2f606a);--button-hover-line:light-dark(#4f929d,#7fb9c3);
   --picked:light-dark(#1f6f7c,#8fd0da);--picked-ink:light-dark(#ffffff,#0d2a2f)}
-.question{background:var(--box);color:var(--ink);border-radius:var(--radius,10px);padding:16px 20px;overflow-wrap:anywhere}
+.question{background:var(--box);color:var(--ink);border:1px solid transparent;border-radius:var(--radius,10px);padding:16px 20px;overflow-wrap:anywhere}
+/* An answered question steps back: only its outline stays. */
+.answered{background:none;border-color:var(--button-line);color:var(--foreground,#171717)}
+.answered .wrote{background:none;padding-left:0}
 p{margin:0}
 a{color:inherit;text-underline-offset:2px}
 code{font-family:var(--font-mono,monospace);font-size:.92em}

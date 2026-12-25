@@ -35,7 +35,7 @@ export function questionBox(mini, state) {
   // copies it again, for a paste when the watcher did not deliver it.
   const link = state.send === "sent" ? '<button type="button" class="link" data-act="copy">Copy answer</button>'
     : locked ? "" : state.asked ? "<span>Asked</span>" : '<button type="button" class="link" data-act="more">Tell me more</button>';
-  return `<div class="question" role="group" aria-labelledby="ask"><div id="ask">${markdownWith()(mini.question)}</div><div class="answer">${buttons}${field}` +
+  return `<div class="question${state.send === "sent" ? " answered" : ""}" role="group" aria-labelledby="ask"><div id="ask">${markdownWith()(mini.question)}</div><div class="answer">${buttons}${field}` +
     `<div class="foot" role="status">${state.line ? `<span>${escapeHtml(state.line)}</span>` : ""}${link}</div></div></div>`;
 }
 
