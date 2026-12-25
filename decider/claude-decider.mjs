@@ -1,6 +1,7 @@
 // Shows one decider to the developer and gets the answers back to the session that asked.
 //
 // Usage: node claude-decider.mjs --name <form-name> <form.json> [--topic "<few words>"] [--no-open] [--timeout-min N] [--browser]
+//    or: node claude-decider.mjs --mini     (mini-deciders on stdin; in an Orca chat on Windows only)
 //
 // In an Orca chat (ORCA_CHAT_SCRATCH_DIR and ORCA_AGENT_SESSION_ID are set, and --browser was not
 // given), the page is shown inline in the chat. Such a page can make no network request, so its Send
@@ -10,10 +11,15 @@
 // and exits at once. The watcher sends the answers into the chat as a message, which wakes it.
 // Without a watcher, the developer pastes the answers into the chat.
 //
+// --mini shows mini-deciders (MINI_SHAPE in decider-format.mjs), each as a page of its own with
+// a button for each answer and a field to type in. It works as for a form in a chat, except that a
+// click sends the answer, and that one watcher (mini-watcher.mjs) serves every mini-decider that is
+// pending. No watcher can run outside Windows, so there it refuses and says how to ask instead.
+//
 //   node claude-decider.mjs --settled <id>
 //
-// tells the watcher of the form <id> that the session has the answers some other way (typed or
-// pasted in the chat), or replaced the form with a newer one, so that it stops (see watcher.mjs).
+// tells the watcher of the form or mini-decider <id> that the session has the answers some other
+// way (typed or pasted in the chat), or replaced the form with a newer one, so that it stops (see watcher.mjs).
 // When no watcher was listening, it says from the watcher's log how the watcher stopped, and that
 // answers sent from the page since then reached nobody, so that the developer copies them again
 // with the form's Copy answers button and pastes them into the chat.
@@ -44,14 +50,16 @@ import * as forms from "./build-form.mjs";
 import { describeWatcherLog, processRunning, serviceAddress, serviceHeaders, watcherFiles, endServiceRecord, recordGone, TICK_MS } from "./watcher.mjs";
 import { FORM_ID } from "./decider-format.mjs";
 import { escapeHtml } from "./decider-view.mjs";
+import { miniStore } from "./mini-watcher.mjs";
+import { withoutOrcaSession } from "../orca-bloom-dashboard-plugin/server/orca-call.mjs";
 import { isMain } from "../is-main.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-export const USAGE = 'usage: node claude-decider.mjs --name <form-name> <form.json> [--topic "<few words>"] [--no-open] [--timeout-min N] [--browser]\n   or: node claude-decider.mjs --settled <id>';
+export const USAGE = 'usage: node claude-decider.mjs --name <form-name> <form.json> [--topic "<few words>"] [--no-open] [--timeout-min N] [--browser]\n   or: node claude-decider.mjs --mini     (questions on stdin)\n   or: node claude-decider.mjs --settled <id>';
 
 /**
  * The command line's options, or the reason it is wrong. The topic is checked later, once the
- * branch is known. With --settled, only { settled: <id> }.
+ * branch is known. With --settled, only { settled: <id> }; with --mini, only { mini: true }.
  */
 export function parseArgs(argv) {
   const at = argv.indexOf("--settled");
@@ -60,6 +68,7 @@ export function parseArgs(argv) {
     if (argv.length !== 2 || at !== 0) return "--settled takes the form's id and nothing else";
     return id && FORM_ID.test(id) ? { settled: id } : "--settled takes the form's id: lowercase letters, digits and hyphens";
   }
+  if (argv.includes("--mini")) return argv.length === 1 ? { mini: true } : "--mini takes no other argument: the questions come on stdin";
   const o = { formPath: null, name: null, topic: null, noOpen: false, timeoutMin: 115, browser: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -85,8 +94,8 @@ export const inChat = (env, browser) => !browser && !!env.ORCA_CHAT_SCRATCH_DIR 
 /** The page's file name in the chat's scratch folder: letters, digits, ".", "_" and "-" only. */
 export const pageFileName = (name, id) => `decider-${name}-${id}.html`.replace(/[^A-Za-z0-9._-]/g, "-");
 
-/** The title of the page in the chat: "Decisions: <topic>", at most 120 characters, with no `"`, `{`, `}` or backslash. */
-export const visualTitle = topic => ("Decisions: " + topic).replace(/["{}\\]/g, "").replace(/\s+/g, " ").trim().slice(0, 120);
+/** The title of the page in the chat: `before` and the topic, at most 120 characters, with no `"`, `{`, `}` or backslash. */
+export const visualTitle = (topic, before = "Decisions: ") => (before + topic).replace(/["{}\\]/g, "").replace(/\s+/g, " ").trim().slice(0, 120);
 
 /**
  * Shows the decider in the chat: writes the page into `scratchDir`, starts the watcher when it can
@@ -119,6 +128,33 @@ export function showInChat({ form, name, topic, scratchDir, platform = process.p
   return { code: 0, out };
 }
 
+/** A mini-decider as plain words, for the dashboard and the page's title. */
+const plainQuestion = markdown => markdown.replace(/\[([^\]]+)\]\([^)\s]+\)/g, "$1").replace(/`|\*\*/g, "");
+
+/**
+ * Shows the mini-deciders in `lines` in the chat of `env`: writes a page for each into the chat's
+ * scratch folder, puts each in `store` as pending, and starts the watcher. Returns what to print and
+ * the exit code. A refusal is { code: 2, err }, which outside an Orca chat, and on a system where no
+ * watcher can run, says how to ask instead.
+ */
+export function showMini({ lines, env, cwd, startWatcher, platform = process.platform, store = miniStore(), now = Date.now() }) {
+  if (platform !== "win32" || !inChat(env, false)) return { code: 2, err: "mini-deciders show only in an Orca chat on Windows, and this is not one. Ask with AskUserQuestion, or without that tool in your reply, and wait for the answer. A question that needs background can be a full decider, which works here too." };
+  let questions;
+  try { questions = forms.prepareMini(lines); }
+  catch (e) { return { code: 2, err: e.message }; }
+  const { ORCA_USER_DATA_PATH, ORCA_CLI_COMMAND } = withoutOrcaSession(env);
+  const out = [`Put ${questions.length === 1 ? "this line" : "each of these lines"} in your reply, on a line of its own:`];
+  for (const mini of questions) {
+    const file = `${mini.id}.html`, topic = plainQuestion(mini.question);
+    fs.writeFileSync(path.join(env.ORCA_CHAT_SCRATCH_DIR, file), forms.buildMiniPage(mini));
+    store.add({ id: mini.id, name: "mini-decider", topic, cwd, orcaSession: env.ORCA_AGENT_SESSION_ID, orcaEnv: { ORCA_USER_DATA_PATH, ORCA_CLI_COMMAND }, createdAt: now });
+    out.push(`::orca-visual{file="${file}" title="${visualTitle(topic, "")}"}`);
+  }
+  startWatcher();
+  out.push(`End your turn after your reply. Each answer will arrive in this chat as a message of its own that starts '[[bloom-decider <id>]]' (${questions.map(q => q.id).join(", ")}). If the developer answers in words instead, or a question no longer matters, run \`node "${path.join(HERE, "claude-decider.mjs")}" --settled <id>\`.`);
+  return { code: 0, out };
+}
+
 /**
  * Tells the watcher of the form `id` that the session settled the form: writes the form's settled
  * file and waits for a watcher to take it away, which a watcher does at its next tick. A file that
@@ -126,7 +162,8 @@ export function showInChat({ form, name, topic, scratchDir, platform = process.p
  * not an error, but then the watcher's log says why, and what to do about the answers
  * (describeWatcherLog). A watcher that is gone may have left the dashboard service's record of
  * the form behind (watcherFiles, `service`), which keeps the card's row at "Needs your decision";
- * then this asks the service to end that record. Returns what to print.
+ * then this asks the service to end that record. A mini-decider that no watcher took is no
+ * longer pending in `store` either. Returns what to print.
  */
 export async function settle(id, { tmp = os.tmpdir(), pause = ms => new Promise(r => setTimeout(r, ms)), waitMs = TICK_MS * 1.5, isRunning = processRunning, now = Date.now, service = null, fetch = globalThis.fetch } = {}) {
   const { settled, log, service: serviceFile } = watcherFiles(id, tmp);
@@ -137,6 +174,7 @@ export async function settle(id, { tmp = os.tmpdir(), pause = ms => new Promise(
     if (!fs.existsSync(settled)) return `DECIDER_SETTLED ${id}: its watcher stopped listening`;
   }
   fs.rmSync(settled, { force: true });
+  miniStore(tmp).take(id);
   const { how, then, sending } = describeWatcherLog(fs.existsSync(log) ? fs.readFileSync(log, "utf8") : null, { isRunning, now });
   // A watcher that is still sending ends its own record once Orca answers.
   const record = sending ? "" : await endLeftRecord(serviceFile, { service, fetch, pause });
@@ -161,9 +199,9 @@ async function endLeftRecord(serviceFile, { service, fetch, pause }) {
     : `The dashboard service no longer had the record (${sid}) that its watcher left.`;
 }
 
-/** Starts watcher.mjs detached from this process and from the session's command, with its environment. */
-function startWatcher(args) {
-  spawn(process.execPath, [path.join(HERE, "watcher.mjs"), ...args], {
+/** Starts `script`, a watcher of this folder, detached from this process and from the session's command, with its environment. */
+function startDetached(script, args = []) {
+  spawn(process.execPath, [path.join(HERE, script), ...args], {
     detached: true, stdio: "ignore", windowsHide: true, cwd: process.cwd(), env: process.env,
   }).unref();
 }
@@ -338,6 +376,12 @@ if (isMain(import.meta.url)) {
   const o = parseArgs(process.argv.slice(2));
   if (typeof o === "string") { console.error(o + "\n" + USAGE); process.exit(2); }
   if (o.settled) { console.log(await settle(o.settled)); process.exit(0); }
+  if (o.mini) {
+    const r = showMini({ lines: fs.readFileSync(0, "utf8").replace(/^\uFEFF/, ""), env: process.env, cwd: process.cwd(), startWatcher: () => startDetached("mini-watcher.mjs") });
+    if (r.err) console.error(r.err);
+    else console.log(r.out.join("\n"));
+    process.exit(r.code);
+  }
   let topic = o.topic;
   if (!topic) {
     try {
@@ -356,7 +400,7 @@ if (isMain(import.meta.url)) {
   catch (e) { console.error(e.message); process.exit(2); }
 
   if (inChat(process.env, o.browser)) {
-    const r = showInChat({ form, name: o.name, topic, scratchDir: process.env.ORCA_CHAT_SCRATCH_DIR, startWatcher });
+    const r = showInChat({ form, name: o.name, topic, scratchDir: process.env.ORCA_CHAT_SCRATCH_DIR, startWatcher: args => startDetached("watcher.mjs", args) });
     if (r.err) console.error(r.err);
     else console.log(r.out.join("\n"));
     process.exit(r.code);

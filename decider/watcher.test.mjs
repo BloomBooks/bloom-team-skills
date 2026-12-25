@@ -3,6 +3,7 @@
 //
 // The last test runs clipboard.ps1 against the real clipboard of this machine for a few seconds,
 // and puts back the text that was on it. It runs only on Windows with DECIDER_CLIPBOARD_TRIAL=1.
+// Run through private-clipboard.ps1, it has a clipboard of its own and leaves the developer's alone.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
@@ -447,7 +448,7 @@ test("clipboard.ps1 on the real clipboard: reports only its own form's answers, 
   const setPicture = (w = 37, h = 23) => ps(`Add-Type -AssemblyName System.Drawing; $b = New-Object System.Drawing.Bitmap ${w}, ${h}; $b.SetPixel(5, 7, [System.Drawing.Color]::FromArgb(255, 0, 0)); $c::SetImage($b)`);
   const picture = () => ps("if ($c::ContainsImage()) { $i = $c::GetImage(); $p = $i.GetPixel(5, 7); '' + $i.Width + 'x' + $i.Height + ' ' + $p.R + ',' + $p.G + ',' + $p.B }").trim();
   // A list of files (two that exist), and the list that the clipboard holds.
-  const fileList = [path.resolve("D:/bts-decider/decider/clipboard.ps1"), path.resolve("D:/bts-decider/decider/watcher.mjs")];
+  const fileList = ["clipboard.ps1", "watcher.mjs"].map(f => path.join(import.meta.dirname, f));
   const setFiles = () => ps("$s = New-Object System.Collections.Specialized.StringCollection; " + fileList.map(f => `[void]$s.Add('${f}'); `).join("") + "$c::SetFileDropList($s)");
   const files = () => ps("if ($c::ContainsFileDropList()) { $c::GetFileDropList() -join '|' }").trim().split("|").filter(Boolean);
   const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -479,6 +480,8 @@ test("clipboard.ps1 on the real clipboard: reports only its own form's answers, 
     setClip("text with a block of another form\n" + block("other-9c1b"));
     await wait(1000);
     setClip("the text from before");
+    await wait(1000);
+    setClip(block("other-9c1b"));   // not kept as what to put back
     await wait(1000);
     const wrapped = "copied before it\n" + block(id) + "\ncopied after it";
     setClip(wrapped);

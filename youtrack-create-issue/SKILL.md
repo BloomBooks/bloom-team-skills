@@ -39,7 +39,7 @@ reopens a closed one), follow that rule.
 ## 2. Choose the initial state — ASK
 
 Unless the requester already named a state, **ask the user** (with your tool for asking
-questions, e.g. `AskUserQuestion`) where the new issue should start. Offer exactly these options
+questions, a mini-decider or `AskUserQuestion`) where the new issue should start. Offer exactly these options
 (header e.g. "Initial state"):
 
 - **Ready For Work** — *(Recommended / default)* triaged and ready to be picked up.

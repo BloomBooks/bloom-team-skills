@@ -1,7 +1,7 @@
 # Watches the clipboard for the answers block of one decider form, for decider/watcher.mjs, which
 # starts this once, reads its stdout and answers on its stdin.
 #
-#   powershell.exe -NoProfile -ExecutionPolicy Bypass -File clipboard.ps1 -Start <first line> -End <last line> -ParentPid <pid>
+#   powershell.exe -NoProfile -ExecutionPolicy Bypass -File clipboard.ps1 -Start <first line> -End <last line> -ParentPid <pid> [-Many]
 #
 # -Start and -End are the first and last lines of the form's answers block, which watcher.mjs takes
 # from decider-format.mjs (blockStart and BLOCK_END), the one place that defines them.
@@ -40,6 +40,16 @@
 # After restore or keep it exits. When stdin closes (the watcher is gone), it exits and leaves the
 # block on the clipboard.
 #
+# With -Many it serves every mini-decider at once, for decider/mini-watcher.mjs, and -Start is
+# what the first lines of all their blocks start with. The developer may click the button of the
+# next question while the answer to the last one is still on its way to its chat, so it goes on
+# watching without waiting for the watcher: each block goes out as "ANSWERS <number> <base64>", and
+# the watcher's words carry the number, as in "restore 3". It acts on a word only while that block
+# is the last one that came, and puts back what the clipboard held before the first of them. It
+# keeps the content of an ignored block as content to put back. It exits when stdin closes.
+#
+# A block of another form or question is never kept as the content to put back.
+#
 # It writes no clipboard content anywhere but the ANSWERS line, because the developer copies
 # passwords. Its other lines are "READY" once it is listening and "ERROR <what failed>", which
 # names no clipboard content.
@@ -52,7 +62,8 @@
 param(
   [Parameter(Mandatory = $true)][string]$Start,
   [Parameter(Mandatory = $true)][string]$End,
-  [int]$ParentPid = 0
+  [int]$ParentPid = 0,
+  [switch]$Many
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
@@ -93,6 +104,13 @@ namespace BloomDecider {
       BitConverter.GetBytes(1).CopyTo(all, 16);
       names.CopyTo(all, 20);
       return all;
+    }
+
+    // Waits until the clipboard's sequence number is not `seen`, for `ms` at most, looking about
+    // every 10 to 15 ms. It opens nothing.
+    public static void WaitForChange(uint seen, int ms) {
+      int start = Environment.TickCount;
+      while (GetClipboardSequenceNumber() == seen && unchecked(Environment.TickCount - start) < ms) Thread.Sleep(10);
     }
 
     // Puts `kind`'s content on the clipboard (text, a device-independent bitmap, a list of files,
@@ -180,6 +198,11 @@ function Has-Block([string]$text) {
   return $from -ge 0 -and $text.IndexOf($End, $from + $Start.Length, [StringComparison]::Ordinal) -ge 0
 }
 
+# Whether the text is a block of any form or question, by the words that they all start with.
+function Is-Block([string]$text) {
+  return $text -and $text.StartsWith($Start.Substring(0, $Start.IndexOf(' ') + 1), [StringComparison]::Ordinal)
+}
+
 # Waits a quarter of a second, and says whether the parent process ended meanwhile.
 function Parent-Gone {
   if ($parent) { return $parent.WaitForExit(250) }
@@ -192,6 +215,44 @@ function Parent-Gone {
 $before = @{ kind = 'other'; value = $null }
 $seen = $null
 Say 'READY'
+
+if ($Many) {
+  # Console.In blocks even when it is read asynchronously, so stdin is read as a stream.
+  $in = New-Object System.IO.StreamReader ([Console]::OpenStandardInput())
+  $reading = $in.ReadLineAsync()
+  # The last block that came: @{ n = its number; text; seq = the sequence number it was seen at }.
+  $held = $null
+  $n = 0
+  while ($true) {
+    while ($reading.IsCompleted) {
+      if ($null -eq $reading.Result) { exit 0 }
+      $word, $of = $reading.Result.Split(' ')
+      if ($held -and $of -eq [string]$held.n) {
+        if ($word -eq 'restore') { try { Put-Back $held.seq } catch { Say ('ERROR could not put back what the clipboard held: ' + $_.Exception.GetType().Name) } }
+        if ($word -eq 'ignore') { $before = @{ kind = 'text'; value = $held.text } }
+        $held = $null
+      }
+      $reading = $in.ReadLineAsync()
+    }
+    if ($parent -and $parent.HasExited) { exit 0 }
+    if ($null -ne $seen) { [BloomDecider.Clip]::WaitForChange($seen, 100) }
+    $now = Seq
+    if ($now -eq $seen) { continue }
+    try { $found = Look } catch {
+      Say ("ERROR could not look at the clipboard: " + $_.Exception.GetType().Name)
+      Start-Sleep -Milliseconds 20
+      continue
+    }
+    $seen = $now
+    if ($found.kind -eq 'text' -and (Has-Block $found.value)) {
+      # The number can change while a copy is being written, so the same block can be seen twice.
+      if ($held -and $held.text -ceq $found.value) { $held.seq = $now; continue }
+      $n++
+      $held = @{ n = $n; text = $found.value; seq = $now }
+      Say ("ANSWERS $n " + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($found.value)))
+    } elseif (-not ($found.kind -eq 'text' -and (Is-Block $found.value))) { $before = $found }
+  }
+}
 
 while ($true) {
   $now = Seq
@@ -206,7 +267,10 @@ while ($true) {
     continue
   }
   $seen = $now
-  if (-not ($found.kind -eq 'text' -and (Has-Block $found.value))) { $before = $found; continue }
+  if (-not ($found.kind -eq 'text' -and (Has-Block $found.value))) {
+    if (-not ($found.kind -eq 'text' -and (Is-Block $found.value))) { $before = $found }
+    continue
+  }
 
   Say ('ANSWERS ' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($found.value)))
   $found = $null

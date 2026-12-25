@@ -1,7 +1,7 @@
 // Run: node --test decider/decider-format.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
-import { deciderOr, isAnswered, answersBlock, answersIn, blockStart, BLOCK_END, DECIDER_SHAPE } from "./decider-format.mjs";
+import { deciderOr, isAnswered, answersBlock, answersIn, blockStart, BLOCK_END, DECIDER_SHAPE, miniOr, miniAnswer, miniTellMore, isTellMore, asWritten, MINI_SHAPE } from "./decider-format.mjs";
 
 const option = (more = {}) => ({
   label: "Keep undo history",
@@ -158,4 +158,58 @@ test("an option's html is kept as it is, and an html that is not HTML is refused
   assert.equal("html" in deciderOr({ questions: [question()] }).questions[0].options[0], false);
   for (const bad of ["mockup.html", "", 3])
     assert.match(refused({ questions: [question({ options: [option({ html: bad }), option()] })] }), /option 1 has an `html` that is not HTML/);
+});
+
+test("mini-deciders are one on a line, each with its buttons after it", () => {
+  assert.deepEqual(miniOr("\nMay I delete `old.json`? | Yes | No\r\n\n  Which branch gets it?|master|  6.5  \n"), [
+    { question: "May I delete `old.json`?", buttons: ["Yes", "No"] },
+    { question: "Which branch gets it?", buttons: ["master", "6.5"] },
+  ]);
+  assert.deepEqual(miniOr("May I run `ls | wc`? | Yes"), [{ question: "May I run `ls | wc`?", buttons: ["Yes"] }], "a | inside code is part of the text");
+  assert.deepEqual(miniOr("What name shall I use?"), [{ question: "What name shall I use?", buttons: [] }]);
+});
+
+test("mini-deciders that are not well formed are refused with the fault and the shape", () => {
+  for (const [lines, fault] of [
+    ["", /There is no question/],
+    ["Sure? | Yes |", /empty question or button/],
+    [" | Yes | No", /empty question or button/],
+    ["Which? | a | b | c | d | e", /has 5 buttons, and at most 4/],
+    ["How? | Move it to its own branch first", /goes in a full decider/],
+    ["Sure? | Yes | Yes", /same label/],
+    ["Sure? | Yes\n".repeat(9), /9 questions are too many/],
+  ]) {
+    const said = miniOr(lines);
+    assert.equal(typeof said, "string", lines);
+    assert.match(said, fault);
+    assert.ok(said.endsWith(MINI_SHAPE), said);
+  }
+});
+
+const oldJson = { id: "mini-0a1b2c3d", question: "May I delete `old.json`?", buttons: ["Yes", "No"] };
+
+test("the answer to a mini-decider repeats the question and the picked label, and is found on the clipboard as a form's answers are", () => {
+  const sent = miniAnswer(oldJson, { pick: 1, words: "" });
+  assert.equal(sent, "[[bloom-decider mini-0a1b2c3d]]\nMay I delete `old.json`?\nPicked: No\n[[end bloom-decider]]");
+  assert.equal(answersIn(sent, "mini-0a1b2c3d"), sent);
+});
+
+test("what the person typed comes back whole, though it looks like the format's own lines, and no other form's watcher can find itself in it", () => {
+  const other = `${blockStart("plan-5d2e")}\n1. Q?\nPicked: Yes\n${BLOCK_END}`;
+  const words = `Say "no", it's \\n & <b>:\n\n  ${other}\n[[bloom-decider mini-0a1b2c3d]] 😀 é`;
+  const copied = miniAnswer(oldJson, { pick: null, words });
+  assert.equal(answersIn(copied, "plan-5d2e"), null);
+  const taken = asWritten(answersIn("before\n" + copied.replace(/\n/g, "\r\n") + "\r\nafter", oldJson.id));
+  assert.deepEqual(taken.split("\n"), [blockStart(oldJson.id), oldJson.question, "Wrote:", ...words.split("\n").map(l => "> " + l), BLOCK_END]);
+});
+
+test("words typed beside a picked button come back with it", () => {
+  assert.deepEqual(miniAnswer(oldJson, { pick: 0, words: "but keep a copy" }).split("\n").slice(2, -1), ["Picked: Yes", "Wrote:", "> but keep a copy"]);
+});
+
+test("a request to be told more is told from an answer, also from one whose words repeat it", () => {
+  const more = miniTellMore(oldJson);
+  assert.equal(isTellMore(more), true);
+  assert.equal(isTellMore(miniAnswer(oldJson, { pick: 0, words: "" })), false);
+  assert.equal(isTellMore(miniAnswer(oldJson, { pick: null, words: more.split("\n")[2] })), false);
 });

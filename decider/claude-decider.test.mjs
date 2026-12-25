@@ -6,8 +6,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { parseArgs, inChat, pageFileName, visualTitle, showInChat, servedPage, settle, spawnOrca, openUrl } from "./claude-decider.mjs";
+import { parseArgs, inChat, pageFileName, visualTitle, showInChat, servedPage, settle, spawnOrca, openUrl, showMini } from "./claude-decider.mjs";
 import { watcherFiles, takeSettled, TICK_MS, processRunning, SENDING, END_TRIES } from "./watcher.mjs";
+import { miniStore } from "./mini-watcher.mjs";
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "claude-decider-test-"));
 test.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
@@ -331,4 +332,55 @@ test("the server that a form runs by itself answers only requests addressed to 1
   } finally {
     child.kill();
   }
+});
+
+test("--mini takes no other argument", () => {
+  assert.deepEqual(parseArgs(["--mini"]), { mini: true });
+  assert.match(parseArgs(["--mini", "May I?", "Yes"]), /the questions come on stdin/);
+});
+
+// Shows mini-deciders in a chat, and returns what showMini returned, the store and how often the watcher was started.
+function miniInChat(lines, { platform = "win32", chat = true } = {}) {
+  const tmp = fs.mkdtempSync(path.join(scratch, "mini-")), store = miniStore(tmp);
+  const env = { ...(chat ? { ORCA_CHAT_SCRATCH_DIR: tmp } : {}), ORCA_AGENT_SESSION_ID: "s-1", ORCA_AGENT_SESSION_SPAWN_TOKEN: "secret", ORCA_CLI_COMMAND: "C:/orca.exe" };
+  let started = 0;
+  const r = showMini({ lines, env, cwd: "D:/repo", startWatcher: () => started++, platform, store, now: 5 });
+  return { r, store, tmp, started, files: fs.readdirSync(tmp).filter(f => f.endsWith(".html")) };
+}
+
+test("each mini-decider gets a page, a line for the reply and a pending record of its own, and one watcher is started for all", () => {
+  const { r, store, tmp, started, files } = miniInChat('May I delete `old "x".json`? | Yes | No\nWhich [branch](https://x.org)? | master | 6.5');
+  assert.equal(r.code, 0);
+  assert.equal(started, 1);
+  const pending = store.ids().map(store.read).sort((a, b) => (a.topic < b.topic ? -1 : 1));
+  assert.deepEqual(pending.map(p => p.topic), ['May I delete old "x".json?', "Which branch?"]);
+  assert.deepEqual({ ...pending[0], id: "", topic: "" }, { id: "", name: "mini-decider", topic: "", cwd: "D:/repo", orcaSession: "s-1", orcaEnv: { ORCA_CLI_COMMAND: "C:/orca.exe" }, createdAt: 5 });
+  assert.deepEqual(files.sort(), pending.map(p => `${p.id}.html`).sort());
+  assert.ok(r.out.includes(`::orca-visual{file="${pending[0].id}.html" title="May I delete old x.json?"}`), r.out.join("\n"));
+  assert.ok(r.out.at(-1).includes("--settled <id>"));
+  assert.equal(fs.readFileSync(path.join(store.dir, pending[0].id + ".json"), "utf8").includes("secret"), false, "the session's token is not written to disk");
+  assert.ok(fs.existsSync(tmp));
+});
+
+test("outside an Orca chat on Windows, no mini-decider is shown and the agent is told how to ask instead", () => {
+  for (const where of [{ platform: "darwin" }, { chat: false }]) {
+    const { r, store, started, files } = miniInChat("Sure? | Yes", where);
+    assert.equal(r.code, 2);
+    assert.match(r.err, /Ask with AskUserQuestion/);
+    assert.deepEqual([started, store.ids().length, files.length], [0, 0, 0]);
+  }
+});
+
+test("when one mini-decider is refused, none is shown", () => {
+  const { r, store, started, files } = miniInChat("Sure? | Yes\nWhat name? | ");
+  assert.equal(r.code, 2);
+  assert.match(r.err, /"What name\? \|" has an empty/);
+  assert.deepEqual([started, store.ids().length, files.length], [0, 0, 0]);
+});
+
+test("settling a mini-decider that no watcher takes ends its pending record, so that a later watcher does not listen for it, and leaves the others", async () => {
+  const tmp = fs.mkdtempSync(path.join(scratch, "settle-mini-")), store = miniStore(tmp);
+  for (const id of ["mini-00000001", "mini-00000002"]) store.add({ id });
+  await settle("mini-00000001", { tmp, pause: async () => {} });
+  assert.deepEqual(store.ids(), ["mini-00000002"]);
 });

@@ -7,13 +7,14 @@
 //   node build-form.mjs <form.json> <page.html> [--chat]     (static unless --chat)
 //
 // The page is one self-contained file: the text of decider-format.mjs and decider-view.mjs goes
-// into its script, with their import line and `export` keywords removed.
+// into its script, with their import line and `export` keywords removed. The page of a mini-decider
+// (mini.html) is built the same way, with mini-view.mjs's text as well.
 import fs from "node:fs";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { isMain } from "../is-main.mjs";
-import { deciderOr } from "./decider-format.mjs";
+import { deciderOr, miniOr } from "./decider-format.mjs";
 import { DECIDER_CSS, withoutTags } from "./decider-view.mjs";
 // The same version that form.html loads, so that both read Markdown alike.
 import { lexer, walkTokens } from "./vendor/marked.esm.js";
@@ -34,6 +35,13 @@ export function prepare(form, { chat = false } = {}) {
   const random = randomBytes(4).toString("hex");
   const id = chat ? (decider.id ? `${decider.id}-${random}` : random) : decider.id || random;
   return { ...decider, id, date: decider.date || new Date().toLocaleDateString("en-CA") };
+}
+
+/** The mini-deciders in `lines` (decider-format.mjs's miniOr), each with an `id` (MINI_ID). Throws the refusal. */
+export function prepareMini(lines) {
+  const questions = miniOr(lines);
+  if (typeof questions === "string") throw new Error(questions);
+  return questions.map(q => ({ id: "mini-" + randomBytes(4).toString("hex"), ...q }));
 }
 
 const IMAGE_TYPES = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif", ".svg": "image/svg+xml" };
@@ -153,6 +161,15 @@ export function buildPage(decider, { mode, watcher = false } = {}) {
     // Each /*if <modes>*/ … /*end*/ block of the page's script is kept only for the modes it names.
     .replace(/\/\*if ([a-z ]+)\*\/\n?([\s\S]*?)\/\*end\*\/\n?/g, (_, modes, body) => (modes.split(" ").includes(mode) ? body : ""))
     .replace(/\/\*(MODE|DECIDER_CSS|FORM|PAGE|DECIDER_CODE)\*\//g, (_, key) => fill[key]);
+}
+
+/** The page's HTML for one mini-decider from prepareMini, shown inline in an Orca chat. */
+export function buildMiniPage(mini) {
+  const fill = {
+    FORM: scriptJson(mini),
+    CODE: ["decider-format.mjs", "decider-view.mjs", "mini-view.mjs"].map(scriptOf).join("\n"),
+  };
+  return fs.readFileSync(path.join(HERE, "mini.html"), "utf8").replace(/\/\*(FORM|CODE)\*\//g, (_, key) => fill[key]);
 }
 
 if (isMain(import.meta.url)) {

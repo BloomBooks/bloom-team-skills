@@ -229,6 +229,62 @@ export function answersBlock(decider, answers) {
   return lines.join("\n");
 }
 
+/** What the id of a mini-decider looks like. */
+export const MINI_ID = /mini-[0-9a-f]{8}/;
+/** How many buttons a mini-decider may have, how long each label may be (a word or two), and how many questions go in one reply, which is what Orca shows. */
+export const MINI_LIMITS = { buttons: 4, label: 24, questions: 8 };
+/** What mini-deciders are, as a refusal says it. */
+export const MINI_SHAPE = "mini-deciders come on stdin, one on each line, with its buttons after it, or none when only the developer's own words answer it: What shall I do? | One | Other";
+
+/**
+ * The mini-deciders in `lines`, as [{ question, buttons }], or the reason why they are not well
+ * formed, as a sentence that ends with MINI_SHAPE. Each line is one question: its text, which may
+ * hold `code`, **bold** and [links](https://…), then up to four labels, each after a "|". A "|"
+ * inside a code span is part of the text.
+ */
+export function miniOr(lines) {
+  const refuse = what => `${what}. For reference, ${MINI_SHAPE}`;
+  const out = [];
+  for (const line of text(lines).split(/\r?\n/).filter(l => l.trim())) {
+    const [question, ...buttons] = line.replace(/`[^`]*`|\|/g, part => (part === "|" ? "\n" : part)).split("\n").map(text);
+    const refuseLine = what => refuse(`"${line.trim()}" ${what}`);
+    if (!question || buttons.some(b => !b)) return refuseLine("has an empty question or button");
+    if (buttons.length > MINI_LIMITS.buttons) return refuseLine(`has ${buttons.length} buttons, and at most ${MINI_LIMITS.buttons} fit`);
+    const long = buttons.find(b => b.length > MINI_LIMITS.label);
+    if (long) return refuseLine(`has a button of more than ${MINI_LIMITS.label} characters ("${long}"): an answer that needs more than a word or two goes in a full decider`);
+    if (new Set(buttons).size < buttons.length) return refuseLine("has two buttons with the same label");
+    out.push({ question, buttons });
+  }
+  if (!out.length) return refuse("There is no question");
+  if (out.length > MINI_LIMITS.questions) return refuse(`${out.length} questions are too many for one reply, which shows ${MINI_LIMITS.questions}`);
+  return out;
+}
+
+// What a person typed may hold the first line of some block, and the watcher of that block would
+// take it for its own. So on the clipboard an invisible character splits those words, and the
+// watcher that sends the text to the chat takes it out again (asWritten).
+const MARKER = "[[bloom-decider", SPLIT_MARKER = "[\u2060[bloom-decider";
+/** The text of a mini-decider's block as the person wrote it. */
+export const asWritten = block => block.replaceAll(SPLIT_MARKER, MARKER);
+const miniBlock = (mini, lines) =>
+  [blockStart(mini.id), ...[mini.question, ...lines].map(l => l.replaceAll(MARKER, SPLIT_MARKER)), BLOCK_END].join("\n");
+
+/**
+ * The text that carries the answer to a mini-decider back: the question, the label of the button
+ * `pick` unless it is null, and the person's own `words` unless they are blank, each line of them
+ * after "> ", so that no line of theirs can be taken for the block's last.
+ */
+export const miniAnswer = (mini, { pick, words }) => miniBlock(mini, [
+  ...(pick === null ? [] : ["Picked: " + mini.buttons[pick]]),
+  ...(words.trim() ? ["Wrote:", ...words.split("\n").map(l => "> " + l)] : []),
+]);
+
+const TELL_MORE = "Tell me more. (This is no answer: explain the question in the chat. Its box stays open.)";
+/** The text that asks to be told more about a mini-decider, which leaves it unanswered. */
+export const miniTellMore = mini => miniBlock(mini, [TELL_MORE]);
+/** Whether a mini-decider's block asks to be told more. Its line comes right after the question, which is one line. */
+export const isTellMore = block => block.split("\n")[2] === TELL_MORE;
+
 /**
  * The answers of the form `id` in `clipboard`, from their first line to their last, or null when
  * the text holds none. Anything a person copied beside them is left out. The last line is the last

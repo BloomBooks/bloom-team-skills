@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Question</title>
+<style>
+/* The page around the box takes Orca's theme tokens, each with a fallback for an ordinary browser.
+   The box has its own teal, light and dark. */
+body{margin:0;background:var(--background,#fff);font-family:var(--font-sans,system-ui,sans-serif);font-size:15px;line-height:1.55}
+#mini{
+  --ink:light-dark(#12343a,#e2f1f3);--box:light-dark(#e3f1f3,#17363c);
+  --button:light-dark(#f7fcfc,#21474f);--button-line:light-dark(#a5cbd1,#40707a);
+  --button-hover:light-dark(#cbe5e9,#2f606a);--button-hover-line:light-dark(#4f929d,#7fb9c3);
+  --picked:light-dark(#1f6f7c,#8fd0da);--picked-ink:light-dark(#ffffff,#0d2a2f)}
+.question{background:var(--box);color:var(--ink);border-radius:var(--radius,10px);padding:16px 20px;overflow-wrap:anywhere}
+p{margin:0}
+a{color:inherit;text-underline-offset:2px}
+code{font-family:var(--font-mono,monospace);font-size:.92em}
+.answer{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px;margin-top:12px}
+/* The buttons stay where they are while the field grows, and the link stays in the corner. */
+.answer > button{align-self:flex-start}
+button{font:inherit;font-size:14px;line-height:20px;min-width:64px;padding:5px 16px;border:1px solid var(--button-line);border-radius:8px;background:var(--button);color:inherit;cursor:pointer}
+button:hover{background:var(--button-hover);border-color:var(--button-hover-line)}
+button:active{transform:translateY(1px)}
+button:focus-visible,a:focus-visible{outline:2px solid var(--picked);outline-offset:2px}
+button:disabled{background:transparent;border-color:transparent;opacity:.6;cursor:default;transform:none}
+button[aria-pressed=true]{background:var(--picked);border-color:var(--picked);color:var(--picked-ink);opacity:1}
+.field{flex:1 1 170px;min-width:0;box-sizing:border-box;display:flex;align-items:flex-end;border:1px solid color-mix(in srgb,var(--button-line) 60%,transparent);border-radius:8px}
+.field:hover{border-color:var(--button-hover-line)}
+.field:focus-within{border-color:var(--picked);background:var(--button)}
+textarea{flex:1;min-width:0;field-sizing:content;max-height:240px;resize:none;border:0;margin:0;padding:5px 11px;background:none;color:inherit;font:inherit;font-size:14px;line-height:20px;outline:none}
+textarea::placeholder{color:inherit;opacity:.6}
+.field button{min-width:0;margin:2px;padding:3px 10px;border-radius:6px;font-size:13px;line-height:18px;background:var(--picked);border-color:var(--picked);color:var(--picked-ink)}
+textarea:placeholder-shown + button{display:none}
+.wrote{flex:1 1 170px;min-width:0;box-sizing:border-box;padding:6px 12px;border-radius:8px;background:var(--button);font-size:14px;line-height:20px;white-space:pre-wrap}
+.foot{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:flex-end;gap:0 12px;margin-left:auto;font-size:13px;line-height:20px;opacity:.75}
+.foot span{padding:6px 0}
+button.link{font-size:13px;min-width:0;padding:5px 0;background:none;border-color:transparent;text-decoration:underline;text-decoration-color:color-mix(in srgb,currentColor 45%,transparent);text-underline-offset:3px}
+button.link:hover{text-decoration-color:currentColor}
+</style>
+<!-- build-form.mjs puts the question here as JSON, with every less-than sign escaped so that no text in it can end the element. -->
+<script type="application/json" id="mini-decider">/*FORM*/</script>
+</head>
+<body>
+<main id="mini"></main>
+<script>
+/*CODE*/
+mountMini(document.getElementById("mini"), JSON.parse(document.getElementById("mini-decider").textContent));
+</script>
+</body>
+</html>

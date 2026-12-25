@@ -522,7 +522,7 @@ Run each one as the change happens and go on at once: it is quick and never fail
 The local review, the walkaround's `/simplify` and a substitute for Devin all start agents, so a
 session without the Agent tool (a fork, or a sub-agent that cannot start agents of its own)
 cannot run preflight. If the Agent tool is missing, stop at once, before any other step, and tell
-the developer with `AskUserQuestion` that preflight cannot run in this session and why.
+the developer with a mini-decider or `AskUserQuestion` that preflight cannot run in this session and why.
 
 **Progress:** `progress start` and `progress discover running` once that check passes, before
 anything else; `progress discover done` when the phase ends.

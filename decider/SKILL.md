@@ -1,33 +1,89 @@
 ---
 name: decider
-description: Ask the developer to make decisions with a form that reminds them what the work is for and where it stands, then gives each question its context, its options with their risk and cost, and a recommended pick. In an Orca chat the form shows inline in the reply and its Send wakes the session with the answers. Use whenever two or more decisions that change what you do next need the developer's judgment, or one that is consequential, instead of terminal questions or a list in chat; when the user says "make a decider", "/decider", "decision form" or "ask me properly"; and as the format that other skills (preflight, walkaround, the Greenhouse's workers) write their decisions in.
+description: Ask the developer a question, or for a decision. In an Orca chat on Windows this replaces AskUserQuestion and questions in the text of a reply. A mini-decider is a small box in the chat with one question, up to four buttons and a field to type in, for what the developer can answer from the question itself. A full decider is a form that reminds them what the work is for and gives each question its context, its options with their risk and cost, and a recommended pick, for when they need background, the options differ in risk or cost, or they may answer hours later. The answers come back to the session by themselves. Outside Orca the full decider opens in the browser. Use whenever you need the developer's answer; when the user says "mini-decider", "make a decider", "/decider", "decision form" or "ask me properly"; and as the format that other skills (preflight, walkaround, the Greenhouse's workers) write their decisions in.
 ---
 
 # Decider
 
 A question in the terminal gets a snap judgment: a few words of context, options squeezed into
-labels, nowhere to think. A decider is one form that the developer reads when they come back to
-the work, often hours later and with their mind on something else. So it opens with a reminder
-(what the work is for, how far along it is, what the answers will set in motion), and each
-question carries everything that its choice turns on.
+labels, nowhere to think. This skill has two better ways to ask:
 
-You write the decider as JSON. `claude-decider.mjs` checks it, draws it and brings the answers
-back. Never write the page yourself.
+- A **mini-decider** is a small box in the chat: one question, a button for each answer, a field to
+  type in, and a "Tell me more" link.
+- A **full decider** is one form that the developer reads when they come back to the work, often
+  hours later and with their mind on something else. So it opens with a reminder (what the work is
+  for, how far along it is, what the answers will set in motion), and each question carries
+  everything that its choice turns on.
 
-## When to use one
+You write the questions. `claude-decider.mjs` checks them, draws them and brings the answers back.
+Never write the page yourself.
 
-- Two or more decisions that each change what you do next.
-- One decision whose trade-offs the developer has not seen (cost, risk, how much it touches).
-- Anything you could settle with a sensible default is yours to settle. A form holds only
-  questions that are still open: a decision that the developer already made, on an earlier form
-  or in conversation, is recorded where the next reader will look for it (a code comment, a reply
-  on the thread that raised it), and is left out.
+## Which one
 
-## Writing it
+- **Mini-decider**: the developer can answer from the question itself, in a word or two or by
+  typing. Each box holds one question, and you show as many boxes as you need.
+- **Full decider**: the developer needs background to answer, the options differ in risk or cost
+  (how likely to go wrong, how much they touch), or the answer may come hours later from someone
+  who no longer remembers the work. Questions that belong to one piece of work share one form.
+- **Plain chat, with no box**: something is still being talked through and the choices are not
+  settled. Offering choices then cuts the conversation short.
+- **No question**: there is a sensible default. Take it, and say in your reply that you did. A
+  decision that the developer already made is no question either: record it where the next reader
+  will look for it (a code comment, a reply on the thread that raised it).
 
-Write for a reader who remembers nothing of the conversation or the code. `sample-form.json` in
-this folder is a complete example to copy from, and `decider-format.mjs` documents every field
-and is the check that refuses a form that is not well formed, with the reason.
+In an Orca chat on Windows, a question never sits only in the text of a reply, where it scrolls
+away, and these two replace `AskUserQuestion`. Anywhere else, ask with `AskUserQuestion` what a
+mini-decider would ask; a full decider works there too ("Asking" below).
+
+Permission to merge, release or publish is given only in the developer's own words. A mini-decider
+may ask for it with the typing field and no buttons; an option of a full decider never offers it.
+
+## Mini-deciders
+
+Several can wait at once, in any number of chats, and be answered in any order.
+
+Write each question on a line of its own, followed by up to four buttons of a word or two, each
+after a `|`. A question without buttons is answered in the field. The question may hold `code` and
+[links](https://…). The quoted heredoc keeps the shell away from backticks and quotes:
+
+```
+node <this folder>/claude-decider.mjs --mini <<'EOF'
+Shall I delete the 14 old keys in `agents.json`? | Yes | No
+Which branch gets the fix? | master | Version6.5 | Both
+What shall I call the new setting?
+EOF
+```
+
+In PowerShell, pipe a single-quoted here-string into the same command. Where a mini-decider cannot
+be shown, the command shows nothing, exits with code 2 and says how to ask instead.
+
+It prints one `::orca-visual{` line for each question. Put each in your reply on a line of its own,
+where the question belongs, and end your turn. What the developer sends arrives as a message of its
+own: `[[bloom-decider <id>]]`, the question, and one or two of these. Act on it as on a form's
+answers, without waiting for the questions that are still open unless it depends on them.
+
+- **`Picked:`** is the label of the button they clicked.
+- **`Wrote:`** is their own words, each line after `> `, and is their instruction. When it is a
+  question back to you, answer it in the chat, then ask yours again in a new box. With `Picked:`,
+  the words qualify the pick.
+- **`Tell me more`** is no answer. Explain in the chat, briefly and in plain words, what the
+  question is about, what each answer would lead to, and which one you recommend and why. Do
+  nothing about it yet. Its box above still takes the answer, so show no new one unless the
+  question itself changed; then settle the old one.
+
+An answer locks its box, and "Tell me more" does not.
+
+- Write the question so that it and the label say everything, since that is all that comes back.
+- When the developer answers in the chat instead, or a question no longer matters, run `--settled <id>`
+  for it ("Acting on the answers" below). Where that says Copy answers, a mini-decider has
+  Copy answer.
+
+## Writing a full decider
+
+A full decider is a JSON file. Write it for a reader who remembers nothing of the conversation or
+the code. `sample-form.json` in this folder is a complete example to copy from, and
+`decider-format.mjs` documents every field and is the check that refuses a form that is not well
+formed, with the reason.
 
 ### The reminder
 

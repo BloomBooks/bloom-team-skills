@@ -166,6 +166,24 @@ the card **in the same step**. Otherwise a reviewer who follows an old card link
 PR nobody is updating. The procedure is in `youtrack-api`, "Guide a reviewer through a stack of
 PRs".
 
+## Ask the developer with a decider
+
+In an Orca chat on Windows (`ORCA_CHAT_SCRATCH_DIR` is set), a question to the developer never sits
+only in the text of a reply. Ask it with the `decider` skill, which there replaces the
+`AskUserQuestion` tool, also where a skill names that tool:
+
+- **Mini-decider**, a small box with buttons and a field to type in: when they can answer from the
+  question itself, in a word or two or by typing. One question per box, as many boxes as needed.
+- **Full decider**, a form: when they need background, the options differ in risk or cost, or they
+  may return to it hours later without remembering the work.
+
+Use neither while something is still being talked through and the choices are not settled: talk in
+plain chat. Where there is a sensible default, do not ask: take it, and say so. Outside an Orca
+chat on Windows, ask with `AskUserQuestion`, or with a full decider, which works anywhere.
+
+Permission to merge or release is still the developer's own words: a mini-decider may ask for it
+only with the typing field and no buttons.
+
 ## A PR that changes production code merges only after the developer's review
 
 Merging a PR puts its code in front of users, and in a library repo it also publishes a release
@@ -279,7 +297,7 @@ A failure without its evidence costs a rerun to understand, and a rerun that pas
 The developer relies on knowing that the reviews, the walkaround, `/simplify` and the test suites
 that a workflow requires have run, and they do not read every line an agent prints. So when one of
 these steps cannot run (no way to start agents, a missing tool, an error), stop and tell the
-developer with `AskUserQuestion` which step did not run and why, before recording, pushing or
+developer with a mini-decider or `AskUserQuestion` which step did not run and why, before recording, pushing or
 reporting the work as done. Doing the step's work some other way counts only where the workflow
 names that fallback. A line in a report, a table row or a footnote is not telling the developer.
 

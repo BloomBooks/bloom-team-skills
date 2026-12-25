@@ -57,7 +57,7 @@ export const TICK_MS = 2000;
 const CLIPBOARD_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), "clipboard.ps1");
 
 /** The folder in the OS temp folder that holds the watchers' files and the answers they send. */
-const deciderTemp = (tmp = os.tmpdir()) => path.join(tmp, "bloom-decider");
+export const deciderTemp = (tmp = os.tmpdir()) => path.join(tmp, "bloom-decider");
 
 /**
  * The files of the watcher of the form `id`, in the OS temp folder: its log, the file by which the
@@ -357,15 +357,20 @@ export function serviceClient({ origin, key, decider, fetch = globalThis.fetch, 
 export const clipboardReaderArgs = (id, parentPid = process.pid) =>
   ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", CLIPBOARD_SCRIPT, "-Start", blockStart(id), "-End", BLOCK_END, "-ParentPid", String(parentPid)];
 
+/** The command line that starts clipboard.ps1 for every mini-decider at once. */
+export const miniReaderArgs = () => [...clipboardReaderArgs("mini-").map(a => (a === blockStart("mini-") ? a.slice(0, -2) : a)), "-Many"];
+
 /**
- * Starts clipboard.ps1 for the form `id`. Its answers come out of `onAnswers` as text; its other
- * lines go to `log`. Returns the child process and `reply`, which answers it on its stdin.
+ * Starts clipboard.ps1 with `args`. Its answers come out of `onAnswers` as text, with their number
+ * when it was started with -Many; its other lines go to `log`. Returns the child process and
+ * `reply`, which answers it on its stdin.
  */
-export function startClipboardReader(id, { onAnswers, onEnd, log }) {
-  const child = spawn("powershell.exe", clipboardReaderArgs(id), { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+export function startClipboardReader(args, { onAnswers, onEnd, log }) {
+  const child = spawn("powershell.exe", args, { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
   child.stdin.on("error", e => log("could not write to clipboard.ps1: " + e.message));
   readline.createInterface({ input: child.stdout }).on("line", line => {
-    if (line.startsWith("ANSWERS ")) onAnswers(Buffer.from(line.slice(8).trim(), "base64").toString("utf8"));
+    const found = /^ANSWERS (?:(\d+) )?(\S+)$/.exec(line.trim());
+    if (found) onAnswers(Buffer.from(found[2], "base64").toString("utf8"), found[1]);
     else if (line === "READY") log("clipboard.ps1 is watching the clipboard");
     else if (line.startsWith("ERROR ")) log("clipboard.ps1: " + line.slice(6));
   });
@@ -377,6 +382,19 @@ export function startClipboardReader(id, { onAnswers, onEnd, log }) {
   const reply = word => new Promise((resolve, reject) => child.stdin.write(word + "\n", e => e ? reject(e) : resolve()));
   return { child, reply };
 }
+
+/**
+ * The `remember` of serviceClient that keeps the service's id for the record in `file`
+ * (watcherFiles, `service`).
+ */
+export const rememberIn = (file, log) => sid => {
+  try {
+    if (!sid) return fs.rmSync(file, { force: true });
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, sid);
+  }
+  catch (e) { log("could not write the file that holds the dashboard service's id for the form: " + e.message); }
+};
 
 /** A queue of events that `watch` reads with `for await`. */
 export function eventQueue() {
@@ -473,7 +491,7 @@ if (isMain(import.meta.url)) {
 
   // clipboard.ps1 starts first, so that the developer can press Send as soon as the page shows.
   const events = eventQueue();
-  const reader = startClipboardReader(o.id, { onAnswers: text => events.push({ text }), onEnd: () => events.close(), log });
+  const reader = startClipboardReader(clipboardReaderArgs(o.id), { onAnswers: text => events.push({ text }), onEnd: () => events.close(), log });
   const timer = setInterval(() => events.push({ tick: true }), TICK_MS);
 
   // The chat's title is only for the dashboard's "In the chat ... of ..." line, so the service
@@ -483,15 +501,7 @@ if (isMain(import.meta.url)) {
     .then(r => { chat.title = r.places?.[0]?.title || null; })
     .catch(e => log("could not read the chat's title from Orca: " + e.message));
   const { origin, key } = serviceAddress();
-  const remember = sid => {
-    try {
-      if (!sid) return fs.rmSync(files.service, { force: true });
-      fs.mkdirSync(path.dirname(files.service), { recursive: true });
-      fs.writeFileSync(files.service, sid);
-    }
-    catch (e) { log("could not write the file that holds the dashboard service's id for the form: " + e.message); }
-  };
-  const client = serviceClient({ origin, key, log, remember, decider: { name: o.name, topic: o.topic || "", cwd: process.cwd(), chat } });
+  const client = serviceClient({ origin, key, log, remember: rememberIn(files.service, log), decider: { name: o.name, topic: o.topic || "", cwd: process.cwd(), chat } });
   const service = { start: () => { titled.then(() => client.start()); }, end: delivered => client.end(delivered) };
 
   const { code, replied } = await watch({

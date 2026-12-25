@@ -81,7 +81,7 @@ overwrites an existing link or touches skills that aren't part of this repo.
        and then run `/update-team-skills` again. Do not ask whether they want the worker; this
        line in the report is enough.
      - **4**: the developer has not yet authorized what the worker does under their GitHub login.
-       The output says what that is. Ask them with `AskUserQuestion`, quoting it. On a yes, run the
+       The output says what that is. Ask them with a mini-decider or `AskUserQuestion`, quoting it. On a yes, run the
        same command with `--authorize`. On a no, leave it; the worker is not installed.
      - **1**: the output lists what is missing on this machine. Report it.
 8. **Report.** Summarise: pull result, which links were newly created, which already existed, any

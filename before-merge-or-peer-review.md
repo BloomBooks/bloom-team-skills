@@ -48,7 +48,7 @@ Check all of the following. **Any failure → go no further** (see "Not clean" b
   or reviewed in Reviewable, for the file's current content. When `left` lists files, name them,
   tell the developer to finish their own review, and stop; this is not a bounce to preflight. When
   it prints `null` or `"reviewable": false`, the marks could not all be read: say so and ask the
-  developer (with `AskUserQuestion`) whether they have reviewed the rest.
+  developer (with a mini-decider or `AskUserQuestion`) whether they have reviewed the rest.
 - **The PR description says what the PR is for.** A peer reviewer starts with the description,
   and after a merge it is the record of why the change was made. It should state the problem, the
   cause where that isn't obvious, and what the whole PR changes, followed by the reviewer sections
@@ -123,8 +123,8 @@ Consequences of the new SHA:
   file any commit touched, so squashing a long branch can bring it under the cap, and Greptile
   then reviews the squashed commit on its own, roughly ten minutes after the push. If a bot's
   newest post on the PR is a size refusal ("Too many files changed for review"), ask the user
-  whether to wait for that review before going on (in Claude Code, with the `AskUserQuestion`
-  tool; elsewhere, ask in chat and stop until they answer). If they choose to wait and the
+  whether to wait for that review before going on (in Claude Code, with a mini-decider or
+  the `AskUserQuestion` tool; elsewhere, ask in chat and stop until they answer). If they choose to wait and the
   review has findings, the PR is not clean: bounce to preflight. If they choose not to wait,
   say in the report that a review from that bot may still arrive.
 
@@ -177,7 +177,7 @@ operations every tracker skill provides). Moving the card afterwards is each ski
    - **Every PR link leads to this PR or its stack.** List the ticket's PRs
      (`gh pr list --search "<TICKET>" --state all`). A link to a closed or superseded PR gets
      repointed. An open PR for the ticket outside this PR or its stack is a decision for the
-     developer, not something to close here; ask with `AskUserQuestion`. (Retiring a PR a stack
+     developer, not something to close here; ask with a mini-decider or `AskUserQuestion`. (Retiring a PR a stack
      replaced is in the tracker skill's stack guidance.)
    - **Every statement about the PR's scope is true.** "In this PR" and "not in this PR" lines,
      test lists and counts, and work said to have moved to another card all match the diff and

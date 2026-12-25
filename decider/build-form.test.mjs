@@ -4,10 +4,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import vm from "node:vm";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { prepare, buildPage, readFiles, checkChatSize, eachPicture } from "./build-form.mjs";
-import { DECIDER_SHAPE } from "./decider-format.mjs";
+import { prepare, buildPage, readFiles, checkChatSize, eachPicture, prepareMini, buildMiniPage } from "./build-form.mjs";
+import { DECIDER_SHAPE, MINI_ID } from "./decider-format.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SAMPLE = path.join(HERE, "sample-form.json");
@@ -240,4 +241,15 @@ test("an option's html cannot end the page's script, and its frame carries it wh
     const html = buildPage(d, { mode });
     assert.deepEqual(jsonElement(html, "decider-form"), d);
   }
+});
+
+test("a mini-decider's page has a script that parses and carries the question, whose text cannot end the page's elements", () => {
+  const [mini, other] = prepareMini("Is </script><script>alert(1)</script> <!-- safe? | Yes | No\nAnd this? | Yes");
+  assert.match(mini.id, new RegExp(`^${MINI_ID.source}$`));
+  assert.notEqual(mini.id, other.id);
+  const html = buildMiniPage(mini);
+  assert.deepEqual(jsonElement(html, "mini-decider"), mini);
+  const scripts = inlineScripts(html);
+  assert.equal(scripts.length, 1);
+  assert.doesNotThrow(() => new vm.Script(scripts[0]));
 });
