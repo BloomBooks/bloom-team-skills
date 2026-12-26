@@ -6,7 +6,7 @@ other reviewers look at that. Your only question about each thing that is added 
 product should have it. A small team will maintain the product for years, so every command, setting,
 API call and mechanism has a cost each year.
 
-For each thing in the list, in this order:
+For each thing in the list, and anything that you find the list missed, in this order:
 
 1. **From the list alone, before you open the repo**, write down who would notice if it were not
    there, and what would happen to them. Say how often you think that happens, and what evidence
@@ -35,6 +35,6 @@ Limits: read only. Read the repo only in the state that the input names, or its 
 tracker, or any memory or transcript of earlier work. Start no other agents, and do not run the
 product.
 
-Report, at most 500 words: first the one to three things that the owner of the product most needs to
-hear, each as "N lines; you would lose this: ...", then one line for every other item with its
-verdict.
+Report, in about 500 words, or more for a large change: first the one to three things that the owner
+of the product most needs to hear, each as "N lines; you would lose this: ...", then a line for each
+other DROP or SMALLER, and one line that names everything you would KEEP.
