@@ -196,9 +196,27 @@ export function isAnswered(answer) {
   return answer.pick !== "other" || text(answer.words) !== "";
 }
 
-/** The first and last lines of the answers of the form `id`, which a watcher looks for. */
-export const blockStart = id => `[[bloom-decider ${id}]]`;
+/** What the first line of every block of answers starts with, and the first and last lines of the block of `id`. */
+export const BLOCK_MARK = "[[bloom-decider ";
+export const blockStart = id => `${BLOCK_MARK}${id}]]`;
 export const BLOCK_END = "[[end bloom-decider]]";
+
+// What a person typed may hold the first or last line of some block, and the watcher would take it
+// for one. So inside a block an invisible character splits those words, and the watcher takes it
+// out again before it sends the block to the chat (asWritten).
+const splitMarks = line => line.replace(/\[(?=\[(end )?bloom-decider)/g, "[\u2060");
+/** The text of a block as the person wrote it. */
+export const asWritten = block => block.replace(/\[\u2060(?=\[(end )?bloom-decider)/g, "[");
+/** The block of `id` with `lines` in it. */
+const blockOf = (id, lines) => [blockStart(id), ...lines.map(splitMarks), BLOCK_END].join("\n");
+
+/**
+ * The blocks in `clipboard`, in their order, as [{ id, block }]. A page copies the answers that
+ * its neighbours sent before its own (decider-view.mjs's watcherCopier), so there may be several,
+ * of forms and of mini-deciders. Anything a person copied beside them is left out.
+ */
+export const blocksIn = clipboard =>
+  [...clipboard.replace(/\r\n/g, "\n").matchAll(/\[\[bloom-decider ([a-z0-9-]+)\]\]\n(?:[^\n]*\n)*?\[\[end bloom-decider\]\]/g)].map(([block, id]) => ({ id, block }));
 
 /**
  * The text that carries a person's answers back to whoever asked: readable by the person, and
@@ -209,7 +227,7 @@ export const BLOCK_END = "[[end bloom-decider]]";
  * @param {(Answer | undefined)[]} answers One per question, in the questions' order.
  */
 export function answersBlock(decider, answers) {
-  const lines = [blockStart(decider.id || "form"), "Decisions from a decider form"];
+  const lines = ["Decisions from a decider form"];
   if (decider.about) lines.push(`About: ${decider.about}`);
   if (decider.date) lines.push(`Date: ${decider.date}`);
   if (decider.url) lines.push(`Form: ${decider.url}`);
@@ -225,12 +243,9 @@ export function answersBlock(decider, answers) {
     if (notes) lines.push(`Notes: ${notes}`);
     if (a.comment) lines.push("Also record this decision as a code comment near the code it concerns.");
   });
-  lines.push("", BLOCK_END);
-  return lines.join("\n");
+  return blockOf(decider.id || "form", [...lines, ""]);
 }
 
-/** What the id of a mini-decider looks like. */
-export const MINI_ID = /mini-[0-9a-f]{8}/;
 /** How many buttons a mini-decider may have, how long each label may be (a word or two), and how many questions go in one reply, which is what Orca shows. */
 export const MINI_LIMITS = { buttons: 4, label: 24, questions: 8 };
 /** What mini-deciders are, as a refusal says it. */
@@ -260,14 +275,7 @@ export function miniOr(lines) {
   return out;
 }
 
-// What a person typed may hold the first line of some block, and the watcher of that block would
-// take it for its own. So on the clipboard an invisible character splits those words, and the
-// watcher that sends the text to the chat takes it out again (asWritten).
-const MARKER = "[[bloom-decider", SPLIT_MARKER = "[\u2060[bloom-decider";
-/** The text of a mini-decider's block as the person wrote it. */
-export const asWritten = block => block.replaceAll(SPLIT_MARKER, MARKER);
-const miniBlock = (mini, lines) =>
-  [blockStart(mini.id), ...[mini.question, ...lines].map(l => l.replaceAll(MARKER, SPLIT_MARKER)), BLOCK_END].join("\n");
+const miniBlock = (mini, lines) => blockOf(mini.id, [mini.question, ...lines]);
 
 /**
  * The text that carries the answer to a mini-decider back: the question, the label of the button
@@ -284,19 +292,3 @@ const TELL_MORE = "Tell me more. (This is no answer: explain the question in the
 export const miniTellMore = mini => miniBlock(mini, [TELL_MORE]);
 /** Whether a mini-decider's block asks to be told more. Its line comes right after the question, which is one line. */
 export const isTellMore = block => block.split("\n")[2] === TELL_MORE;
-
-/**
- * The answers of the form `id` in `clipboard`, from their first line to their last, or null when
- * the text holds none. Anything a person copied beside them is left out. The last line is the last
- * end line in the text, because a person's notes may hold the words of an end line themselves.
- *
- * @param {unknown} clipboard
- * @param {string} id
- */
-export function answersIn(clipboard, id) {
-  if (typeof clipboard !== "string") return null;
-  const from = clipboard.indexOf(blockStart(id));
-  if (from < 0) return null;
-  const to = clipboard.lastIndexOf("\n" + BLOCK_END);
-  return to < from ? null : clipboard.slice(from, to + 1 + BLOCK_END.length).replace(/\r\n/g, "\n");
-}

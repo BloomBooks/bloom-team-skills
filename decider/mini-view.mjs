@@ -44,11 +44,11 @@ export const enterDoes = e => (e.key === "Enter" && !e.shiftKey && !e.isComposin
 
 /**
  * Draws `mini` into `element` and sends its answer, once, and its request to be told more. Sending
- * copies the text that carries it (miniAnswer, miniTellMore); the watcher takes it from
- * the clipboard to the chat. When the copy fails, nothing was sent, and
- * the box works as before. `copy` resolves to whether the copy worked.
+ * copies the text that carries it (miniAnswer, miniTellMore) with `send` (watcherCopier); the watcher takes it from
+ * the clipboard to the chat. When the copy fails, nothing was sent, and the box works as before.
+ * `copy` copies an answer for a paste. Both resolve to whether the copy worked.
  */
-export function mountMini(element, mini, { copy = text => copyText(text, { execFirst: true }) } = {}) {
+export function mountMini(element, mini, { send: sendBlock, copy = text => copyText(text, { execFirst: true }) }) {
   const PASTE = "Copied. Paste into the chat.", REFUSED = "The copy was refused. Answer in the chat.", TOO_LONG = "Too long to send from here. Paste it into the chat.";
   let state = MINI_START;
   const show = change => { state = { ...state, ...change }; element.innerHTML = questionBox(mini, state); };
@@ -57,11 +57,11 @@ export function mountMini(element, mini, { copy = text => copyText(text, { execF
     if (state.send !== "idle" || (pick === null && !state.words.trim())) return;
     if (state.words.length > MOST_WORDS) return show({ line: TOO_LONG });
     show({ pick, send: "sending", line: "" });
-    show(await copy(miniAnswer(mini, state)) ? { send: "sent", line: "Sent" } : { pick: null, send: "idle", line: REFUSED });
+    show(await sendBlock(miniAnswer(mini, state)) ? { send: "sent", line: "Sent" } : { pick: null, send: "idle", line: REFUSED });
   };
   const tellMore = async () => {
     show({ asked: true, line: "" });
-    const copied = await copy(miniTellMore(mini));
+    const copied = await sendBlock(miniTellMore(mini));
     // An answer may have been sent meanwhile, and its line stays.
     if (state.send === "idle") show(copied ? {} : { asked: false, line: REFUSED });
   };

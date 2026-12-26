@@ -8,19 +8,21 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { parseArgs, inChat, pageFileName, visualTitle, showInChat, servedPage, settle, spawnOrca, openUrl, showMini } from "./claude-decider.mjs";
 import { watcherFiles, takeSettled, TICK_MS, processRunning, SENDING, END_TRIES } from "./watcher.mjs";
-import { miniStore } from "./mini-watcher.mjs";
+import { pendingStore } from "./pending.mjs";
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "claude-decider-test-"));
 test.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
 
 // Stand-ins for build-form.mjs's prepare and buildPage, which record how they were called.
 function stubs(id = "plan-5d2e") {
-  const calls = { prepare: [], buildPage: [], watcher: [] };
+  const calls = { prepare: [], buildPage: [], watchers: 0 };
   return {
+    env: { ORCA_CHAT_SCRATCH_DIR: scratch, ORCA_AGENT_SESSION_ID: "s-1", ORCA_AGENT_SESSION_SPAWN_TOKEN: "secret", ORCA_CLI_COMMAND: "C:/orca.exe" },
+    cwd: "D:/repo", tmp: fs.mkdtempSync(path.join(scratch, "pending-")), now: 5,
     calls,
     prepare: (form, opts) => { calls.prepare.push(opts); if (form.bad) throw new Error("A decider shown in a chat carries the reminder"); return { ...form, id }; },
     buildPage: (d, opts) => { calls.buildPage.push(opts); return `<p>${d.id} ${opts.mode} ${opts.watcher}</p>`; },
-    startWatcher: args => calls.watcher.push(args),
+    startWatcher: () => { calls.watchers++; },
   };
 }
 
@@ -63,7 +65,7 @@ test("settling one form stops only that form's watcher, and leaves no file behin
 });
 
 // The line that --settled adds when the answers that the developer sent reached nobody.
-const copyAgain = "\nIf the developer pressed Send on the form, its answers reached nobody: ask them to press Copy answers on the form and paste the answers into this chat.";
+const copyAgain = "\nIf the developer pressed Send on the form and the answers are not in this chat, they reached nobody: ask them to press Copy answers on the form and paste the answers into this chat.";
 
 test("settling a form that no watcher takes within one and a half ticks says that no watcher answered, and removes the file", async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "settle-test-"));
@@ -97,7 +99,7 @@ async function settleWith(id, { lines, running = false, now = "2026-12-09T22:00:
 }
 
 const silentLog = [
-  'started for the form form-d4 ("preflight-9129")',
+  'started for the decider form-d4 ("preflight-9129")',
   "clipboard.ps1 is watching the clipboard",
   "the dashboard service does not answer (fetch failed); carrying on without it, and trying again every minute",
 ];
@@ -143,9 +145,8 @@ test("processRunning finds this process and not one that has exited", () => {
 });
 
 for (const [how, reason, lines] of [
-  ["crashed", "the crash", ['started for the form form-e5 ("plan")', "crashed on an uncaught error: TypeError: boom", "the process exited with code 1"]],
-  ["gave up", "its reason", ['started for the form form-e5 ("plan")', "ended: its Orca session is gone (exit 3)", "the process exited with code 3"]],
-  ["could not run", "the reason it logged before it exited", ["cannot run: it needs Windows and the Orca session's environment", "the process exited with code 2"]],
+  ["crashed", "the crash", ['started for the decider form-e5 ("plan")', "crashed on an uncaught error: TypeError: boom", "the process exited with code 1"]],
+  ["gave up", "its reason", ['started for the decider form-e5 ("plan")', "ended: its Orca session is gone", "the process exited with code 3"]],
 ]) {
   test(`settling a form whose watcher ${how} gives ${reason}, and says to copy the answers again`, async () => {
     const { said } = await settleWith("form-e5", { lines });
@@ -154,14 +155,25 @@ for (const [how, reason, lines] of [
   });
 }
 
+test("settling a form that ended while its watcher went on for others gives the reason, though the watcher logged what the dashboard service said after it", async () => {
+  const lines = ['started for the decider form-e5 ("plan")', "could not send the answers to the chat: no such chat", "ended: the send failed", "told the dashboard service that the decider no longer waits; it ended its record " + "a".repeat(24)];
+  const { said } = await settleWith("form-e5", { lines, running: true });
+  assert.equal(said, 'DECIDER_SETTLED form-e5: no watcher answered for this form, because its watcher had ended at 2026-12-09T21:02:00.000Z: "ended: the send failed".' + copyAgain);
+});
+
+test("settling a form whose first watcher crashed and whose next one was killed says that it was killed", async () => {
+  const { said } = await settleWith("form-e5", { lines: ['started for the decider form-e5 ("plan")', "crashed on an uncaught error: TypeError: boom", "the process exited with code 1", 'started for the decider form-e5 ("plan")', "clipboard.ps1 is watching the clipboard"] });
+  assert.match(said, /was killed from outside without a word .*"clipboard\.ps1 is watching the clipboard"/);
+});
+
 test("settling a form whose watcher already delivered the answers says only how it ended", async () => {
   const { said } = await settleWith("form-g7", { lines: [
-    'started for the form form-g7 ("plan")',
+    'started for the decider form-g7 ("plan")',
     "delivered the answers to the chat (Orca message m1)",
-    "ended: the answers were delivered (exit 0)",
+    "ended: the answers were delivered",
     "the process exited with code 0",
   ] });
-  assert.equal(said, 'DECIDER_SETTLED form-g7: no watcher answered for this form, because its watcher had ended at 2026-12-09T21:02:00.000Z: "ended: the answers were delivered (exit 0)".');
+  assert.equal(said, 'DECIDER_SETTLED form-g7: no watcher answered for this form, because its watcher had ended at 2026-12-09T21:02:00.000Z: "ended: the answers were delivered".');
 });
 
 test("settling a form whose gone watcher left a record on the dashboard service ends that record", async () => {
@@ -194,11 +206,11 @@ test("settling a form whose left record has no dashboard service to end it says 
 
 test("a form's own id, of any length, names the page and the watcher's log as it is", () => {
   const s = stubs("release-plan-6-5-1a2b3c4d");
-  const r = showInChat({ form: { questions: [] }, name: "plan", topic: "t", scratchDir: scratch, platform: "win32", tmp: "T", ...s });
+  const r = showInChat({ form: { questions: [] }, name: "plan", topic: "t", platform: "win32", ...s });
   assert.equal(r.out[0], "DECIDER_INLINE file=decider-plan-release-plan-6-5-1a2b3c4d.html id=release-plan-6-5-1a2b3c4d watcher=listening");
   assert.ok(fs.existsSync(path.join(scratch, "decider-plan-release-plan-6-5-1a2b3c4d.html")));
-  assert.deepEqual(s.calls.watcher[0].slice(0, 2), ["--id", "release-plan-6-5-1a2b3c4d"]);
-  assert.equal(s.calls.watcher[0].at(-1), path.join("T", "bloom-decider", "watcher-release-plan-6-5-1a2b3c4d.log"));
+  assert.deepEqual(pendingStore(s.tmp).ids(), ["release-plan-6-5-1a2b3c4d"]);
+  assert.ok(r.out.at(-1).endsWith(path.join(s.tmp, "bloom-decider", "watcher-release-plan-6-5-1a2b3c4d.log")));
 });
 
 test("the page's file name holds only letters, digits, '.', '_' and '-'", () => {
@@ -211,36 +223,39 @@ test("the title in the chat starts with Decisions, has no quote, brace or backsl
   assert.equal(visualTitle("x".repeat(200)).length, 120);
 });
 
-test("in a chat on Windows: the page is written for a watcher, the watcher starts, and the agent is told to end its turn", () => {
+test("in a chat on Windows: the page is written for a watcher, the form is pending, a watcher is started, and the agent is told to end its turn", () => {
   const s = stubs();
-  const r = showInChat({ form: { questions: [] }, name: "plan", topic: "BL-1-x", scratchDir: scratch, platform: "win32", tmp: "T", ...s });
+  const r = showInChat({ form: { questions: [] }, name: "plan", topic: "BL-1-x", platform: "win32", ...s });
   assert.equal(r.code, 0);
   assert.deepEqual(s.calls.prepare, [{ chat: true }]);
   assert.deepEqual(s.calls.buildPage, [{ mode: "chat", watcher: true }]);
   assert.equal(fs.readFileSync(path.join(scratch, "decider-plan-plan-5d2e.html"), "utf8"), "<p>plan-5d2e chat true</p>");
-  assert.deepEqual(s.calls.watcher, [["--id", "plan-5d2e", "--name", "plan", "--topic", "BL-1-x", "--log", path.join("T", "bloom-decider", "watcher-plan-5d2e.log")]]);
+  assert.equal(s.calls.watchers, 1);
+  assert.deepEqual(pendingStore(s.tmp).read("plan-5d2e"), { id: "plan-5d2e", name: "plan", topic: "BL-1-x", cwd: "D:/repo", orcaSession: "s-1", orcaEnv: { ORCA_CLI_COMMAND: "C:/orca.exe" }, createdAt: 5 }, "the session's token is not written to disk");
   assert.equal(r.out[0], "DECIDER_INLINE file=decider-plan-plan-5d2e.html id=plan-5d2e watcher=listening");
   assert.ok(r.out.includes('::orca-visual{file="decider-plan-plan-5d2e.html" title="Decisions: BL-1-x"}'));
   const settleLine = r.out.find(l => l.includes("--settled"));
-  assert.match(settleLine, /^If the answers reach you any other way \(typed or pasted in this chat\), or you replace this form with a newer one, run `node ".*claude-decider\.mjs" --settled plan-5d2e` so that its watcher stops\.$/);
+  assert.match(settleLine, /^If the answers reach you any other way \(typed or pasted in this chat\), or you replace this form with a newer one, run `node ".*claude-decider\.mjs" --settled plan-5d2e` so that the watcher stops listening for it\.$/);
   assert.ok(r.out.some(l => l.includes("a message of theirs that starts '[[bloom-decider plan-5d2e]]'")));
 });
 
 test("in a chat with no watcher: no watcher starts, and the agent is told that the developer will paste the answers", () => {
   const s = stubs("q-1");
-  const r = showInChat({ form: { questions: [] }, name: "plan", topic: "t", scratchDir: scratch, platform: "linux", ...s });
+  const r = showInChat({ form: { questions: [] }, name: "plan", topic: "t", platform: "linux", ...s });
   assert.deepEqual(s.calls.buildPage, [{ mode: "chat", watcher: false }]);
-  assert.deepEqual(s.calls.watcher, []);
+  assert.equal(s.calls.watchers, 0);
+  assert.deepEqual(pendingStore(s.tmp).ids(), []);
   assert.match(r.out[0], /watcher=none$/);
   assert.ok(r.out.some(l => /paste/.test(l)));
 });
 
 test("a form that prepare refuses in a chat is exit 2 with the refusal, and nothing is written or started", () => {
   const s = stubs("refused-1");
-  const r = showInChat({ form: { bad: true }, name: "plan", topic: "t", scratchDir: scratch, platform: "win32", ...s });
+  const r = showInChat({ form: { bad: true }, name: "plan", topic: "t", platform: "win32", ...s });
   assert.deepEqual({ code: r.code, err: r.err }, { code: 2, err: "A decider shown in a chat carries the reminder" });
   assert.equal(fs.existsSync(path.join(scratch, "decider-plan-refused-1.html")), false);
-  assert.deepEqual(s.calls.watcher, []);
+  assert.equal(s.calls.watchers, 0);
+  assert.deepEqual(pendingStore(s.tmp).ids(), []);
 });
 
 test("a served page gets the bar with the topic, the favicon, the title and the address to post to", () => {
@@ -255,11 +270,12 @@ test("a chat page too big for Orca is refused, and nothing is written or watched
   const s = stubs("big-1");
   s.buildPage = () => "x".repeat(600 * 1024);
   const before = fs.readdirSync(scratch).length;
-  const r = showInChat({ form: { questions: [] }, name: "big", topic: "t", scratchDir: scratch, platform: "win32", tmp: "T", ...s });
+  const r = showInChat({ form: { questions: [] }, name: "big", topic: "t", platform: "win32", ...s });
   assert.equal(r.code, 2);
   assert.match(r.err, /600 KB, and Orca shows a page only under 512 KB/);
   assert.equal(fs.readdirSync(scratch).length, before);
-  assert.deepEqual(s.calls.watcher, []);
+  assert.equal(s.calls.watchers, 0);
+  assert.deepEqual(pendingStore(s.tmp).ids(), []);
 });
 
 // Collects what a child process wrote, and its exit code or the error that kept it from starting.
@@ -341,7 +357,7 @@ test("--mini takes no other argument", () => {
 
 // Shows mini-deciders in a chat, and returns what showMini returned, the store and how often the watcher was started.
 function miniInChat(lines, { platform = "win32", chat = true } = {}) {
-  const tmp = fs.mkdtempSync(path.join(scratch, "mini-")), store = miniStore(tmp);
+  const tmp = fs.mkdtempSync(path.join(scratch, "mini-")), store = pendingStore(tmp);
   const env = { ...(chat ? { ORCA_CHAT_SCRATCH_DIR: tmp } : {}), ORCA_AGENT_SESSION_ID: "s-1", ORCA_AGENT_SESSION_SPAWN_TOKEN: "secret", ORCA_CLI_COMMAND: "C:/orca.exe" };
   let started = 0;
   const r = showMini({ lines, env, cwd: "D:/repo", startWatcher: () => started++, platform, store, now: 5 });
@@ -379,7 +395,7 @@ test("when one mini-decider is refused, none is shown", () => {
 });
 
 test("settling a mini-decider that no watcher takes ends its pending record, so that a later watcher does not listen for it, and leaves the others", async () => {
-  const tmp = fs.mkdtempSync(path.join(scratch, "settle-mini-")), store = miniStore(tmp);
+  const tmp = fs.mkdtempSync(path.join(scratch, "settle-mini-")), store = pendingStore(tmp);
   for (const id of ["mini-00000001", "mini-00000002"]) store.add({ id });
   await settle("mini-00000001", { tmp, pause: async () => {} });
   assert.deepEqual(store.ids(), ["mini-00000002"]);

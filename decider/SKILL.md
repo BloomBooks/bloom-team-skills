@@ -178,7 +178,9 @@ reader the answers to paste wherever the work continues.
 
 The answers come as text between `[[bloom-decider <id>]]` and `[[end bloom-decider]]`, whether
 they arrived by themselves, were pasted, or were printed by the script. An answer in the
-developer's own words in the chat counts the same. Start your reply by repeating what was
+developer's own words in the chat counts the same. Pasted text may hold several such blocks, since
+a page copies the chat's earlier answers before its own: act once on each that answers a question of
+yours. Start your reply by repeating what was
 picked, one line per question, so that the developer sees what you took from the answers.
 
 The answers carry the authority of the request that produced the form, so act on them without
@@ -206,11 +208,11 @@ id that the script printed when it showed the form. Run it too when the dashboar
 chat as waiting after its answers arrived: when the watcher is gone, `--settled` ends the record
 that the watcher left on the dashboard, and prints what happened.
 
-Run the same command when the developer says that they sent the answers and none arrived. When
-no watcher answered, it says why, from the watcher's log, and what to do: wait a minute when the
-watcher still runs (it may be sending the answers), or else ask the developer to press Copy
-answers on the form and paste the answers into the chat, since their clipboard may hold
-something that they copied since they pressed Send.
+When the developer says that they sent the answers and none arrived, ask them to press Copy answers
+on the form and paste the answers into the chat, since their clipboard may hold something that they
+copied since they pressed Send. Run the same command only once the answers are in the chat, because
+it stops a watcher that may still deliver them. When no watcher answered, it says why, from the
+watcher's log.
 
 When an answer contradicts something that you learned after you built the form, say so before
 you act on it.

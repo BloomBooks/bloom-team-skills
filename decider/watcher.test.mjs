@@ -1,134 +1,318 @@
-// Tests for the watcher (watcher.mjs): what it does with what the clipboard reports, when it ends,
-// and what it tells the dashboard service. Run: node --test decider/watcher.test.mjs
+// Tests for the watcher (watcher.mjs): what it does with what the clipboard reports, when it stops
+// listening, and what it tells the dashboard service. Run: node --test decider/watcher.test.mjs
 //
-// The last test runs clipboard.ps1 against the real clipboard of this machine for a few seconds,
-// and puts back the text that was on it. It runs only on Windows with DECIDER_CLIPBOARD_TRIAL=1.
-// Run through private-clipboard.ps1, it has a clipboard of its own and leaves the developer's alone.
+// The last two tests run the real watcher and clipboard.ps1 with a clipboard of their own
+// (private-clipboard.ps1), so they never touch the developer's.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawn, execFileSync } from "node:child_process";
-import readline from "node:readline";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { EventEmitter } from "node:events";
 import { pathToFileURL } from "node:url";
-import { watch, serviceClient, parseArgs, eventQueue, sessionThere, sendToChat, SESSION_IDENTITY, clipboardReaderArgs, watcherFiles, takeSettled, logDeath, SENDING, END_TRIES } from "./watcher.mjs";
-import { blockStart, BLOCK_END } from "./decider-format.mjs";
+import { watch, startClipboardReader, SAME_REQUEST_MS, serviceClient, eventQueue, sessionThere, sendToChat, orcaEnvOf, watcherFiles, takeSettled, logDeath, SENDING, END_TRIES } from "./watcher.mjs";
+import { pendingStore, onlyOne } from "./pending.mjs";
+import { answersBlock, miniAnswer, miniTellMore } from "./decider-format.mjs";
 
-const MIN = 60_000, HOUR = 60 * MIN;
-const block = id => `${blockStart(id)}\nDecisions from a decider form\n\n1. Which?\nPicked: This one\n\n${BLOCK_END}`;
+const HOUR = 3600e3;
+const [A, B, C] = ["mini-0000000a", "mini-0000000b", "mini-0000000c"];
+const block = id => miniAnswer({ id, question: "Sure?", buttons: ["Yes"] }, { pick: 0, words: "" });
+const more = id => miniTellMore({ id, question: "Sure?", buttons: ["Yes"] });
+/** Resolves once everything that needs no timer has run. */
+const settle = () => new Promise(r => setImmediate(r));
 
-// Runs `watch` over `steps`: each is an event, with `at` to move the clock first. Returns what
-// happened: the result, what was sent, the answers to clipboard.ps1, the service's calls and the log.
-async function run(steps, more = {}) {
-  let clock = 1_000_000;
-  const sent = [], replies = [], calls = [], log = [];
-  async function* events() { for (const s of steps) { if (s.at !== undefined) clock = 1_000_000 + s.at; yield s.e; } }
-  const result = await watch({
-    id: "plan-5d2e", name: "plan", events: events(), now: () => clock, log: l => log.push(l),
-    send: async b => { sent.push(b); return "msg_1"; },
-    reply: async w => { replies.push(w); },
+/** Runs watch over the questions `sessions` ({ id: Orca session }), and records what it does. */
+function start(sessions, more = {}) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "watcher-test-"));
+  const store = pendingStore(tmp), events = eventQueue(), w = { store, events, sent: [], replies: [], records: [], log: [], settled: new Set(), clock: 0, n: 0 };
+  w.add = (id, orcaSession) => store.add({ id, name: "mini-decider", topic: "Sure?", orcaSession, orcaEnv: {}, createdAt: w.clock });
+  w.copy = text => { const n = ++w.n; events.push({ text, reply: word => { w.replies.push(`${word} ${n}`); } }); };
+  w.click = id => w.copy("before\n" + block(id));
+  w.tick = async () => { events.push({ tick: true }); await settle(); };
+  for (const [id, session] of Object.entries(sessions)) w.add(id, session);
+  let over = false;
+  // The timer's ticks go on until the watcher ends.
+  w.finish = async () => { while (!over) await w.tick(); await done; };
+  const done = watch({
+    store, events, now: () => w.clock,
+    send: async (pending, text) => { w.sent.push([pending.orcaSession, text]); return "m1"; },
     sessionAlive: async () => true,
-    service: { start: () => calls.push("start"), end: async delivered => { calls.push(delivered ? "end delivered" : "end"); } },
+    settled: id => w.settled.delete(id),
+    serviceFor: pending => ({ start: () => w.records.push("start " + pending.id), end: async delivered => { w.records.push(`end ${pending.id} ${delivered}`); } }),
+    log: (id, line) => w.log.push(`${id} ${line}`),
     ...more,
-  });
-  return { result, sent, replies, calls, log };
+  }).finally(() => { over = true; fs.rmSync(tmp, { recursive: true, force: true }); });
+  return w;
 }
 
-test("answers of another form are ignored, clipboard.ps1 is told to carry on, and the watcher keeps waiting for its own", async () => {
-  const r = await run([{ e: { text: block("other-1") } }, { e: { tick: true }, at: MIN }, { e: { text: block("plan-5d2e") } }]);
-  assert.deepEqual(r.sent, [block("plan-5d2e")]);
-  assert.deepEqual(r.replies, ["ignore", "restore"]);
-  assert.equal(r.result.code, 0);
+test("answers in any order each go once to the chat that asked, and answering one leaves the others listening", async () => {
+  const w = start({ [A]: "chat-1", [B]: "chat-2", [C]: "chat-1" });
+  w.click(B);
+  await settle();
+  assert.deepEqual(w.store.ids().sort(), [A, C]);
+  assert.deepEqual(w.records, [`start ${A}`, `start ${B}`, `start ${C}`, `end ${B} true`], "only the answered one stops waiting on the dashboard");
+  w.click(B);
+  w.click(C);
+  w.click(A);
+  await w.finish();
+  assert.deepEqual(w.sent, [["chat-2", block(B)], ["chat-1", block(C)], ["chat-1", block(A)]]);
+  assert.deepEqual(w.replies.sort(), ["ignore 2", "restore 1", "restore 3", "restore 4"]);
 });
 
-test("the text copied around the answers block is not sent", async () => {
-  const r = await run([{ e: { text: "before it\r\n" + block("plan-5d2e").replace(/\n/g, "\r\n") + "\r\nafter it" } }]);
-  assert.deepEqual(r.sent, [block("plan-5d2e")]);
+test("a click that comes while Orca is still taking the last answer is taken at once; answers for the same chat wait their turn, and other chats' do not", async () => {
+  const release = {}, began = [];
+  const w = start({ [A]: "chat-1", [B]: "chat-1", [C]: "chat-2" }, {
+    send: ({ id }) => { began.push(id); return new Promise(r => { release[id] = () => r("m"); }); },
+  });
+  for (const id of [A, B, C]) w.click(id);
+  await settle();
+  assert.deepEqual(w.store.ids(), [B], "the one that waits its turn stays pending, for the next watcher when this one is killed");
+  assert.deepEqual(began.sort(), [A, C]);
+  release[A]();
+  await settle();
+  assert.deepEqual(began.sort(), [A, B, C]);
+  release[B](); release[C]();
+  await w.finish();
 });
 
-test("clipboard.ps1 is told to restore the clipboard only after the send worked", async () => {
-  const order = [];
-  await run([{ e: { text: block("plan-5d2e") } }], { send: async () => { order.push("send"); return "m"; }, reply: async w => { order.push(w); } });
-  assert.deepEqual(order, ["send", "restore"]);
+test("an answer that waits its turn is not sent once the session settled its question", async () => {
+  const release = {};
+  const w = start({ [A]: "chat-1", [B]: "chat-1" }, { send: ({ id }) => new Promise(r => { release[id] = () => r("m"); }) });
+  w.click(A); w.click(B);
+  await settle();
+  w.settled.add(B);
+  await w.tick();
+  release[A]();
+  await w.finish();
+  assert.deepEqual(Object.keys(release), [A]);
+  assert.deepEqual(w.replies, ["restore 1", "keep 2"]);
 });
 
-test("while the answers are being sent, the log's last line is the one that --settled reads as a watcher still sending", async () => {
-  const log = [];
+test("an answer that waits its turn is sent though its question reaches its age limit meanwhile", async () => {
+  let release;
+  const w = start({ [A]: "chat-1", [B]: "chat-1" }, { send: ({ id }) => new Promise(r => { if (id === A) release = () => r("m"); else { w.sent.push(id); r("m"); } }) });
+  w.click(A); w.click(B);
+  await settle();
+  w.clock = 72 * HOUR;
+  await w.tick();
+  release();
+  await w.finish();
+  assert.deepEqual(w.sent, [B]);
+});
+
+test("a question that is asked while the watcher runs is listened for, even when its click comes before the next tick", async () => {
+  const w = start({ [A]: "chat-1" });
+  w.add(B, "chat-2");
+  w.click(B);
+  await settle();
+  assert.deepEqual(w.sent, [["chat-2", block(B)]]);
+  w.add(C, "chat-1");
+  await w.tick();
+  assert.ok(w.records.includes("start " + C));
+  w.click(A); w.click(C);
+  await w.finish();
+});
+
+test("a request to be told more reaches the chat once and leaves the question pending; an answer right after it goes after it, once", async () => {
+  const w = start({ [A]: "chat-1" });
+  w.clock = HOUR;
+  w.copy(more(A)); w.copy(more(A));
+  await settle();
+  assert.deepEqual(w.sent, [["chat-1", more(A)]]);
+  assert.deepEqual(w.store.ids(), [A]);
+  assert.deepEqual(w.records, ["start " + A], "the dashboard still shows it as waiting");
+  assert.equal(w.log.some(l => l.includes(SENDING) || l.includes("delivered the answers")), false, "--settled does not take it for an answer");
+  w.clock += SAME_REQUEST_MS;
+  w.copy(more(A)); w.click(A); w.copy(more(A)); w.click(A);
+  await w.finish();
+  assert.deepEqual(w.sent.map(s => s[1]), [more(A), more(A), block(A)]);
+  assert.deepEqual(w.records, ["start " + A, `end ${A} true`]);
+  assert.deepEqual(w.replies.sort(), ["ignore 2", "ignore 5", "ignore 6", "restore 1", "restore 3", "restore 4"]);
+});
+
+test("an answer waits for the request that is still on its way, and a request that fails leaves the question pending", async () => {
+  let fail;
+  const w = start({ [A]: "chat-1" }, { send: (_, text) => text === more(A) ? new Promise((_, no) => { fail = no; }) : (w.sent.push(text), Promise.resolve("m")) });
+  w.clock = HOUR;
+  w.copy(more(A)); w.click(A);
+  await settle();
+  assert.deepEqual(w.sent, []);
+  fail(new Error("busy"));
+  await w.finish();
+  assert.deepEqual(w.sent, [block(A)]);
+  assert.deepEqual(w.replies, ["keep 1", "restore 2"]);
+});
+
+test("a settled question ends alone, and the watcher ends when no question is left", async () => {
+  const w = start({ [A]: "chat-1", [B]: "chat-1" });
+  w.settled.add(A);
+  await w.tick();
+  assert.deepEqual(w.store.ids(), [B]);
+  assert.ok(w.log.includes(`${A} ended: the session settled the question another way`));
+  w.settled.add(B);
+  await w.tick();
+  await w.finish();
+  assert.deepEqual(w.sent, []);
+});
+
+test("a question ends at its own age limit, and when two checks in a row do not find its chat", async () => {
+  const w = start({ [A]: "gone", [B]: "chat-1" }, { sessionAlive: async p => p.orcaSession !== "gone" });
+  w.clock = HOUR; await w.tick();
+  assert.deepEqual(w.store.ids().sort(), [A, B], "one check that does not find it is not enough");
+  w.clock = 2 * HOUR; await w.tick(); await w.tick();
+  assert.deepEqual(w.store.ids(), [B]);
+  w.clock = 71 * HOUR; await w.tick();
+  assert.deepEqual(w.store.ids(), [B]);
+  w.clock = 72 * HOUR; await w.tick();
+  await w.finish();
+});
+
+test("a send that fails keeps the block on the clipboard and leaves the other questions listening", async () => {
+  const w = start({ [A]: "chat-1", [B]: "chat-1" }, { send: async p => { if (p.id === A) throw new Error("no such chat"); return "m1"; } });
+  w.click(A); w.click(B);
+  await w.finish();
+  assert.deepEqual(w.replies, ["keep 1", "restore 2"]);
+  assert.ok(w.records.includes(`end ${A} false`) && w.records.includes(`end ${B} true`));
+  assert.deepEqual(w.log.filter(l => l.startsWith(A)).slice(1), [`${A} ${SENDING}`, `${A} could not send the answers to the chat: no such chat`, `${A} ended: the send failed`]);
+});
+
+test("a text that also holds an answer that did not reach its chat stays on the clipboard, whether that answer failed before or while the next one is sent", async () => {
+  let fail;
+  const w = start({ [A]: "chat-1", [B]: "chat-2", [C]: "chat-2" }, { send: p => p.id === A ? new Promise((_, no) => { fail = no; }) : Promise.resolve("m") });
+  w.click(A);
+  w.copy([block(A), block(B)].join("\n"));
+  await settle();
+  assert.ok(w.records.includes(`end ${B} true`), "the one that was delivered does not wait for the other");
+  assert.deepEqual(w.replies, []);
+  fail(new Error("no such chat"));
+  await settle();
+  w.copy([block(A), block(B), block(C)].join("\n"));
+  await w.finish();
+  assert.deepEqual(w.replies.sort(), ["keep 1", "keep 2", "keep 3"]);
+});
+
+test("a request to be told more that an earlier watcher delivered is not sent again with the next click", async () => {
+  const w = start({ [A]: "chat-1", [B]: "chat-1" });
+  w.copy(more(A));
+  await settle();
+  const [asked] = w.store.ids().filter(id => id === A).map(w.store.read);
+  w.click(A); w.click(B);
+  await w.finish();
+  const next = start({ [B]: "chat-1" });
+  next.store.add(asked);
+  next.copy([more(A), block(B)].join("\n"));
+  next.click(A);
+  await next.finish();
+  assert.deepEqual(next.sent.map(s => s[1]), [block(B), block(A)]);
+});
+
+test("a clipboard.ps1 that cannot be started counts as ended once", async () => {
+  const { PATH } = process.env;
+  let ends = 0;
+  try { process.env.PATH = ""; startClipboardReader({ onAnswers() {}, onEnd: () => { ends++; }, log() {} }); }
+  finally { process.env.PATH = PATH; }
+  await new Promise(r => setTimeout(r, 300));
+  assert.equal(ends, 1);
+});
+
+test("of two watchers that see the same click, one sends it", async () => {
+  const w = start({ [A]: "chat-1" });
+  assert.equal(w.store.take(A), true);
+  assert.equal(w.store.take(A), false);
+  w.click(A);
+  await w.finish();
+  assert.deepEqual(w.sent, []);
+});
+
+const formBlock = id => answersBlock({ id, questions: [{ question: "Which?" }] }, [{ pick: "other", words: "Mine" }]);
+
+test("one text can hold several blocks, as when no watcher ran: each goes once to its own chat, in order, a form's and a mini-decider's alike, and the clipboard is restored once", async () => {
+  const w = start({ [A]: "chat-1", "plan-5d2e": "chat-2", [B]: "chat-1" });
+  w.copy([block(A), formBlock("plan-5d2e"), more(B)].join("\n"));
+  await settle();
+  assert.deepEqual(w.sent, [["chat-1", block(A)], ["chat-2", formBlock("plan-5d2e")], ["chat-1", more(B)]]);
+  assert.deepEqual(w.replies, ["restore 1"]);
+  w.copy([block(A), formBlock("plan-5d2e"), more(B), block(B)].join("\n"));
+  await w.finish();
+  assert.deepEqual(w.sent.slice(3), [["chat-1", block(B)]], "what was delivered before is not sent again");
+  assert.deepEqual(w.replies, ["restore 1", "restore 2"]);
+});
+
+test("when a box was drawn anew and answered again, its last answer goes to the chat", async () => {
+  const w = start({ [A]: "chat-1" }), changed = miniAnswer({ id: A, question: "Sure?", buttons: ["Yes"] }, { pick: null, words: "No, wait" });
+  w.copy(block(A) + "\n" + changed);
+  await w.finish();
+  assert.deepEqual(w.sent, [["chat-1", changed]]);
+});
+
+test("a pending file that --settled took away, or that holds no JSON, is not waited for", async () => {
+  const w = start({ [A]: "chat-1" });
+  fs.writeFileSync(path.join(w.store.dir, B + ".json"), "");
+  w.store.take(A);
+  await w.finish();
+  assert.deepEqual(w.sent, []);
+});
+
+test("when one of several answers in a text could not be sent, the text stays on the clipboard", async () => {
+  const w = start({ [A]: "chat-1", [B]: "chat-2" }, { send: async p => { if (p.id === A) throw new Error("no such chat"); return "m1"; } });
+  w.copy(block(A) + "\n" + block(B));
+  await w.finish();
+  assert.deepEqual(w.replies, ["keep 1"]);
+});
+
+test("the text copied around the answers is neither sent nor logged", async () => {
+  const w = start({ [A]: "chat-1" });
+  w.copy("hunter2 [[bloom-decider other-1]]\r\nx\r\n[[end bloom-decider]]\r\n" + block(A).replace(/\n/g, "\r\n") + "\r\ns3cret");
+  await w.finish();
+  assert.deepEqual(w.sent, [["chat-1", block(A)]]);
+  assert.doesNotMatch(w.log.join("\n"), /hunter2|s3cret|Picked/);
+});
+
+test("while an answer is being sent, its log's last line is the one that --settled reads as a watcher still sending", async () => {
   let lastWhileSending;
-  await run([{ e: { text: block("plan-5d2e") } }], { log: l => log.push(l), send: async () => { lastWhileSending = log.at(-1); return "m"; } });
-  assert.equal(lastWhileSending, SENDING);
+  const w = start({ [A]: "chat-1" }, { send: async () => { lastWhileSending = w.log.at(-1); return "m"; } });
+  w.click(A);
+  await w.finish();
+  assert.equal(lastWhileSending, `${A} ${SENDING}`);
 });
 
-test("a failed send tells clipboard.ps1 to keep the answers block on the clipboard, and exits non-zero", async () => {
-  const r = await run([{ e: { text: "x " + block("plan-5d2e") + " y" } }], { send: async () => { throw new Error("no_active_sender_terminal"); } });
-  assert.deepEqual(r.replies, ["keep"]);
-  assert.equal(r.result.code, 1);
-  assert.ok(r.log.some(l => l.includes("no_active_sender_terminal")));
-  assert.deepEqual(r.calls, ["start", "end"]);
+test("a decider whose answer is being sent is still one whose log says how the watcher died", async () => {
+  const listening = new Map();
+  let whileSending;
+  const w = start({ [A]: "chat-1" }, { listening, send: async () => { whileSending = [...listening.keys()]; return "m"; } });
+  w.click(A);
+  await w.finish();
+  assert.deepEqual(whileSending, [A]);
+  assert.equal(listening.size, 0);
 });
 
-test("a service that cannot be reached does not stop the answers from being delivered", async () => {
-  const down = { start: () => { throw new Error("ECONNREFUSED"); }, end: async () => { throw new Error("ECONNREFUSED"); } };
-  const r = await run([{ e: { text: block("plan-5d2e") } }], { service: down });
-  assert.equal(r.result.code, 0);
-  assert.deepEqual(r.sent, [block("plan-5d2e")]);
+test("a dashboard service that cannot be told does not stop the answer from being delivered", async () => {
+  const w = start({ [A]: "chat-1" }, { serviceFor: () => ({ start() {}, end: async () => { throw new Error("ECONNREFUSED"); } }) });
+  w.click(A);
+  await w.finish();
+  assert.deepEqual(w.replies, ["restore 1"]);
 });
 
-test("the service is told when the answers were delivered", async () => {
-  const r = await run([{ e: { text: block("plan-5d2e") } }]);
-  assert.deepEqual(r.calls, ["start", "end delivered"]);
+test("a check of a chat that fails counts as the chat being there, and one that Orca never answers does not hold up a settling", async () => {
+  for (const sessionAlive of [async () => { throw new Error("Orca is not running"); }, () => new Promise(() => {})]) {
+    const w = start({ [A]: "chat-1" }, { sessionAlive });
+    for (const h of [1, 2, 3]) { w.clock = h * HOUR; await w.tick(); }
+    assert.deepEqual(w.store.ids(), [A]);
+    w.settled.add(A);
+    await w.finish();
+    assert.ok(w.log.includes(`${A} ended: the session settled the question another way`));
+  }
 });
 
-test("the watcher ends when two checks in a row find its session gone, and asks no more often than every 5 minutes", async () => {
-  let asked = 0;
-  const steps = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(m => ({ e: { tick: true }, at: m * MIN }));
-  const r = await run(steps, { sessionAlive: async () => { asked++; return false; } });
-  assert.equal(r.result.code, 3);
-  assert.match(r.result.why, /session is gone/);
-  assert.equal(asked, 2, "asked at 5 and 10 minutes");
-  assert.deepEqual(r.calls, ["start", "end"]);
-});
-
-test("a check that fails counts as the session being there", async () => {
-  const steps = [5, 10, 15, 20].map(m => ({ e: { tick: true }, at: m * MIN }));
-  const r = await run(steps, { sessionAlive: async () => { throw new Error("Orca is not running"); } });
-  assert.match(r.result.why, /clipboard.ps1 stopped/);
-});
-
-test("the watcher ends at its age limit", async () => {
-  const r = await run([{ e: { tick: true }, at: 71 * HOUR }, { e: { tick: true }, at: 72 * HOUR }, { e: { text: block("plan-5d2e") } }]);
-  assert.equal(r.result.code, 3);
-  assert.match(r.result.why, /72 hours/);
-  assert.deepEqual(r.sent, []);
-});
-
-test("a form that the session settled ends the watcher at its next tick: exit 0, the service is told it no longer waits, and clipboard.ps1 gets no answer", async () => {
-  let looks = 0;
-  const r = await run([{ e: { tick: true }, at: 2000 }, { e: { tick: true }, at: 4000 }, { e: { text: block("plan-5d2e") } }],
-    { settled: () => ++looks === 2 });
-  assert.deepEqual({ code: r.result.code, replied: r.result.replied }, { code: 0, replied: false });
-  assert.deepEqual(r.calls, ["start", "end"]);
-  assert.deepEqual(r.replies, []);
-  assert.deepEqual(r.sent, []);
-  assert.ok(r.log.includes("ended: the session settled the form another way (exit 0)"), r.log.join("\n"));
-});
-
-test("the watcher's result says whether clipboard.ps1 was told restore or keep", async () => {
-  assert.equal((await run([{ e: { text: block("plan-5d2e") } }])).result.replied, true, "restore");
-  assert.equal((await run([{ e: { text: block("plan-5d2e") } }], { send: async () => { throw new Error("x"); } })).result.replied, true, "keep");
-  assert.equal((await run([{ e: { text: block("other-1") } }])).result.replied, false, "ignore only");
-  assert.equal((await run([{ e: { text: block("plan-5d2e") } }], { reply: async () => { throw new Error("EPIPE"); } })).result.replied, false, "a reply that did not get through");
-});
-
-test("a form is settled at the next tick even while Orca has not answered about the session", async () => {
-  // The question to Orca never comes back; the tick two seconds later still sees the settling.
-  let looks = 0;
-  const r = await run([{ e: { tick: true }, at: 5 * MIN }, { e: { tick: true }, at: 5 * MIN + 2000 }],
-    { sessionAlive: () => new Promise(() => {}), settled: () => ++looks === 2 });
-  assert.equal(r.result.code, 0);
-  assert.match(r.result.why, /settled/);
+test("onlyOne lets one holder have the pipe at a time", { skip: process.platform !== "win32" && "named pipes are Windows only" }, async () => {
+  const name = `\\\\.\\pipe\\bloom-decider-test-${process.pid}`;
+  const release = await onlyOne(name);
+  assert.equal(await onlyOne(name), null);
+  await release();
+  const again = await onlyOne(name);
+  assert.equal(typeof again, "function");
+  await again();
 });
 
 test("takeSettled says true once for a settled file and takes it away", () => {
@@ -143,16 +327,11 @@ test("takeSettled says true once for a settled file and takes it away", () => {
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
-test("the watcher logs no clipboard text", async () => {
-  const r = await run([{ e: { text: "hunter2 " + block("other-1") } }, { e: { text: "s3cret " + block("plan-5d2e") } }]);
-  assert.ok(!r.log.some(l => /hunter2|s3cret|Picked/.test(l)), r.log.join("\n"));
-});
-
-test("eventQueue gives what was pushed, in order, and ends when closed", async () => {
+test("eventQueue gives what was pushed, in order, also what was pushed before it is read", async () => {
   const q = eventQueue();
-  setTimeout(() => { q.push({ tick: true }); q.push({ text: "a" }); q.close(); }, 5);
+  setTimeout(() => { q.push({ tick: true }); q.push({ text: "a" }); }, 5);
   const got = [];
-  for await (const e of q) got.push(e);
+  for await (const e of q) if (got.push(e) === 2) break;
   assert.deepEqual(got, [{ tick: true }, { text: "a" }]);
 });
 
@@ -349,13 +528,6 @@ test("with no service key, the client sends nothing", async () => {
   assert.deepEqual(seen, []);
 });
 
-test("clipboard.ps1 is given the answers block's first and last lines from decider-format.mjs", () => {
-  const args = clipboardReaderArgs("plan-5d2e", 42);
-  assert.equal(args[args.indexOf("-Start") + 1], blockStart("plan-5d2e"));
-  assert.equal(args[args.indexOf("-End") + 1], BLOCK_END);
-  assert.equal(args[args.indexOf("-ParentPid") + 1], "42");
-});
-
 test("a session counts as gone when Orca does not know it or shows no place for it; any other failure is thrown", async () => {
   const orcaSays = answer => async (...args) => { assert.deepEqual(args, ["agent", "show", "orca_session_id:s-1"]); return answer(); };
   const fails = code => () => { const e = new Error("orca agent show: " + code); e.code = code; throw e; };
@@ -365,22 +537,16 @@ test("a session counts as gone when Orca does not know it or shows no place for 
   await assert.rejects(sessionThere("s-1", orcaSays(fails("runtime_unavailable"))), /runtime_unavailable/);
 });
 
-test("the answers go into the chat with agent send, from an environment that names no calling session", async () => {
-  const env = { PATH: "p", ORCA_CLI_COMMAND: "orca.exe", ...Object.fromEntries(SESSION_IDENTITY.map(k => [k, "the chat's own"])) };
+test("the answers go into the chat with agent send, from an environment that names the chat's Orca and no calling session", async () => {
+  const env = { PATH: "p", ORCA_CLI_COMMAND: "watcher's.exe", ORCA_USER_DATA_PATH: "watcher's", ORCA_AGENT_SESSION_ID: "s-0", ORCA_AGENT_SESSION_SPAWN_TOKEN: "t", ORCA_TERMINAL_HANDLE: "h" };
+  assert.deepEqual(orcaEnvOf({ orcaEnv: { ORCA_CLI_COMMAND: "chat's.exe" } }, env), { PATH: "p", ORCA_CLI_COMMAND: "chat's.exe", ORCA_USER_DATA_PATH: undefined });
   let call;
-  const run = async (runEnv, ...args) => { call = { runEnv, args }; return { status: "accepted", receipt: { requestId: "r-1" } }; };
-  assert.equal(await sendToChat("s-1", "the block\nof answers", run, env), "r-1");
-  assert.deepEqual(call.args, ["agent", "send", "orca_session_id:s-1", "--text", "the block\nof answers"]);
-  assert.deepEqual(call.runEnv, { PATH: "p", ORCA_CLI_COMMAND: "orca.exe" });
-  assert.equal(env.ORCA_AGENT_SESSION_ID, "the chat's own", "the watcher's own environment is left as it was");
-  await assert.rejects(sendToChat("s-1", "b", async () => ({ status: "refused" }), env), /did not accept the message \(refused\)/);
-});
-
-test("parseArgs takes the watcher's arguments and refuses what is missing", () => {
-  assert.deepEqual(parseArgs(["--id", "plan-5d2e", "--name", "plan", "--topic", "A topic", "--log", "x.log"]), { id: "plan-5d2e", name: "plan", topic: "A topic", log: "x.log", maxHours: 72 });
-  assert.match(parseArgs(["--name", "plan", "--log", "x"]), /--id/);
-  assert.match(parseArgs(["--id", "Bad id", "--name", "plan", "--log", "x"]), /--id/);
-  assert.match(parseArgs(["--id", "a", "--name", "plan"]), /--log/);
+  const run = async (...args) => { call = args; return { status: "accepted", receipt: { requestId: "r-1" } }; };
+  assert.equal(await sendToChat("s-1", "the block\nof answers", run), "r-1");
+  assert.deepEqual(call, ["agent", "send", "orca_session_id:s-1", "--text", "the block\nof answers"]);
+  await assert.rejects(sendToChat("s-1", "b", async () => ({ status: "refused" })), /did not accept the message \(refused\)/);
+  const failed = Object.assign(new Error("Command failed: orca agent send --text s3cret"), { cmd: "orca agent send --text s3cret", killed: true });
+  await assert.rejects(sendToChat("s-1", "s3cret", async () => { throw failed; }), e => /killed by the time limit/.test(e.message) && !/s3cret/.test(e.message));
 });
 
 test("a signal that stops the watcher's process is logged, and it exits with code 3", () => {
@@ -429,165 +595,27 @@ test("a watcher's process that exits by itself ends its log with its exit code",
   assert.deepEqual(r.lines, ["started", "the process exited with code 3"]);
 });
 
-const trial = process.platform === "win32" && process.env.DECIDER_CLIPBOARD_TRIAL === "1";
-test("clipboard.ps1 on the real clipboard: reports only its own form's answers, never reads private content, and restores or keeps as it is told", { skip: !trial && "touches the real clipboard: set DECIDER_CLIPBOARD_TRIAL=1 on Windows", timeout: 180_000 }, async () => {
-  // Windows PowerShell 5.1 reads and writes its console in the OEM code page, so text crosses as base64.
-  const forms = "Add-Type -AssemblyName System.Windows.Forms; $c = [System.Windows.Forms.Clipboard]; ";
-  const ps = (command, input) => execFileSync("powershell.exe", ["-NoProfile", "-Command", forms + command], { encoding: "utf8", windowsHide: true, input });
-  const b64 = t => Buffer.from(t, "utf8").toString("base64");
-  const getText = () => ps("if ($c::ContainsText()) { [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($c::GetText())) } else { 'NONE' }").trim();
-  const text = () => { const t = getText(); return t === "NONE" ? null : Buffer.from(t, "base64").toString("utf8").replace(/\r\n/g, "\n"); };
-  const isMarked = () => ps("$c::ContainsData('ExcludeClipboardContentFromMonitorProcessing')").trim() === "True";
-  // Puts text on the clipboard; `marked` adds the format that password managers add.
-  const setClip = (t, marked = false) => ps("$t = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd().Trim())); " +
-    "$d = New-Object System.Windows.Forms.DataObject; $d.SetText($t); " +
-    (marked ? "$d.SetData('ExcludeClipboardContentFromMonitorProcessing', (New-Object IO.MemoryStream (,[byte[]](0,0,0,0)))); " : "") +
-    "$c::SetDataObject($d, $true)", b64(t));
-  // A picture of `w` by `h` pixels with one red pixel at (5, 7), and what the clipboard's picture
-  // reads back as: "<width>x<height> <red>,<green>,<blue> of (5, 7)", or "" when it holds none.
-  const setPicture = (w = 37, h = 23) => ps(`Add-Type -AssemblyName System.Drawing; $b = New-Object System.Drawing.Bitmap ${w}, ${h}; $b.SetPixel(5, 7, [System.Drawing.Color]::FromArgb(255, 0, 0)); $c::SetImage($b)`);
-  const picture = () => ps("if ($c::ContainsImage()) { $i = $c::GetImage(); $p = $i.GetPixel(5, 7); '' + $i.Width + 'x' + $i.Height + ' ' + $p.R + ',' + $p.G + ',' + $p.B }").trim();
-  // A list of files (two that exist), and the list that the clipboard holds.
-  const fileList = ["clipboard.ps1", "watcher.mjs"].map(f => path.join(import.meta.dirname, f));
-  const setFiles = () => ps("$s = New-Object System.Collections.Specialized.StringCollection; " + fileList.map(f => `[void]$s.Add('${f}'); `).join("") + "$c::SetFileDropList($s)");
-  const files = () => ps("if ($c::ContainsFileDropList()) { $c::GetFileDropList() -join '|' }").trim().split("|").filter(Boolean);
-  const wait = ms => new Promise(r => setTimeout(r, ms));
-  const id = "trial-7f3a";
-
-  // Starts clipboard.ps1 and returns its output lines, `answers()` (resolves with the first ANSWERS
-  // text), `reply(word)` and `exited`.
-  async function reader(parentPid = process.pid) {
-    const child = spawn("powershell.exe", clipboardReaderArgs(id, parentPid), { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
-    const lines = [];
-    let ready;
-    const isReady = new Promise(r => { ready = r; });
-    readline.createInterface({ input: child.stdout }).on("line", l => { lines.push(l); if (l === "READY") ready(); });
-    const exited = new Promise(r => child.on("close", r));
-    await isReady;
-    const answers = async () => {
-      for (let i = 0; i < 40 && !lines.some(l => l.startsWith("ANSWERS ")); i++) await wait(150);
-      const line = lines.find(l => l.startsWith("ANSWERS "));
-      return line ? Buffer.from(line.slice(8), "base64").toString("utf8").replace(/\r\n/g, "\n") : null;
-    };
-    return { child, lines, answers, exited, reply: w => child.stdin.write(w + "\n") };
-  }
-
-  const original = ps("$c::ContainsText()").trim() === "True" ? Buffer.from(getText(), "base64").toString("utf8") : null;
-  const children = [];
+/** Runs `script` of this folder with an empty folder and a clipboard of its own, and returns the JSON that it wrote. */
+function runPrivately(script) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "watcher-trial-"));
   try {
-    // restore: the earlier text comes back; another form's block is not reported.
-    let r = await reader(); children.push(r.child);
-    setClip("text with a block of another form\n" + block("other-9c1b"));
-    await wait(1000);
-    setClip("the text from before");
-    await wait(1000);
-    setClip(block("other-9c1b"));   // not kept as what to put back
-    await wait(1000);
-    const wrapped = "copied before it\n" + block(id) + "\ncopied after it";
-    setClip(wrapped);
-    assert.equal(await r.answers(), wrapped);
-    assert.equal(r.lines.filter(l => l.startsWith("ANSWERS ")).length, 1, r.lines.join("\n"));
-    await wait(600);
-    assert.equal(text(), wrapped, "the block stays until the watcher answers");
-    r.reply("restore");
-    assert.equal(await r.exited, 0);
-    assert.equal(text(), "the text from before");
-    assert.deepEqual(r.lines.filter(l => l.startsWith("ERROR")), []);
+    const result = path.join(dir, "result.json");
+    execFileSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(import.meta.dirname, "private-clipboard.ps1"),
+      `"${process.execPath}" "${path.join(import.meta.dirname, script)}" "${dir}" "${result}"`], { stdio: "pipe", windowsHide: true });
+    return JSON.parse(fs.readFileSync(result, "utf8"));
+  } finally { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); }
+}
+const onWindows = { skip: process.platform !== "win32" && "clipboard.ps1 is Windows only", timeout: 180_000 };
 
-    // keep: the block stays.
-    r = await reader(); children.push(r.child);
-    setClip(block(id));
-    assert.equal(await r.answers(), block(id));
-    r.reply("keep");
-    assert.equal(await r.exited, 0);
-    assert.equal(text(), block(id));
+test("the real clipboard.ps1 reports blocks, never reads private content, and restores or keeps as it is told", onWindows, () => {
+  assert.equal(runPrivately("clipboard-trial.mjs").error, undefined);
+});
 
-    // restore after a newer copy: the newer content stays.
-    r = await reader(); children.push(r.child);
-    setClip("older text");
-    await wait(800);
-    setClip(block(id));
-    assert.equal(await r.answers(), block(id));
-    setClip("a newer copy");
-    await wait(400);
-    r.reply("restore");
-    assert.equal(await r.exited, 0);
-    assert.equal(text(), "a newer copy");
-
-    // Marked content: never reported, never put back; restore clears the clipboard.
-    r = await reader(); children.push(r.child);
-    setClip("hunter2 " + block(id), true);
-    await wait(1500);
-    assert.deepEqual(r.lines.filter(l => l.startsWith("ANSWERS ")), [], "marked content is not read");
-    setClip(block(id));
-    assert.equal(await r.answers(), block(id));
-    r.reply("restore");
-    assert.equal(await r.exited, 0);
-    assert.equal(text(), null, "the clipboard is cleared");
-    assert.equal(isMarked(), false);
-    assert.deepEqual(r.lines.filter(l => l.startsWith("ERROR")), []);
-
-    // A block that is on the clipboard already when the script starts is reported; restore leaves
-    // the clipboard empty, since nothing was there before it.
-    setClip(block(id));
-    r = await reader(); children.push(r.child);
-    assert.equal(await r.answers(), block(id));
-    r.reply("restore");
-    assert.equal(await r.exited, 0);
-    assert.equal(text(), null);
-    assert.equal(picture(), "");
-
-    // A picture on the clipboard before the block is there again after restore, put back from its
-    // device-independent bitmap: Windows Forms reads it back as a picture of the same size, with
-    // the red pixel where it was.
-    setPicture();
-    assert.equal(picture(), "37x23 255,0,0");
-    r = await reader(); children.push(r.child);
-    setClip(block(id));
-    assert.equal(await r.answers(), block(id));
-    r.reply("restore");
-    assert.equal(await r.exited, 0);
-    assert.equal(picture(), "37x23 255,0,0");
-
-    // A picture of more than 16 MB (2600 by 2600 pixels) is not kept: restore empties the clipboard.
-    setPicture(2600, 2600);
-    r = await reader(); children.push(r.child);
-    setClip(block(id));
-    assert.equal(await r.answers(), block(id));
-    r.reply("restore");
-    assert.equal(await r.exited, 0);
-    assert.equal(picture(), "");
-    assert.equal(text(), null);
-
-    // So is a list of files.
-    setFiles();
-    r = await reader(); children.push(r.child);
-    setClip(block(id));
-    assert.equal(await r.answers(), block(id));
-    r.reply("restore");
-    assert.equal(await r.exited, 0);
-    assert.deepEqual(files(), fileList);
-    assert.deepEqual(r.lines.filter(l => l.startsWith("ERROR")), []);
-
-    // -ParentPid 0 watches no process and still reports the answers.
-    r = await reader(0); children.push(r.child);
-    setClip(block(id));
-    assert.equal(await r.answers(), block(id));
-    r.reply("keep");
-    assert.equal(await r.exited, 0);
-
-    // A parent that is gone already: it exits at once, without READY.
-    const gone = spawn(process.execPath, ["-e", "0"]);
-    await new Promise(res => gone.on("close", res));
-    const late = spawn("powershell.exe", clipboardReaderArgs(id, gone.pid), { windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
-    children.push(late);
-    let said = "";
-    late.stdout.on("data", d => { said += d; });
-    assert.equal(await new Promise(res => late.on("close", res)), 0);
-    assert.equal(said, "");
-  } finally {
-    for (const c of children) c.kill();
-    if (original) setClip(original);
-    else ps("$c::Clear()");
-  }
+test("the real watcher and clipboard.ps1: what was clicked while no watcher ran, and after one was killed, arrives once and in order when the next one starts; answers a tenth of a second apart all arrive, while Orca takes a second for each; and the clipboard then holds what it held before", onWindows, () => {
+  const { error, asked, sent, clipboard, left, watchers, logs } = runPrivately("watcher-trial.mjs");
+  assert.equal(error, undefined);
+  for (const chat of ["chat-0", "chat-1"]) assert.deepEqual(sent.filter(s => s[0].endsWith(chat)), asked.filter(s => s[0].endsWith(chat)), logs);
+  assert.equal(clipboard, "the developer's own copy");
+  assert.deepEqual(left, []);
+  assert.equal(watchers, 2, "the one that was killed and the next one, though more were asked for");
 });

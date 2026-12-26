@@ -374,6 +374,38 @@ export async function copyText(text, { execFirst = false } = {}) {
 }
 
 /**
+ * Starts to listen to the chat's other pages, and returns the function that copies a block of answers
+ * for the watcher, after the blocks that those pages copied before it, and resolves to whether that
+ * worked. While no watcher runs, each copy replaces the last one, so without those blocks only the
+ * last click would be left. The watcher skips the ones that it delivered. A page calls this once, as
+ * it is drawn, so that it hears what is copied from then on.
+ */
+export function watcherCopier() {
+  // The blocks that the chat's pages have copied for the watcher, as far as this page has heard.
+  const copied = new Set();
+  // The order counts, since the watcher takes the last answer of a box that was answered twice.
+  const putLast = block => { copied.delete(block); copied.add(block); };
+  // Orca shows each page in a sandboxed frame, which can neither read the clipboard nor store
+  // anything, but can post messages to the frames beside it.
+  const tellNeighbours = message => { for (let n = 0; n < parent.length; n++) if (parent[n] !== window) parent[n].postMessage(message, "*"); };
+  addEventListener("message", ({ data, source }) => {
+    // An option's own frame lies inside this page, and may not hear the answers.
+    if (!Array.isArray(data?.deciderBlocks) || source?.parent !== parent) return;
+    data.deciderBlocks.forEach(putLast);
+    if (data.asks) source.postMessage({ deciderBlocks: [...copied] }, "*");
+  });
+  // Asks for what was copied before this page was drawn.
+  tellNeighbours({ deciderBlocks: [], asks: true });
+  return async block => {
+    const earlier = [...copied].filter(b => b !== block);
+    if (!(await copyText([...earlier, block].join("\n"), { execFirst: true }))) return false;
+    putLast(block);
+    tellNeighbours({ deciderBlocks: [...copied] });
+    return true;
+  };
+}
+
+/**
  * Draws `decider` into `element` and keeps it drawn as the person answers. A pick, a click or a
  * send draws the view again from its state, keeping the focus; typing in a text box draws only
  * what afterTyping says. Picking an option while suspended ends the suspension.

@@ -49,7 +49,7 @@ button.link:hover{text-decoration-color:currentColor}
 <main id="mini"></main>
 <script>
 /*CODE*/
-mountMini(document.getElementById("mini"), JSON.parse(document.getElementById("mini-decider").textContent));
+mountMini(document.getElementById("mini"), JSON.parse(document.getElementById("mini-decider").textContent), { send: watcherCopier() });
 </script>
 </body>
 </html>

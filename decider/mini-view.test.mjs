@@ -9,7 +9,8 @@ const mini = { id: "mini-0a1b2c3d", question: "Keep `a.json`, as [agreed](https:
 /** Mounts `mini` in a stand-in for a page element. `click` clicks a button by its data attributes. */
 function mount({ copy = async () => true } = {}) {
   const copied = [], on = {}, element = { innerHTML: "", addEventListener: (type, listener) => { on[type] = listener; } };
-  mountMini(element, mini, { copy: async text => { copied.push(text); return copy(copied.length); } });
+  const record = async text => { copied.push(text); return copy(copied.length); };
+  mountMini(element, mini, { send: record, copy: record });
   const target = { tagName: "TEXTAREA" };
   return {
     copied, html: () => element.innerHTML,
