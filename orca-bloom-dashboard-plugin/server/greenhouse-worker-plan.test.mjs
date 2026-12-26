@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cleanSettings, cleanValues, plan, shutDownReason, hoursBegan, restBegan, restWindow, restNow, supervisorOf, workerShareBeside, workerGate, mayWorkBeforeUsage, workToTake, startDecision, startsInFlight, slept, workerChatIds, START_PROMPT, ORCA_CONTINUE_PROMPT, DEFAULTS, VALUE_DEFAULTS } from "./greenhouse-worker-plan.mjs";
+import { cleanSettings, cleanValues, plan, shutDownReason, hoursBegan, restBegan, restWindow, restNow, supervisorOf, workerShareBeside, workerGate, mayWorkBeforeUsage, workToTake, startDecision, startsInFlight, slept, workerChatIds, nextWake, wakeSchedule, wakeTimerSetting, keepAwakeReason, START_PROMPT, ORCA_CONTINUE_PROMPT, DEFAULTS, VALUE_DEFAULTS } from "./greenhouse-worker-plan.mjs";
 
 // November 2026: the 19th and the 26th are Thursdays. Times are local, as the plan's are.
 const at = (day, hour, minute = 0) => new Date(2026, 10, day, hour, minute);
@@ -389,4 +389,85 @@ test("only the chats that the service started count as worker sessions, never a 
   assert.deepEqual(workerChatIds(chats), ["worker", "just-started", "no-ask-yet", "empty-ask", "cut-in-the-prompt", "continued"]);
   // For the shutdown check, a chat with a person or another agent counts too, but never the Home Chat or a closed one.
   assert.deepEqual(workerChatIds(chats, { people: true }), ["worker", "just-started", "no-ask-yet", "empty-ask", "cut-in-the-prompt", "continued", "person", "agent", "person-quoting"]);
+});
+
+// The worker's settings for the wake timer: on the days given, with a share of the week, and the
+// choice to wake the machine.
+const waking = (days, start, end, changes = {}) => cleanSettings({ wakeForWorkerHours: true, workerHours: { days, start, end }, values: { weekShare: 0.5 }, ...changes });
+
+test("the wake timer is set for the start of the worker's next hours", () => {
+  // Thursday the 19th at 15:00, before hours of 17:30 to 21:00.
+  assert.deepEqual(nextWake(waking([0, 1, 2, 3, 4, 5, 6], "17:30", "21:00"), at(19, 15)), at(19, 17, 30));
+  // After Thursday's hours have ended, Friday's start.
+  assert.deepEqual(nextWake(waking([0, 1, 2, 3, 4, 5, 6], "17:30", "21:00"), at(19, 21, 30)), at(20, 17, 30));
+});
+
+test("the wake timer skips the worker's days off", () => {
+  // Hours on Mondays (1) and Saturdays (6) only; from Thursday the 19th, the next start is Saturday the 21st.
+  assert.deepEqual(nextWake(waking([1, 6], "18:00", "21:00"), at(19, 12)), at(21, 18));
+  // After Saturday's hours, Monday the 23rd.
+  assert.deepEqual(nextWake(waking([1, 6], "18:00", "21:00"), at(21, 22)), at(23, 18));
+});
+
+test("hours that run past midnight start on their own day and are re-checked into the next", () => {
+  const overnight = waking([4], "17:30", "07:00");   // Thursdays only, until Friday 7:00
+  assert.deepEqual(nextWake(overnight, at(19, 9)), at(19, 17, 30));
+  // Under way: every two hours from the start, at 19:30, 21:30, ... 5:30 on Friday.
+  assert.deepEqual(nextWake(overnight, at(19, 17, 30)), at(19, 19, 30));
+  assert.deepEqual(nextWake(overnight, at(19, 17, 45)), at(19, 19, 30));
+  assert.deepEqual(nextWake(overnight, at(19, 23, 40)), at(20, 1, 30));
+  assert.deepEqual(nextWake(overnight, at(20, 4)), at(20, 5, 30));
+  // 7:30 would be after the end, and 6:50 is too close to it to re-check, so the next is the next Thursday.
+  assert.deepEqual(nextWake(overnight, at(20, 5, 45)), at(26, 17, 30));
+  // Friday is a day off, so the span that Thursday's runs into is the only one that day.
+  assert.deepEqual(nextWake(overnight, at(20, 12)), at(26, 17, 30));
+});
+
+test("no re-check wake comes too close to the end of the worker's hours", () => {
+  // Hours of 18:00 to 20:15: 20:00 would leave a quarter of an hour, so the next is tomorrow's start.
+  assert.deepEqual(nextWake(waking([0, 1, 2, 3, 4, 5, 6], "18:00", "20:15"), at(19, 18, 30)), at(20, 18));
+});
+
+test("the wake timer's schedule starts on the worker's days and re-checks every two hours until half an hour before the end", () => {
+  // 17:30 to 7:00 is 13.5 hours; re-checks run for 13 of them: 19:30, 21:30, ... 5:30, as nextWake gives above.
+  assert.deepEqual(wakeSchedule(waking([1, 2, 3, 4, 5], "17:30", "07:00")), { days: [1, 2, 3, 4, 5], start: "17:30", repeatMinutes: 120, forMinutes: 780 });
+  // Hours too short for a re-check wake only at their start.
+  assert.deepEqual(wakeSchedule(waking([6], "18:00", "20:15")), { days: [6], start: "18:00", repeatMinutes: 0, forMinutes: 0 });
+  assert.deepEqual(wakeSchedule(waking([6], "18:00", "20:30")), { days: [6], start: "18:00", repeatMinutes: 120, forMinutes: 120 });
+});
+
+test("no wake timer unless the developer chose it and the worker has a share and hours", () => {
+  for (const s of [
+    waking([0, 1, 2, 3, 4, 5, 6], "17:30", "21:00", { wakeForWorkerHours: false }),
+    waking([0, 1, 2, 3, 4, 5, 6], "17:30", "21:00", { values: { weekShare: 0 } }),
+    waking([], "17:30", "21:00"),
+  ]) {
+    assert.equal(wakeSchedule(s), null);
+    assert.equal(nextWake(s, at(19, 12)), null);
+  }
+});
+
+test("Allow wake timers is read from powercfg's two indexes, in whatever language Windows speaks", () => {
+  const output = (ac, dc, label = "Current AC Power Setting Index", dcLabel = "Current DC Power Setting Index") => [
+    "Power Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (Balanced)",
+    "    Power Setting GUID: bd3b718a-0680-4d9d-8ab2-e1d2b4ac806d  (Allow wake timers)",
+    "      Possible Setting Index: 000",
+    "      Possible Setting Friendly Name: Disable",
+    "      Possible Setting Index: 001",
+    `    ${label}: 0x0000000${ac}`,
+    `    ${dcLabel}: 0x0000000${dc}`,
+    "",
+  ].join("\r\n");
+  assert.deepEqual(wakeTimerSetting(output(1, 0)), { ac: "on", dc: "off" });
+  assert.deepEqual(wakeTimerSetting(output(0, 2)), { ac: "off", dc: "important" });
+  assert.deepEqual(wakeTimerSetting(output(2, 1, "Index du paramètre d'alimentation secteur actuel", "Index du paramètre batterie actuel")), { ac: "important", dc: "on" });
+  assert.equal(wakeTimerSetting("This command requires administrator privileges."), null);
+  assert.equal(wakeTimerSetting(undefined), null);
+});
+
+test("the machine is kept awake while a session of the worker is at work or starting", () => {
+  assert.equal(keepAwakeReason({ atWork: 1, starting: 0 }), "1 session is at work");
+  assert.equal(keepAwakeReason({ atWork: 2, starting: 1 }), "2 sessions are at work");
+  assert.equal(keepAwakeReason({ atWork: 0, starting: 1 }), "a session of the worker is starting");
+  assert.equal(keepAwakeReason({ atWork: 0, starting: 0 }), null);
 });
