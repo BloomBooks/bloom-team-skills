@@ -16,7 +16,7 @@ The Bloom Team development process with `preflight`:
 
 <img width="600" alt="image" src="https://github.com/user-attachments/assets/55ffd9ad-dad6-4ced-8c03-b250a589fc3a" />
 
-When you're done with a fix or feature, run `/preflight`. It will:
+When you're done with a fix or feature, run `/preflight`. If the PR adds something new, it first runs `do-we-need-this`, and stops to ask you if a large part could go. Then it will:
 
 1. **Typecheck, lint, and run the affected tests**, fixing what's safely fixable.
 2. Do a **local code review** and loop until the only issues left need your input (but it won't ask yet). By default that's a light single-pass review; ask for a "thorough review" to get the full `/code-review` + fix loop, or "without review" to skip it.
@@ -59,6 +59,7 @@ Preflight's final gift is a single report, auto-opened in your browser, that is 
 | `release-readiness`        | What holds up publishing the next beta and release: the changes waiting in TeamCity for every live Beta Publish and Release Publish config, which of their cards aren't resolved, and the version's open cards whose code isn't in yet. |
 | `one-at-a-time-pr-sequence` | Split a large PR into a sequence of PRs, each based on master and merged before the next is cut, with master working after each merge. |
 | `walkaround`               | Look at a whole PR and ask whether its code is something we'd be proud of: one job done in one place, names and comments that fit the final version, no dead code. Refactors without changing behavior, fixes the bugs that a test or a run shows, and asks about the rest. Preflight runs it at the start and again after fixes for review comments. |
+| `do-we-need-this`          | Have an agent that did not work on a change ask whether each thing it adds should exist, or whether documentation, something we already have, or nothing would do. Works on a plan, before anything is built, and on a PR; preflight runs it first. |
 | `papercut`                 | Log small dev/agent/tooling friction to a per-repo `PAPERCUTS.md` without derailing the task; trim mode triages the backlog.                                                            |
 | `add-human-test-ideas`     | Write the test ideas that need a human tester (nothing an automated test can check): leads with a plain-language explanation of how the feature works, then do-this-expect-that ideas, then the risky parts to watch. |
 | `upload-bloom-book`        | Upload a book or a collection to Bloom Library from the command line (`Bloom.exe login` and `Bloom.exe upload`), on dev unless the developer asks for production. |

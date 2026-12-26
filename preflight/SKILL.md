@@ -13,7 +13,7 @@ human review/merge; it does not ship or promote anything itself.
 **Core principle:** front-load all autonomous work. Batch every human decision into the final
 report. When the user's attention returns, the only things left should be ones that genuinely
 need them. Do **not** stop mid-run to ask, except where "A required step that did not run"
-below says to.
+or Phase 1's "Do we need this?" says to.
 
 If the branch turns out to have nothing new (no uncommitted work, no commits beyond the base,
 or a PR already clean), still run the gauntlet against the current HEAD — preflight is
@@ -289,9 +289,9 @@ for the `autoMode.allow` / `permissions.allow` setup that unblocks it.
 
 ## A required step that did not run
 
-These steps are required: the local review (unless the user asked for "without review"), the
-walkaround and its `/simplify` (on the same terms), Devin (unless Phase 4 step 5 substitutes a
-reviewer for it), and the related tests of Phase 4 step 4. A required step that did not run,
+These steps are required: the local review (unless the user asked for "without review"), "Do we
+need this?" when it applies and the walkaround and its `/simplify` (all on the same terms), Devin
+(unless Phase 4 step 5 substitutes a reviewer for it), and the related tests of Phase 4 step 4. A required step that did not run,
 because a tool was missing, an agent could not be started, or the step failed before it finished,
 makes the run incomplete. So does a required reviewer recorded as "timed out after N min" under
 the terminal-state rule: it never finished reviewing the code, so the code has not had that review.
@@ -350,6 +350,7 @@ phase says "each reviewer" and means this list:
  omitted. The walkaround (Phase 1) gets a row of its own, written from the walkaround's report
  in this run: what it changed, what went to the decision report, or "nothing to change". With no
  walkaround run on this PR's checkout in this run, the row says "not run", never a result.
+ "Do we need this?" (Phase 1) gets a row too: its verdicts in a few words, or why it did not apply.
 2. **Devin** — available for **every** GitHub PR in a public repository via its review page
  (`https://devinreview.com/<owner>/<repo>/pull/<n>`, alias of `app.devin.ai/review/…` —
  literally the PR's `github.com` URL with the host swapped). It needs **no GitHub app, no CI
@@ -556,6 +557,27 @@ use it for all later board moves. If none, skip board steps silently.
 
 **Progress:** `progress local running` now; `progress local done` (or `failed`) when the gate is
 clean or capped.
+
+**Do we need this? First, at every level except "without review".** This step comes before the tests and
+the reviews so that nobody polishes code that should go.
+
+- **It applies** when the PR adds something that users, other programs or maintainers will have to
+  live with: a command, a setting, an API call, UI, a mechanism, an option. It does not apply to a
+  test-only change, or to a bug fix that adds no new mechanism.
+- **Judge only what is new.** The PR description's `Do we need this?` line (below) names what
+  earlier runs judged. Leave those things out of the list, unless one has grown to do more than it
+  did, and never raise again what the developer decided to keep. With nothing new, the step does
+  not apply.
+- **Run** the `do-we-need-this` skill.
+- **When its DROP and SMALLER verdicts would together remove 100 or more production lines**, ask
+  the developer now with a full decider, before any other review: `progress local failed "should
+  <thing> stay?"`, then `progress local running` once they answer. Carry out the answers and go on
+  with the run. With fewer lines, go on, and make these the first questions of the decision report.
+  Either way, each question says how many lines would go and exactly what would be lost, and nothing
+  is removed without the developer's answer.
+- **Record it** in one line above the `Test of the change:` line, wherever that line goes: `Do we
+  need this? Judged: <things>. Kept by the developer's decision: <thing>, <their reason>.` Phase 3
+  writes it, and later runs add to it.
 
 **The fast gate — run at every level, and before every push:** repeat until **typecheck**,
 then **lint**, then **fast tests** (only changed/related tests, non-watch) all pass. Fix
