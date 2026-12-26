@@ -10,7 +10,8 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { pendingStore, ensureWatcher, processRunning } from "./watcher.mjs";
+import { pendingStore, ensureWatcher } from "./pending.mjs";
+import { processRunning } from "./watcher.mjs";
 import { answersBlock, miniAnswer, miniTellMore, asWritten } from "./decider-format.mjs";
 
 const [dir, resultFile] = process.argv.slice(2);

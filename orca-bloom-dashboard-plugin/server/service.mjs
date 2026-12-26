@@ -69,7 +69,7 @@ import { quickRead, applyQuick } from "./quick-check.mjs";
 import { yt } from "./gather.mjs";
 import { writeProse, writeStanding, writeReleaseNotes, digestOf, proseUsage, config, llmDir, SETTLE_MS } from "./prose.mjs";
 import { addDecider, getDecider, deciderPage, answerDecider, waitForAnswers, waitingDeciders, dropDecider, endDecider, isAbandoned } from "./deciders.mjs";
-import { ensureWatcher } from "../../decider/watcher.mjs";
+import { ensureWatcher } from "../../decider/pending.mjs";
 import { cardOf, questionOf, agentState, readProgress, progressDir } from "./row-facts.mjs";
 import { ownReview, pool } from "./own-review.mjs";
 import { prComments } from "./pr-comments.mjs";

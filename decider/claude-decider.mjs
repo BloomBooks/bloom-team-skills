@@ -47,7 +47,8 @@ import crypto from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import * as forms from "./build-form.mjs";
-import { describeWatcherLog, processRunning, serviceAddress, serviceHeaders, watcherFiles, endServiceRecord, recordGone, pendingStore, ensureWatcher, TICK_MS } from "./watcher.mjs";
+import { describeWatcherLog, processRunning, serviceAddress, serviceHeaders, watcherFiles, endServiceRecord, recordGone, TICK_MS } from "./watcher.mjs";
+import { pendingStore, ensureWatcher } from "./pending.mjs";
 import { FORM_ID } from "./decider-format.mjs";
 import { escapeHtml } from "./decider-view.mjs";
 import { withoutOrcaSession } from "../orca-bloom-dashboard-plugin/server/orca-call.mjs";
@@ -96,7 +97,7 @@ export const pageFileName = (name, id) => `decider-${name}-${id}.html`.replace(/
 /** The title of the page in the chat: `before` and the topic, at most 120 characters, with no `"`, `{`, `}` or backslash. */
 export const visualTitle = (topic, before = "Decisions: ") => (before + topic).replace(/["{}\\]/g, "").replace(/\s+/g, " ").trim().slice(0, 120);
 
-/** The pending record (watcher.mjs's pendingStore) of a decider shown in the chat that `env` is the environment of. */
+/** The pending record (pending.mjs) of a decider shown in the chat that `env` is the environment of. */
 function pendingIn(env, { id, name, topic, cwd, createdAt }) {
   const { ORCA_USER_DATA_PATH, ORCA_CLI_COMMAND } = withoutOrcaSession(env);
   return { id, name, topic, cwd, orcaSession: env.ORCA_AGENT_SESSION_ID, orcaEnv: { ORCA_USER_DATA_PATH, ORCA_CLI_COMMAND }, createdAt };

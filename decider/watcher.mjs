@@ -1,5 +1,5 @@
 // The watcher: waits for the developer's answers to every decider that is shown in a chat, forms and
-// mini-deciders alike, and sends each into the chat that asked. ensureWatcher starts it.
+// mini-deciders alike, and sends each into the chat that asked. pending.mjs's ensureWatcher starts it.
 //
 //   node watcher.mjs        (it takes no arguments)
 //
@@ -10,13 +10,13 @@
 // behind a turn that is running. A mini-decider can also ask to be told more, which goes to the chat
 // in the same way and leaves the question pending.
 //
-// Each pending decider is a file in the OS temp folder (pendingStore), which claude-decider.mjs
+// Each pending decider is a file in the OS temp folder (pending.mjs), which claude-decider.mjs
 // writes before it starts this. The watcher takes the file away when it takes the answer, so an
 // answer is sent only once. The files outlive the watcher, which Windows kills without a word when
 // it shuts down. So whoever finds pending files and no watcher starts one (ensureWatcher): the
 // dashboard service looks every few seconds, from the moment Orca starts it, and
 // claude-decider.mjs looks each time it shows a decider. What was clicked meanwhile is still on the
-// clipboard, with the earlier clicks before it (decider-view.mjs's copyForWatcher), and a watcher
+// clipboard, with the earlier clicks before it (decider-view.mjs's watcherCopier), and a watcher
 // looks at the clipboard as it starts.
 //
 // One process serves every chat. It holds a named pipe while it runs, which Windows gives to one
@@ -41,17 +41,18 @@
 // after 72 hours. Each decider has its own log (watcherFiles), which records what happened and never
 // any clipboard text; describeWatcherLog reads it for `claude-decider.mjs --settled`.
 import { spawn } from "node:child_process";
-import crypto from "node:crypto";
 import fs from "node:fs";
-import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
 import { fileURLToPath } from "node:url";
 import { asWritten, blocksIn, isTellMore, BLOCK_MARK, BLOCK_END } from "./decider-format.mjs";
-import { orca, orcaWithEnv, ORCA_TIMEOUT_MS } from "../orca-worktrees.mjs";
+import { deciderTemp, pendingStore, onlyOne, pipeOf } from "./pending.mjs";
+import { orcaWithEnv, ORCA_TIMEOUT_MS } from "../orca-worktrees.mjs";
 import { withoutOrcaSession, orcaFailure } from "../orca-bloom-dashboard-plugin/server/orca-call.mjs";
 import { isMain } from "../is-main.mjs";
+
+/** @typedef {import("./pending.mjs").Pending} Pending */
 
 const HOUR = 3600e3;
 /** How long the watcher waits for the answers to a decider at most. */
@@ -64,9 +65,6 @@ export const SESSION_CHECK_MS = 5 * 60_000;
  */
 export const TICK_MS = 2000;
 const CLIPBOARD_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), "clipboard.ps1");
-
-/** The folder in the OS temp folder that holds the watchers' files and the answers they send. */
-export const deciderTemp = (tmp = os.tmpdir()) => path.join(tmp, "bloom-decider");
 
 /**
  * The files of the watcher of the form `id`, in the OS temp folder: its log, the file by which the
@@ -82,6 +80,8 @@ export function watcherFiles(id, tmp = os.tmpdir()) {
 
 /** How the last line starts that the watcher's process writes to its log as it exits through Node. */
 const EXITED = "the process exited with code ";
+/** How the line starts that the watcher logs when it begins to listen for a decider. */
+const STARTED = "started for the ";
 
 /**
  * Makes the watcher's process log why it dies, whatever the cause: an uncaught error or rejection
@@ -111,6 +111,8 @@ export function processRunning(pid) {
  * with a margin.
  */
 export const SENDING = "sending the answers to the chat";
+/** How the line starts that the watcher logs once Orca has answered, when it took the answers and when it did not. */
+const DELIVERED = "delivered the answers to the chat", NOT_SENT = "could not send the answers to the chat";
 const SENDING_MS = ORCA_TIMEOUT_MS + 30_000;
 
 /**
@@ -128,25 +130,25 @@ export function describeWatcherLog(logText, { isRunning = processRunning, now = 
     const m = /^(\S+) \[(\d+)\] (.*)$/.exec(l);
     return m ? { at: m[1], pid: Number(m[2]), text: m[3] } : { at: "an unknown time", pid: null, text: l };
   });
-  const last = lines.at(-1);
-  const isEnd = l => /^(ended: |crashed on |stopped by )/.test(l.text);
+  const starts = (l, ...words) => words.some(w => l.text.startsWith(w));
+  const isEnd = l => starts(l, "ended: ", "crashed on ", "stopped by ");
   const sendAt = lines.findLastIndex(l => l.text === SENDING);
   const send = lines[sendAt];
-  const sendEnded = lines.slice(sendAt + 1).some(l => isEnd(l) || /^(delivered the answers to the chat|could not send the answers to the chat|the process exited with code )/.test(l.text));
+  const sendEnded = lines.slice(sendAt + 1).some(l => isEnd(l) || starts(l, DELIVERED, NOT_SENT, EXITED));
   if (send && !sendEnded && now() - Date.parse(send.at) < SENDING_MS && isRunning(send.pid)) {
     return { sending: true, how: `its watcher (process ${send.pid}) is still sending the answers to the chat, which it began at ${send.at}`,
       then: "Wait a few minutes for the answers to arrive in this chat; if none do, run this command again." };
   }
-  const exited = last?.text.startsWith(EXITED);
-  const then = lines.some(l => l.text.startsWith("delivered the answers to the chat")) ? ""
+  const then = lines.some(l => starts(l, DELIVERED)) ? ""
     : "If the developer pressed Send on the form, its answers reached nobody: ask them to press Copy answers on the form and paste the answers into this chat.";
-  if (!last) return { how: "its watcher left no log, so it never started", then };
-  if (!exited && !isEnd(last)) {
+  if (!lines.length) return { how: "its watcher left no log, so it never started", then };
+  // A watcher may log more after a decider's end line, such as what the dashboard service answered,
+  // and when it was killed, the next one starts for the decider in the same log.
+  const end = lines.findLast(l => isEnd(l) || starts(l, STARTED));
+  if (!end || !isEnd(end)) {
+    const last = lines.at(-1);
     return { how: `its watcher was killed from outside without a word (by Task Manager, or by Windows ending the process tree that it ran in); its log's last line, at ${last.at}: "${last.text}"`, then };
   }
-  // An exit that came with no end line of its own (the watcher could not run) is explained by
-  // the line before it.
-  const end = lines.findLast(isEnd) || (exited && lines.at(-2)) || last;
   return { how: `its watcher had ended at ${end.at}: "${end.text}"`, then };
 }
 
@@ -283,7 +285,8 @@ export function startClipboardReader({ onAnswers, onEnd, log, parentPid = proces
   });
   let err = "";
   child.stderr.on("data", d => { err += d; });
-  child.on("error", e => { log("could not start clipboard.ps1: " + e.message); onEnd(); });
+  child.on("error", e => log("could not start clipboard.ps1: " + e.message));
+  // This comes after a failed start too.
   child.on("close", code => { if (code) log(`clipboard.ps1 exited ${code}: ${err.trim().split("\n")[0] || "no message"}`); onEnd(); });
   // Resolves once the word is written, so that the watcher does not exit before clipboard.ps1 has it.
   const reply = word => new Promise((resolve, reject) => child.stdin.write(word + "\n", e => e ? reject(e) : resolve()));
@@ -306,14 +309,12 @@ export const rememberIn = (file, log) => sid => {
 /** A queue of events that `watch` reads with `for await`. */
 export function eventQueue() {
   const items = [];
-  let wake = null, closed = false;
+  let wake = null;
   return {
     push(e) { items.push(e); wake?.(); },
-    close() { closed = true; wake?.(); },
     async *[Symbol.asyncIterator]() {
       for (;;) {
         if (items.length) { yield items.shift(); continue; }
-        if (closed) return;
         await new Promise(r => { wake = r; });
         wake = null;
       }
@@ -321,25 +322,22 @@ export function eventQueue() {
   };
 }
 
-// The environment variables from which the orca CLI takes the session that calls it.
-export const SESSION_IDENTITY = ["ORCA_AGENT_SESSION_ID", "ORCA_AGENT_SESSION_SPAWN_TOKEN", "ORCA_TERMINAL_HANDLE", "ORCA_STRUCTURED_SESSION", "ORCA_CHAT_SCRATCH_DIR"];
-
-/** `env` without the variables that name the calling session. */
-export function withoutSessionIdentity(env) {
-  const out = { ...env };
-  for (const k of SESSION_IDENTITY) delete out[k];
-  return out;
-}
+/**
+ * The environment in which the orca CLI reaches the chat of `pending`, from the watcher's own `env`:
+ * the chat may be in another Orca than the one that the watcher was started from. The watcher's
+ * environment may be a chat's own, and Orca refuses a message that a bot's chat sends to itself, so
+ * no variable names a calling session, and Orca takes the message as a person's.
+ */
+export const orcaEnvOf = (pending, env = process.env) =>
+  ({ ...withoutOrcaSession(env), ORCA_USER_DATA_PATH: undefined, ORCA_CLI_COMMAND: undefined, ...pending.orcaEnv });
 
 /**
  * Posts the answers block into the chat of `orcaSession` as a message of the developer's, with
- * `orca agent send`, and resolves with Orca's request id. The watcher's environment may be a chat's
- * own, and Orca refuses a message that a bot's chat sends to itself, so the CLI runs without the
- * variables that name the calling session and Orca takes the message as a person's.
+ * `orca agent send`, and resolves with Orca's request id. `run` calls the orca CLI.
  */
-export async function sendToChat(orcaSession, block, run = orcaWithEnv, env = process.env) {
+export async function sendToChat(orcaSession, block, run) {
   // The message of a command that failed to run holds its command line, and so the answers, which no log may hold.
-  const r = await run(withoutSessionIdentity(env), "agent", "send", "orca_session_id:" + orcaSession, "--text", block)
+  const r = await run("agent", "send", "orca_session_id:" + orcaSession, "--text", block)
     .catch(e => { throw e.cmd ? new Error(orcaFailure(["agent", "send"], e)) : e; });
   if (r?.status !== "accepted") throw new Error(`Orca did not accept the message (${r?.status || "no status"})`);
   return r.receipt?.requestId || "with no request id";
@@ -349,47 +347,15 @@ export async function sendToChat(orcaSession, block, run = orcaWithEnv, env = pr
  * Whether Orca still has the chat of `orcaSession`, by `orca agent show`. Orca answers
  * `agent_unknown` for a session it does not have, and shows no place for a chat that was closed;
  * both count as gone. Any other failure is thrown, and the watcher counts it as the session being
- * there.
+ * there. `run` calls the orca CLI.
  */
-export async function sessionThere(orcaSession, run = orca) {
+export async function sessionThere(orcaSession, run) {
   try {
     return ((await run("agent", "show", "orca_session_id:" + orcaSession)).places || []).length > 0;
   } catch (e) {
     if (e.code === "agent_unknown") return false;
     throw e;
   }
-}
-
-/**
- * The pending deciders, one file each in the OS temp folder.
- * @typedef {{ id: string, name: string, topic: string, cwd: string, orcaSession: string, orcaEnv: Record<string, string>, createdAt: number }} Pending
- *   `orcaEnv` holds the variables that say which Orca the chat is in (withoutOrcaSession keeps them).
- */
-export function pendingStore(tmp = os.tmpdir()) {
-  const dir = path.join(deciderTemp(tmp), "pending");
-  const fileOf = id => path.join(dir, id + ".json");
-  return {
-    dir,
-    /** @param {Pending} pending */
-    add(pending) {
-      fs.mkdirSync(dir, { recursive: true });
-      const part = path.join(dir, pending.id + ".part");
-      fs.writeFileSync(part, JSON.stringify(pending));
-      fs.renameSync(part, fileOf(pending.id));
-    },
-    ids() {
-      try { return fs.readdirSync(dir).filter(n => n.endsWith(".json")).map(n => n.slice(0, -5)); } catch { return []; }
-    },
-    /** The decider, or null when it is not there. A file that a power cut left without its text is taken away. */
-    read(id) {
-      try { return JSON.parse(fs.readFileSync(fileOf(id), "utf8")); }
-      catch (e) { if (e instanceof SyntaxError) this.take(id); return null; }
-    },
-    /** Takes the decider away, and says whether it was there: of several calls, one gets true. */
-    take(id) {
-      try { fs.unlinkSync(fileOf(id)); return true; } catch { return false; }
-    },
-  };
 }
 
 /** For how long the same request to be told more counts as one, since the clipboard can be seen twice. */
@@ -416,10 +382,11 @@ export const SAME_REQUEST_MS = 5000;
  * @param {(id: string, line: string) => void} o.log Writes to the log of the decider `id`.
  */
 export async function watch({ store, events, send, reply, sessionAlive, settled, serviceFor, log, now = Date.now, maxAgeMs = MAX_AGE_MS, sessionCheckMs = SESSION_CHECK_MS }) {
-  // id -> { pending, service, askedAt, sending }: when it last asked to be told more, and whether its answer is on its way
+  // id -> { pending, service, sending }: `sending` is whether its answer is on its way
   const listening = new Map();
   const working = new Set();     // promises of answers on their way, and of records being ended
   const lastSend = new Map();    // Orca session -> the promise of its latest answer
+  const sends = new Map();       // id -> the promise of whether its latest block reached the chat
   const missing = new Map();     // Orca session -> how many checks in a row did not find it
   let checkedAt = now(), checking = null;
   // Work that goes on while the clipboard is read; the watcher ends only once it is all done.
@@ -431,50 +398,55 @@ export async function watch({ store, events, send, reply, sessionAlive, settled,
     if (!pending) return null;
     const heard = { pending, service: serviceFor(pending, line => log(id, line)) };
     listening.set(id, heard);
-    log(id, `started for the decider ${id} ("${pending.name}")`);
+    log(id, `${STARTED}decider ${id} ("${pending.name}")`);
     heard.service.start();
     return heard;
   };
-  const end = (id, code, why, delivered = false) => {
+  const end = (id, why, delivered = false) => {
     const { service } = listening.get(id);
     listening.delete(id);
     store.take(id);
-    log(id, `ended: ${why} (exit ${code})`);
+    log(id, `ended: ${why}`);
     meanwhile(service.end(delivered).catch(e => log(id, "could not tell the dashboard service: " + e.message)));
   };
-  // Resolves to whether `text` reached the chat, once `before`, the chat's last one, is done.
+  // Sends `text` once `before`, the chat's last one, is done, and resolves to whether it reached the
+  // chat. An answer ends its decider either way.
   const sendAfter = async (before, id, pending, text, more) => {
     await before;
     try {
       const requestId = await send(pending, text);
-      log(id, more ? `delivered a request to be told more (Orca request ${requestId}); still waiting for the answer` : `delivered the answers to the chat (Orca request ${requestId})`);
+      log(id, more ? `delivered a request to be told more (Orca request ${requestId}); still waiting for the answer` : `${DELIVERED} (Orca request ${requestId})`);
+      if (!more) end(id, "the answers were delivered", true);
       return true;
     } catch (e) {
-      log(id, `could not send ${more ? "a request to be told more" : "the answers to the chat"}: ${e.message}`);
+      log(id, `${more ? "could not send a request to be told more" : NOT_SENT}: ${e.message}`);
+      if (!more) end(id, "the send failed");
       return false;
     }
   };
-  // Takes one block, and returns { id, more, sent }, or null when nothing waits for it. A block that
-  // is not the last of its text was sent by a neighbour of the page that was clicked, and may have
+  // Takes one block and starts to send it, and returns whether anything waited for it. A block that is
+  // not the last of its text was sent by a neighbour of the page that was clicked, and may have
   // been delivered then.
   const take = ({ id, block }, isLast) => {
     const heard = listening.get(id) || listen(id);
-    if (!heard) return null;
+    if (!heard) return false;
     const more = isTellMore(block);
-    if (more && (isLast ? now() - heard.askedAt < SAME_REQUEST_MS : heard.askedAt !== undefined)) return null;
-    // Taking the decider away here, before anything is awaited, is what makes an answer go once.
-    if (more ? !store.read(id) : !store.take(id)) return null;
-    if (more) heard.askedAt = now();
-    else { heard.sending = true; log(id, SENDING); }
     const { pending } = heard, session = pending.orcaSession;
+    if (more && (isLast ? now() - pending.askedAt < SAME_REQUEST_MS : pending.askedAt !== undefined)) return false;
+    // Taking the decider away here, before anything is awaited, is what makes an answer go once.
+    if (more ? !store.read(id) : !store.take(id)) return false;
+    if (more) { pending.askedAt = now(); store.add(pending); }
+    else { heard.sending = true; log(id, SENDING); }
     const sent = sendAfter(lastSend.get(session), id, pending, asWritten(block), more);
     lastSend.set(session, sent);
-    return { id, more, sent };
+    sends.set(id, sent);
+    return true;
   };
-  const finish = async (taken, n) => {
-    const sent = await Promise.all(taken.map(t => t.sent));
-    await answer((sent.every(Boolean) ? "restore " : "keep ") + n);
-    taken.forEach(({ id, more }, k) => { if (!more) end(id, sent[k] ? 0 : 1, sent[k] ? "the answers were delivered" : "the send failed", sent[k]); });
+  // Text `n` stays on the clipboard when any answer in it did not reach its chat, also one that was
+  // taken from an earlier text, since this text may be the only place that still holds it.
+  const finish = async (blocks, n) => {
+    const reached = await Promise.all(blocks.map(b => sends.get(b.id)));
+    await answer((reached.includes(false) ? "keep " : "restore ") + n);
   };
   const checkSessions = async () => {
     const bySession = new Map([...listening.values()].map(h => [h.pending.orcaSession, h.pending]));
@@ -486,14 +458,14 @@ export async function watch({ store, events, send, reply, sessionAlive, settled,
   };
 
   const tick = () => {
-    for (const id of store.ids()) if (!listening.has(id)) listen(id);
-    const t = now();
+    const ids = store.ids(), t = now();
+    for (const id of ids) if (!listening.has(id)) listen(id);
     for (const [id, { pending, sending }] of [...listening]) {
       if (sending) continue;
       // `--settled` takes the file away itself when this did not see the settling in time.
-      if (settled(id) || !store.ids().includes(id)) end(id, 0, "the session settled the question another way");
-      else if (t - pending.createdAt >= maxAgeMs) end(id, 3, "no answer came in time");
-      else if (missing.get(pending.orcaSession) >= 2) end(id, 3, "its Orca session is gone");
+      if (settled(id) || !ids.includes(id)) end(id, "the session settled the question another way");
+      else if (t - pending.createdAt >= maxAgeMs) end(id, "no answer came in time");
+      else if (missing.get(pending.orcaSession) >= 2) end(id, "its Orca session is gone");
     }
     if (t - checkedAt >= sessionCheckMs && !checking) {
       checkedAt = t;
@@ -507,40 +479,16 @@ export async function watch({ store, events, send, reply, sessionAlive, settled,
     if (e.tick) tick();
     else {
       // When a box was drawn anew and answered again, its last answer counts.
-      const isAnswer = b => !isTellMore(b.block);
-      const blocks = blocksIn(e.text).filter((b, k, all) => !isAnswer(b) || !all.slice(k + 1).some(later => later.id === b.id && isAnswer(later)));
-      const taken = blocks.map((b, k) => take(b, k === blocks.length - 1)).filter(Boolean);
-      if (taken.length) meanwhile(finish(taken, e.n));
+      const all = blocksIn(e.text), isAnswer = b => !isTellMore(b.block);
+      const lastAnswer = new Map(all.filter(isAnswer).map(b => [b.id, b]));
+      const blocks = all.filter(b => !isAnswer(b) || lastAnswer.get(b.id) === b);
+      const taken = blocks.map((b, k) => take(b, k === blocks.length - 1));
+      if (taken.includes(true)) meanwhile(finish(blocks, e.n));
       else await answer("ignore " + e.n);
     }
-    if (!listening.size) break;
+    if (!listening.size && !working.size) break;
   }
   while (working.size) await Promise.all(working);
-}
-
-const PIPES = "\\\\.\\pipe\\";
-/** The named pipe that the one watcher of the deciders in `dir` holds. */
-const pipeOf = dir => `${PIPES}bloom-decider-${crypto.createHash("sha256").update(path.resolve(dir).toLowerCase()).digest("hex").slice(0, 16)}`;
-
-/**
- * Takes the pipe `name`, and resolves to the function that gives it up, or to null when it cannot
- * be had, which is when another process has it.
- */
-export function onlyOne(name) {
-  return new Promise(resolve => {
-    const server = net.createServer();
-    server.once("error", () => resolve(null));
-    server.listen(name, () => resolve(() => new Promise(done => server.close(done))));
-  });
-}
-
-/**
- * Starts a watcher, detached from this process, when deciders are pending in `store` and none runs.
- * Only a watcher on Windows can read the clipboard, so elsewhere nothing is ever pending.
- */
-export function ensureWatcher(store = pendingStore()) {
-  if (!store.ids().length || fs.readdirSync(PIPES).includes(path.basename(pipeOf(store.dir)))) return;
-  spawn(process.execPath, [fileURLToPath(import.meta.url)], { detached: true, stdio: "ignore", windowsHide: true }).unref();
 }
 
 /** How long after clipboard.ps1 stopped by itself the watcher starts it again. */
@@ -560,15 +508,14 @@ async function serve(store, log) {
   };
   startReader();
   const timer = setInterval(() => events.push({ tick: true }), TICK_MS);
-  const orcaOf = pending => (_, ...args) => orcaWithEnv({ ...withoutOrcaSession(process.env), ORCA_USER_DATA_PATH: undefined, ORCA_CLI_COMMAND: undefined, ...pending.orcaEnv }, ...args);
-  const show = pending => orcaOf(pending)(null, "agent", "show", "orca_session_id:" + pending.orcaSession);
+  const orcaOf = pending => (...args) => orcaWithEnv(orcaEnvOf(pending), ...args);
   const { origin, key } = serviceAddress();
 
   await watch({
     store, events, log,
     send: (pending, block) => sendToChat(pending.orcaSession, block, orcaOf(pending)),
     reply: word => reader.reply(word),
-    sessionAlive: pending => sessionThere(pending.orcaSession, () => show(pending)),
+    sessionAlive: pending => sessionThere(pending.orcaSession, orcaOf(pending)),
     settled: id => takeSettled(watcherFiles(id).settled),
     serviceFor(pending, say) {
       // The chat's title is for the dashboard's "In the chat ... of ..." line.
@@ -577,7 +524,7 @@ async function serve(store, log) {
       let ended = false;
       return {
         start() {
-          show(pending).then(r => { chat.title = r.places?.[0]?.title || null; })
+          orcaOf(pending)("agent", "show", "orca_session_id:" + pending.orcaSession).then(r => { chat.title = r.places?.[0]?.title || null; })
             .catch(e => say("could not read the chat's title from Orca: " + e.message))
             .then(() => { if (!ended) client.start(); });
         },

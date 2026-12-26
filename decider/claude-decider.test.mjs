@@ -7,7 +7,8 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { parseArgs, inChat, pageFileName, visualTitle, showInChat, servedPage, settle, spawnOrca, openUrl, showMini } from "./claude-decider.mjs";
-import { watcherFiles, takeSettled, TICK_MS, processRunning, SENDING, END_TRIES, pendingStore } from "./watcher.mjs";
+import { watcherFiles, takeSettled, TICK_MS, processRunning, SENDING, END_TRIES } from "./watcher.mjs";
+import { pendingStore } from "./pending.mjs";
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "claude-decider-test-"));
 test.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
@@ -98,7 +99,7 @@ async function settleWith(id, { lines, running = false, now = "2026-12-09T22:00:
 }
 
 const silentLog = [
-  'started for the form form-d4 ("preflight-9129")',
+  'started for the decider form-d4 ("preflight-9129")',
   "clipboard.ps1 is watching the clipboard",
   "the dashboard service does not answer (fetch failed); carrying on without it, and trying again every minute",
 ];
@@ -144,9 +145,8 @@ test("processRunning finds this process and not one that has exited", () => {
 });
 
 for (const [how, reason, lines] of [
-  ["crashed", "the crash", ['started for the form form-e5 ("plan")', "crashed on an uncaught error: TypeError: boom", "the process exited with code 1"]],
-  ["gave up", "its reason", ['started for the form form-e5 ("plan")', "ended: its Orca session is gone (exit 3)", "the process exited with code 3"]],
-  ["could not run", "the reason it logged before it exited", ["cannot run: it needs Windows and the Orca session's environment", "the process exited with code 2"]],
+  ["crashed", "the crash", ['started for the decider form-e5 ("plan")', "crashed on an uncaught error: TypeError: boom", "the process exited with code 1"]],
+  ["gave up", "its reason", ['started for the decider form-e5 ("plan")', "ended: its Orca session is gone", "the process exited with code 3"]],
 ]) {
   test(`settling a form whose watcher ${how} gives ${reason}, and says to copy the answers again`, async () => {
     const { said } = await settleWith("form-e5", { lines });
@@ -155,14 +155,25 @@ for (const [how, reason, lines] of [
   });
 }
 
+test("settling a form that ended while its watcher went on for others gives the reason, though the watcher logged what the dashboard service said after it", async () => {
+  const lines = ['started for the decider form-e5 ("plan")', "could not send the answers to the chat: no such chat", "ended: the send failed", "told the dashboard service that the decider no longer waits; it ended its record " + "a".repeat(24)];
+  const { said } = await settleWith("form-e5", { lines, running: true });
+  assert.equal(said, 'DECIDER_SETTLED form-e5: no watcher answered for this form, because its watcher had ended at 2026-12-09T21:02:00.000Z: "ended: the send failed".' + copyAgain);
+});
+
+test("settling a form whose first watcher crashed and whose next one was killed says that it was killed", async () => {
+  const { said } = await settleWith("form-e5", { lines: ['started for the decider form-e5 ("plan")', "crashed on an uncaught error: TypeError: boom", "the process exited with code 1", 'started for the decider form-e5 ("plan")', "clipboard.ps1 is watching the clipboard"] });
+  assert.match(said, /was killed from outside without a word .*"clipboard\.ps1 is watching the clipboard"/);
+});
+
 test("settling a form whose watcher already delivered the answers says only how it ended", async () => {
   const { said } = await settleWith("form-g7", { lines: [
-    'started for the form form-g7 ("plan")',
+    'started for the decider form-g7 ("plan")',
     "delivered the answers to the chat (Orca message m1)",
-    "ended: the answers were delivered (exit 0)",
+    "ended: the answers were delivered",
     "the process exited with code 0",
   ] });
-  assert.equal(said, 'DECIDER_SETTLED form-g7: no watcher answered for this form, because its watcher had ended at 2026-12-09T21:02:00.000Z: "ended: the answers were delivered (exit 0)".');
+  assert.equal(said, 'DECIDER_SETTLED form-g7: no watcher answered for this form, because its watcher had ended at 2026-12-09T21:02:00.000Z: "ended: the answers were delivered".');
 });
 
 test("settling a form whose gone watcher left a record on the dashboard service ends that record", async () => {

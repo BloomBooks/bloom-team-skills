@@ -52,13 +52,13 @@ html[data-mode=chat] .decider{
   // with execCommand, and the watcher (or the person, by pasting) takes it to the session. The
   // watcher puts the clipboard's earlier content back once it has the answers, so after Send a
   // Copy answers button copies them again for a paste.
-  if (page.watcher) hearNeighbours();
+  const copyBlock = page.watcher ? watcherCopier() : block => copyText(block, { execFirst: true });
   Object.assign(options, {
     paged: true,
     copy: "after",
     sentLabel: page.watcher ? "✓ Sent" : "✓ Copied",
     send: async block => {
-      if (!(await (page.watcher ? copyForWatcher(block) : copyText(block, { execFirst: true })))) throw new Error("The copy was refused, so nothing was sent. Answer in the chat in your own words.");
+      if (!(await copyBlock(block))) throw new Error("The copy was refused, so nothing was sent. Answer in the chat in your own words.");
       const time = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
       return page.watcher ? `Sent at ${time}. If the session does not answer, press Copy answers and paste them into the chat.` : "Copied. Paste into the chat.";
     },

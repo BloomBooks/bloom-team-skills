@@ -22,8 +22,9 @@
 #
 # Otherwise it keeps what the clipboard holds, in memory, as the content to put back: its text
 # when it has text (a copy with text and other formats too is kept as text), else a picture, as its
-# device-independent bitmap (CF_DIB), else a list of files (CF_HDROP), each as its raw bytes. A picture of more than 16 MB is not kept, since this process lives for days. Anything else
-# is kept as nothing. It keeps only the one latest content, replacing it on each change.
+# device-independent bitmap (CF_DIB), else a list of files (CF_HDROP), each as its raw bytes. A
+# picture of more than 16 MB is not kept, since this process lives for days. Anything else is kept as
+# nothing. It keeps only the one latest content, replacing it on each change.
 #
 # When the clipboard's text holds a block (the -Start words, and an -End line after them), this
 # writes one line to stdout: "ANSWERS <number> " and the base64 of the UTF-8 text. It looks at the
@@ -162,6 +163,9 @@ function Put-Back([uint32]$sequence) {
   try { [BloomDecider.Clip]::PutBackIfUnchanged($owner.Handle, $sequence, $script:before) } finally { $owner.DestroyHandle() }
 }
 
+# Keeps $content to put back. Its bytes hold all of it, and it may stay for days, so its text goes.
+function Keep($content) { $content.Text = $null; $script:before = $content }
+
 function Has-Block([string]$text) {
   if (-not $text) { return $false }
   $from = $text.IndexOf($Start, [StringComparison]::Ordinal)
@@ -186,7 +190,7 @@ while ($true) {
     $word, $of = $reading.Result.Split(' ')
     if ($held -and $of -eq [string]$n) {
       if ($word -eq 'restore') { try { Put-Back $held.Sequence } catch { Say ('ERROR could not put back what the clipboard held: ' + $_.Exception.GetType().Name) } }
-      if ($word -eq 'ignore') { $before = $held }
+      if ($word -eq 'ignore') { Keep $held }
       $held = $null
     }
     $reading = $in.ReadLineAsync()
@@ -212,5 +216,5 @@ while ($true) {
     $n++
     $held = $found
     Say ("ANSWERS $n " + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($found.Text)))
-  } else { $before = $found }
+  } else { Keep $found }
 }

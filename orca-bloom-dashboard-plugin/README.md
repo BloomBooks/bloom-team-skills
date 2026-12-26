@@ -444,8 +444,8 @@ A decider shown inline in an Orca chat has no page here. The page in the chat ca
 service, so its Send button puts the answers block on the clipboard, and the watcher
 (`decider/watcher.mjs`, one process for every chat) sends the block into the chat.
 `claude-decider.mjs` starts the watcher, and while a decider is pending and no watcher runs, as
-after Windows was shut down, the service starts it within five seconds. The watcher registers the decider with `POST /decider` with no `html` and
-a `chat` of `{ orcaSession, title }`, keeps it alive by waiting on `GET /decider/<id>/wait` like a
+after Windows was shut down, the service starts it within five seconds. The watcher registers the
+decider with `POST /decider` with no `html` and a `chat` of `{ orcaSession, title }`, keeps it alive by waiting on `GET /decider/<id>/wait` like a
 served form's process, and ends it with `POST /decider/<id>/done` when it has delivered the
 answers or stops waiting. So its card's row says "Needs your decision" and "Waiting for your
 answers" lists it, with the chat it is in ("In the chat '<title>' of <worktree>"). Orca has no

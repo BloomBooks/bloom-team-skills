@@ -212,7 +212,7 @@ const blockOf = (id, lines) => [blockStart(id), ...lines.map(splitMarks), BLOCK_
 
 /**
  * The blocks in `clipboard`, in their order, as [{ id, block }]. A page copies the answers that
- * its neighbours sent before its own (decider-view.mjs's copyForWatcher), so there may be several,
+ * its neighbours sent before its own (decider-view.mjs's watcherCopier), so there may be several,
  * of forms and of mini-deciders. Anything a person copied beside them is left out.
  */
 export const blocksIn = clipboard =>
@@ -246,8 +246,6 @@ export function answersBlock(decider, answers) {
   return blockOf(decider.id || "form", [...lines, ""]);
 }
 
-/** What the id of a mini-decider looks like. */
-export const MINI_ID = /mini-[0-9a-f]{8}/;
 /** How many buttons a mini-decider may have, how long each label may be (a word or two), and how many questions go in one reply, which is what Orca shows. */
 export const MINI_LIMITS = { buttons: 4, label: 24, questions: 8 };
 /** What mini-deciders are, as a refusal says it. */

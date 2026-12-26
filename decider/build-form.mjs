@@ -37,7 +37,7 @@ export function prepare(form, { chat = false } = {}) {
   return { ...decider, id, date: decider.date || new Date().toLocaleDateString("en-CA") };
 }
 
-/** The mini-deciders in `lines` (decider-format.mjs's miniOr), each with an `id` (MINI_ID). Throws the refusal. */
+/** The mini-deciders in `lines` (decider-format.mjs's miniOr), each with an `id` of its own. Throws the refusal. */
 export function prepareMini(lines) {
   const questions = miniOr(lines);
   if (typeof questions === "string") throw new Error(questions);

@@ -11,7 +11,8 @@ import os from "node:os";
 import path from "node:path";
 import { EventEmitter } from "node:events";
 import { pathToFileURL } from "node:url";
-import { watch, pendingStore, onlyOne, SAME_REQUEST_MS, serviceClient, eventQueue, sessionThere, sendToChat, SESSION_IDENTITY, watcherFiles, takeSettled, logDeath, SENDING, END_TRIES } from "./watcher.mjs";
+import { watch, startClipboardReader, SAME_REQUEST_MS, serviceClient, eventQueue, sessionThere, sendToChat, orcaEnvOf, watcherFiles, takeSettled, logDeath, SENDING, END_TRIES } from "./watcher.mjs";
+import { pendingStore, onlyOne } from "./pending.mjs";
 import { answersBlock, miniAnswer, miniTellMore } from "./decider-format.mjs";
 
 const HOUR = 3600e3;
@@ -124,7 +125,7 @@ test("a settled question ends alone, and the watcher ends when no question is le
   w.settled.add(A);
   await w.tick();
   assert.deepEqual(w.store.ids(), [B]);
-  assert.ok(w.log.includes(`${A} ended: the session settled the question another way (exit 0)`));
+  assert.ok(w.log.includes(`${A} ended: the session settled the question another way`));
   w.settled.add(B);
   await w.tick();
   await w.finish();
@@ -149,7 +150,46 @@ test("a send that fails keeps the block on the clipboard and leaves the other qu
   await w.finish();
   assert.deepEqual(w.replies, ["keep 1", "restore 2"]);
   assert.ok(w.records.includes(`end ${A} false`) && w.records.includes(`end ${B} true`));
-  assert.deepEqual(w.log.filter(l => l.startsWith(A)).slice(1), [`${A} ${SENDING}`, `${A} could not send the answers to the chat: no such chat`, `${A} ended: the send failed (exit 1)`]);
+  assert.deepEqual(w.log.filter(l => l.startsWith(A)).slice(1), [`${A} ${SENDING}`, `${A} could not send the answers to the chat: no such chat`, `${A} ended: the send failed`]);
+});
+
+test("a text that also holds an answer that did not reach its chat stays on the clipboard, whether that answer failed before or while the next one is sent", async () => {
+  let fail;
+  const w = start({ [A]: "chat-1", [B]: "chat-2", [C]: "chat-2" }, { send: p => p.id === A ? new Promise((_, no) => { fail = no; }) : Promise.resolve("m") });
+  w.click(A);
+  w.copy([block(A), block(B)].join("\n"));
+  await settle();
+  assert.ok(w.records.includes(`end ${B} true`), "the one that was delivered does not wait for the other");
+  assert.deepEqual(w.replies, []);
+  fail(new Error("no such chat"));
+  await settle();
+  w.copy([block(A), block(B), block(C)].join("\n"));
+  await w.finish();
+  assert.deepEqual(w.replies.sort(), ["keep 1", "keep 2", "keep 3"]);
+});
+
+test("a request to be told more that an earlier watcher delivered is not sent again with the next click", async () => {
+  const w = start({ [A]: "chat-1", [B]: "chat-1" });
+  w.copy(more(A));
+  await settle();
+  const [asked] = w.store.ids().filter(id => id === A).map(w.store.read);
+  w.click(A); w.click(B);
+  await w.finish();
+  const next = start({ [B]: "chat-1" });
+  next.store.add(asked);
+  next.copy([more(A), block(B)].join("\n"));
+  next.click(A);
+  await next.finish();
+  assert.deepEqual(next.sent.map(s => s[1]), [block(B), block(A)]);
+});
+
+test("a clipboard.ps1 that cannot be started counts as ended once", async () => {
+  const { PATH } = process.env;
+  let ends = 0;
+  try { process.env.PATH = ""; startClipboardReader({ onAnswers() {}, onEnd: () => { ends++; }, log() {} }); }
+  finally { process.env.PATH = PATH; }
+  await new Promise(r => setTimeout(r, 300));
+  assert.equal(ends, 1);
 });
 
 test("of two watchers that see the same click, one sends it", async () => {
@@ -157,7 +197,6 @@ test("of two watchers that see the same click, one sends it", async () => {
   assert.equal(w.store.take(A), true);
   assert.equal(w.store.take(A), false);
   w.click(A);
-  w.events.close();
   await w.finish();
   assert.deepEqual(w.sent, []);
 });
@@ -228,7 +267,7 @@ test("a check of a chat that fails counts as the chat being there, and one that 
     assert.deepEqual(w.store.ids(), [A]);
     w.settled.add(A);
     await w.finish();
-    assert.ok(w.log.includes(`${A} ended: the session settled the question another way (exit 0)`));
+    assert.ok(w.log.includes(`${A} ended: the session settled the question another way`));
   }
 });
 
@@ -254,11 +293,11 @@ test("takeSettled says true once for a settled file and takes it away", () => {
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
 
-test("eventQueue gives what was pushed, in order, and ends when closed", async () => {
+test("eventQueue gives what was pushed, in order, also what was pushed before it is read", async () => {
   const q = eventQueue();
-  setTimeout(() => { q.push({ tick: true }); q.push({ text: "a" }); q.close(); }, 5);
+  setTimeout(() => { q.push({ tick: true }); q.push({ text: "a" }); }, 5);
   const got = [];
-  for await (const e of q) got.push(e);
+  for await (const e of q) if (got.push(e) === 2) break;
   assert.deepEqual(got, [{ tick: true }, { text: "a" }]);
 });
 
@@ -464,17 +503,16 @@ test("a session counts as gone when Orca does not know it or shows no place for 
   await assert.rejects(sessionThere("s-1", orcaSays(fails("runtime_unavailable"))), /runtime_unavailable/);
 });
 
-test("the answers go into the chat with agent send, from an environment that names no calling session", async () => {
-  const env = { PATH: "p", ORCA_CLI_COMMAND: "orca.exe", ...Object.fromEntries(SESSION_IDENTITY.map(k => [k, "the chat's own"])) };
+test("the answers go into the chat with agent send, from an environment that names the chat's Orca and no calling session", async () => {
+  const env = { PATH: "p", ORCA_CLI_COMMAND: "watcher's.exe", ORCA_USER_DATA_PATH: "watcher's", ORCA_AGENT_SESSION_ID: "s-0", ORCA_AGENT_SESSION_SPAWN_TOKEN: "t", ORCA_TERMINAL_HANDLE: "h" };
+  assert.deepEqual(orcaEnvOf({ orcaEnv: { ORCA_CLI_COMMAND: "chat's.exe" } }, env), { PATH: "p", ORCA_CLI_COMMAND: "chat's.exe", ORCA_USER_DATA_PATH: undefined });
   let call;
-  const run = async (runEnv, ...args) => { call = { runEnv, args }; return { status: "accepted", receipt: { requestId: "r-1" } }; };
-  assert.equal(await sendToChat("s-1", "the block\nof answers", run, env), "r-1");
-  assert.deepEqual(call.args, ["agent", "send", "orca_session_id:s-1", "--text", "the block\nof answers"]);
-  assert.deepEqual(call.runEnv, { PATH: "p", ORCA_CLI_COMMAND: "orca.exe" });
-  assert.equal(env.ORCA_AGENT_SESSION_ID, "the chat's own", "the watcher's own environment is left as it was");
-  await assert.rejects(sendToChat("s-1", "b", async () => ({ status: "refused" }), env), /did not accept the message \(refused\)/);
+  const run = async (...args) => { call = args; return { status: "accepted", receipt: { requestId: "r-1" } }; };
+  assert.equal(await sendToChat("s-1", "the block\nof answers", run), "r-1");
+  assert.deepEqual(call, ["agent", "send", "orca_session_id:s-1", "--text", "the block\nof answers"]);
+  await assert.rejects(sendToChat("s-1", "b", async () => ({ status: "refused" })), /did not accept the message \(refused\)/);
   const failed = Object.assign(new Error("Command failed: orca agent send --text s3cret"), { cmd: "orca agent send --text s3cret", killed: true });
-  await assert.rejects(sendToChat("s-1", "s3cret", async () => { throw failed; }, env), e => /killed by the time limit/.test(e.message) && !/s3cret/.test(e.message));
+  await assert.rejects(sendToChat("s-1", "s3cret", async () => { throw failed; }), e => /killed by the time limit/.test(e.message) && !/s3cret/.test(e.message));
 });
 
 test("a signal that stops the watcher's process is logged, and it exits with code 3", () => {
