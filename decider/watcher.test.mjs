@@ -89,6 +89,18 @@ test("an answer that waits its turn is not sent once the session settled its que
   assert.deepEqual(w.replies, ["restore 1", "keep 2"]);
 });
 
+test("an answer that waits its turn is sent though its question reaches its age limit meanwhile", async () => {
+  let release;
+  const w = start({ [A]: "chat-1", [B]: "chat-1" }, { send: ({ id }) => new Promise(r => { if (id === A) release = () => r("m"); else { w.sent.push(id); r("m"); } }) });
+  w.click(A); w.click(B);
+  await settle();
+  w.clock = 72 * HOUR;
+  await w.tick();
+  release();
+  await w.finish();
+  assert.deepEqual(w.sent, [B]);
+});
+
 test("a question that is asked while the watcher runs is listened for, even when its click comes before the next tick", async () => {
   const w = start({ [A]: "chat-1" });
   w.add(B, "chat-2");

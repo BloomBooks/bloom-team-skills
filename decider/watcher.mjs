@@ -483,6 +483,8 @@ export async function watch({ store, events, send, sessionAlive, settled, servic
       if (answer === "sending") continue;
       // `--settled` takes the file away itself when this did not see the settling in time.
       if (settled(id) || !ids.includes(id)) end(id, "the session settled the question another way");
+      // Only a question that still has no answer can wait too long.
+      else if (answer) continue;
       else if (t - pending.createdAt >= maxAgeMs) end(id, "no answer came in time");
       else if (missing.get(pending.orcaSession) >= 2) end(id, "its Orca session is gone");
     }
