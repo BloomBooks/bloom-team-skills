@@ -38,7 +38,7 @@ C# suite was running, which cost a re-run and a wrong-headed hunt for the cause 
 A sub-agent that stalls is indistinguishable from a slow one — there is no way to poll its
 progress, and a stalled one silently blocks the phase. A PR #8117 run lost two agents and about
 50 minutes this way; nudging with `SendMessage` and dispatching a replacement both stalled too.
-Hence the 15-minute budget and "do the pass inline yourself, do not dispatch a second agent".
+Hence the 15-minute budget and only one replacement.
 
 ## Devin on a very large PR never finishes
 

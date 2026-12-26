@@ -283,7 +283,7 @@ function infoButton(d) {
 // checks are only pr-automation, which starts Devin, and Reviewable, pending until a person reviews.
 const RUN_STEPS = [
   ["discover", "Discover", "Read the card, the PR and the repo's checks"],
-  ["local", "Local checks", "Typecheck, lint, fast tests, local review"],
+  ["local", "Local checks", "\"Do we need this?\", typecheck, lint, fast tests, local review"],
   ["walkaround", "Walkaround", "The whole PR: one job in one place, names that fit, nothing left over"],
   ["merge", "Merge master", "Bring in the base branch"],
   ["publish", "Push and draft PR", ""],
