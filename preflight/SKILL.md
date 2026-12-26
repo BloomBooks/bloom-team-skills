@@ -146,7 +146,8 @@ description — one problem at a time").
    until `harvester-production` carries it. Trace the path before writing the line; "it's only
    content" is the reasoning that missed this on BL-17088.
 4. **Automated Tests** — the unit, component and end-to-end tests this PR adds or changes, each in
-   a few words, then the `Test of the change:` line (see "Tests come with the change"). Never put
+   a few words, then the `Do we need this?` line (Phase 1), if any, and the `Test of the change:`
+   line (see "Tests come with the change"). Never put
    a reason of your own for leaving a behavior untested here; only the developer's.
 5. **E2E Coverage** — which end-to-end tests cover the change, grouped by what they cover, and
    what the change does that they do not cover and why. If end-to-end tests are not relevant to
@@ -206,7 +207,7 @@ under the same rule as in "The PR narrative".
 
 After the last problem come the sections that cover the whole PR, under their usual `##` headings
 and with their usual rules: **Ecosystem Impact** (with its `Harvester:` line), **Automated Tests**
-holding the `Test of the change:` line and any test that covers more than one problem, **E2E
+holding the `Do we need this?` and `Test of the change:` lines and any test that covers more than one problem, **E2E
 Coverage** holding the live checks and any spec that covers more than one problem, and **Notion
 Test Suite**. A whole-PR section with nothing left in it after the per-problem parts says so in one
 line ("Each problem lists its own tests above.").
@@ -289,9 +290,9 @@ for the `autoMode.allow` / `permissions.allow` setup that unblocks it.
 
 ## A required step that did not run
 
-These steps are required: the local review (unless the user asked for "without review"), "Do we
-need this?" when it applies and the walkaround and its `/simplify` (all on the same terms), Devin
-(unless Phase 4 step 5 substitutes a reviewer for it), and the related tests of Phase 4 step 4. A
+These steps are required: "Do we need this?" when it applies, the local review, and the walkaround
+with its `/simplify` (all unless the user asked for "without review"); Devin (unless Phase 4 step 5
+substitutes a reviewer for it); and the related tests of Phase 4 step 4. A
 required step that did not run, because a tool was missing, an agent could not be started, or the
 step failed before it finished, makes the run incomplete. So does a required reviewer recorded as "timed out after N min" under
 the terminal-state rule: it never finished reviewing the code, so the code has not had that review.
@@ -342,7 +343,7 @@ courtesy of thanking someone whose fix you just applied.
 Every preflight run answers to the same panel of reviewers. Define it once here; every later
 phase says "each reviewer" and means this list:
 
-1. **The local review** (Phase 1) — runs in-session at the user's chosen level. Its outcome
+1. **The local review** (Phase 1) — runs at the user's chosen level. Its outcome
  (level ran, findings raised / fixed / escalated / dismissed, or "clean", or "skipped at
  user request") is captured and reported as a reviewer row like any other — never silently
  omitted. The row names each finding that you dismissed, with the reason, because no PR thread
@@ -519,8 +520,7 @@ Run each one as the change happens and go on at once: it is quick and never fail
 ## Phase 0 — Discover
 
 **First, confirm that this session can start sub-agents**: the Agent tool is in your tool list.
-Agents that did not write the code do the light review, the walkaround and a substitute for
-Devin, so a session without the Agent tool (a fork, or a sub-agent that cannot start agents of its own)
+Agents that did not write the code do several required steps, so a session without the Agent tool (a fork, or a sub-agent that cannot start agents of its own)
 cannot run preflight. If the Agent tool is missing, stop at once, before any other step, and tell
 the developer with a mini-decider or `AskUserQuestion` that preflight cannot run in this session and why.
 
@@ -557,26 +557,27 @@ use it for all later board moves. If none, skip board steps silently.
 **Progress:** `progress local running` now; `progress local done` (or `failed`) when the gate is
 clean or capped.
 
-**Do we need this? First, at every level except "without review".** This step comes before the tests and
-the reviews so that nobody polishes code that should go.
+**Do we need this? First, at every level except "without review"**, so that nobody tests or polishes
+code that should go.
 
 - **It applies** when the PR adds something that users, other programs or maintainers will have to
   live with: a command, a setting, an API call, UI, a mechanism, an option. It does not apply to a
   test-only change, or to a bug fix that adds no new mechanism.
-- **Judge only what is new.** The PR description's `Do we need this?` line (below) names what
-  earlier runs judged. Leave those things out of the list, unless one has grown to do more than it
-  did, and never raise again what the developer decided to keep. With nothing new, the step does
+- **Judge only what is new.** The `Do we need this?` line (below), in the PR description or a PR
+  comment, names what earlier runs judged. Leave those things out of the list, unless one has grown
+  to do more than it did, and never raise again what the developer decided to keep. Ask again, with
+  no new judgment, what the line says still awaits their decision. With nothing new, the step does
   not apply.
 - **Run** the `do-we-need-this` skill.
 - **When its DROP and SMALLER verdicts would together remove 100 or more production lines**, ask
-  the developer now with a full decider, before any other review: `progress local failed "should
+  the developer now, before any other review: `progress local failed "should
   <thing> stay?"`, then `progress local running` once they answer. Carry out the answers and go on
-  with the run. With fewer lines, go on, and make these the first questions of the decision report.
-  Either way, each question says how many lines would go and exactly what would be lost, and nothing
-  is removed without the developer's answer.
+  with the run. With fewer lines, or inside another skill that says where preflight's decisions go,
+  go on, and make these the first questions of the decision report.
 - **Record it** in one line above the `Test of the change:` line, wherever that line goes: `Do we
-  need this? Judged: <things>. Kept by the developer's decision: <thing>, <their reason>.` Phase 3
-  writes it, and later runs add to it.
+  need this? Judged: <things>. Kept by the developer's decision: <thing>, <their reason>. Awaiting
+  the developer's decision: <thing>, <its lines and what would be lost>.` Phase 3 writes it, and
+  later runs and the developer's answers update it.
 
 **The fast gate — run at every level, and before every push:** repeat until **typecheck**,
 then **lint**, then **fast tests** (only changed/related tests, non-watch) all pass. Fix
@@ -590,7 +591,7 @@ overlapped with the bot wait — see Phase 4 step 4. No stack's whole suite runs
 `set -o pipefail`, or grep the output for the tool's own error format; a backgrounded pipeline's
 exit code has the same problem.
 
-**Write the missing tests first, at every level.** Before the local review, find each behavior
+**Write the missing tests, at every level.** Before the local review, find each behavior
 that the diff adds or changes and that a test can check but none does, and write that test (see
 "Tests come with the change"). The fast gate then runs them, and the review reads them with the
 code. A test-only branch skips this step.
@@ -630,7 +631,7 @@ request ('without review')".
 Cap the loop at **4 cycles** to avoid churn; note in the report if capped.
 
 **The walkaround — after the local review, at every level except "without review".** Run the
-`walkaround` skill, which has a fresh agent look at the whole PR for code that fixes made one at a time leave
+`walkaround` skill, which looks at the whole PR for code that fixes made one at a time leave
 behind. Its proposals that would change behavior go to the decision report. Then run the fast
 gate.
 

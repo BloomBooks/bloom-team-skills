@@ -176,14 +176,14 @@ the gauntlet against the same HEAD to fold in late reviewer results."
 One row per reviewer that ran, **one to three sentences each**. The **local review first**,
 labeled with the level that ran ("light sub-agent pass" / "thorough /code-review" / "skipped at
 user request") plus findings raised / fixed / escalated / dismissed (each dismissed one named, with the reason), or "clean — no findings" —
-never omit this row. Then one row per remote reviewer and CI. **Every remote-reviewer row shows a
+never omit this row. Then the walkaround and "Do we need this?", then one row per remote reviewer and CI. **Every remote-reviewer row shows a
 terminal state** — "complete" (with its findings summary) or "timed out after N min" — per the
 skill's terminal-state rule; if a row would say "pending", the run converged too early — fix
 that, don't paper over it in the report.
 
 **Not a transcript.** A reviewer that ran eight times gets its current state and a one-sentence
 summary of what it found across the branch, with links to the threads — not a round-by-round
-history, not a re-narration of each finding and how we judged it. Each finding already has a PR
+history, not a re-narration of each finding and how we judged it. Each finding of a remote reviewer has a PR
 thread carrying its own outcome; that thread is the record, and linking it beats retelling it.
 
 ### 5. Worth knowing — only what changes what someone does

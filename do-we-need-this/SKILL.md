@@ -30,18 +30,18 @@ change adds. A plan is the best time to ask: dropping an idea costs least before
 2. **Start one agent that has not worked on the change** (never a fork), on your session's model or
    the strongest one that the developer's rules allow. Its whole prompt is "Read `<this
    folder>/reviewer.md` and follow it", then the input. It takes a few minutes. Split a change too
-   large for one agent to search (more than about 10,000 lines) into parts with one agent each, and
-   tell each what the others cover.
+   large for one agent to search (more than about 10,000 lines) into parts with one agent each, started
+   together, and tell each what the others cover.
 
-3. **Check the facts under each DROP and SMALLER** yourself: that an existing tool does this, and
-   that nothing more would be lost than the reviewer says. Withdraw a verdict whose facts are
-   wrong. When you know a fact that the reviewer could not (a user's request, a failure that
-   happened, that the developer asked for the thing themselves), give it with its source beside the
-   verdict. Do not argue for the change: the developer weighs it.
+3. **Check the facts under each DROP and SMALLER** yourself, after you group or leave out those of
+   under about 15 lines: that an existing tool does this, and that nothing more would be lost than
+   the reviewer says. Withdraw a verdict whose facts are wrong. When you know a fact that the
+   reviewer could not (a user's request, a failure that happened, that the developer asked for the
+   thing themselves), give it with its source beside the verdict. Do not argue for the change: the
+   developer weighs it.
 
-4. **Pass on what is left**, with verdicts of under about 15 lines grouped or left out. Inside `preflight`, its "Do we need this?" step says how. On its own,
-   ask with a full decider (the `decider` skill), one question for each DROP or SMALLER, which says
-   how many lines would go and exactly what would be lost, with the reviewer's verdict as the
-   recommended option and keeping it as another. When everything earns its place, say so in a line.
-
-The reviewer only recommends: remove nothing without the developer's answer.
+4. **Ask the developer** about each DROP or SMALLER that is left, and remove nothing without their
+   answer. Each question says how many lines would go and exactly what would be lost, with the
+   reviewer's verdict as the recommended option and keeping the thing as another. Ask with a full
+   decider (the `decider` skill); inside `preflight`, its "Do we need this?" step says when. When
+   everything earns its place, say so in a line.

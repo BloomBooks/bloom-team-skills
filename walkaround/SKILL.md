@@ -26,8 +26,8 @@ the PR's purpose and, when an earlier walkaround covered the PR, that walkaround
 developer's answers to its proposals. It does not explain or defend the code.
 
 Then the calling session reads the report and `git diff`. It undoes a change only when the change
-broke behavior, never because it prefers its own version. It then repeats steps 6 and 8, and
-adds the undone change to the report with the reason.
+broke behavior, never because it prefers its own version. When it undid something, it repeats steps
+6 and 8 and adds the undone change to the report, with the reason.
 
 **When the walkaround agent has no Agent tool**, because agents nested that deep cannot start more,
 it stops after step 3 and says so. The calling session then starts `/simplify`'s review agents as
@@ -94,10 +94,10 @@ The walkaround agent does these.
    earlier walkaround already covered, when the fixes made since then were small edits that added
    or restructured no code, skip it and say so in the report, with the reason.
 
-   When `/simplify` cannot run (this session cannot start agents, the Skill tool is missing, or it
-   fails), the walkaround is incomplete. Stop there: record nothing, go no further, and report why.
-   The calling session then asks the developer with a mini-decider or `AskUserQuestion`, saying that
-   the walkaround is incomplete because `/simplify` did not run, and why. Reading the diff yourself in place of its agents is not a run of
+   When `/simplify` cannot run (neither you nor the calling session can start its agents, the Skill
+   tool is missing, or it fails), the walkaround is incomplete: stop, record nothing, and report why.
+   The calling session then asks the developer what to do with a mini-decider or `AskUserQuestion`
+   that says so, with the reason. Reading the diff yourself in place of its agents is not a run of
    `/simplify`.
 
    Every agent that the walkaround starts to read the code and judge it, for `/simplify` or to
