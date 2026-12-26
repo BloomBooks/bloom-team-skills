@@ -175,7 +175,7 @@ the gauntlet against the same HEAD to fold in late reviewer results."
 
 One row per reviewer that ran, **one to three sentences each**. The **local review first**,
 labeled with the level that ran ("light sub-agent pass" / "thorough /code-review" / "skipped at
-user request") plus findings raised / fixed / escalated / dismissed, or "clean — no findings" —
+user request") plus findings raised / fixed / escalated / dismissed (each dismissed one named, with the reason), or "clean — no findings" —
 never omit this row. Then one row per remote reviewer and CI. **Every remote-reviewer row shows a
 terminal state** — "complete" (with its findings summary) or "timed out after N min" — per the
 skill's terminal-state rule; if a row would say "pending", the run converged too early — fix

@@ -291,9 +291,9 @@ for the `autoMode.allow` / `permissions.allow` setup that unblocks it.
 
 These steps are required: the local review (unless the user asked for "without review"), "Do we
 need this?" when it applies and the walkaround and its `/simplify` (all on the same terms), Devin
-(unless Phase 4 step 5 substitutes a reviewer for it), and the related tests of Phase 4 step 4. A required step that did not run,
-because a tool was missing, an agent could not be started, or the step failed before it finished,
-makes the run incomplete. So does a required reviewer recorded as "timed out after N min" under
+(unless Phase 4 step 5 substitutes a reviewer for it), and the related tests of Phase 4 step 4. A
+required step that did not run, because a tool was missing, an agent could not be started, or the
+step failed before it finished, makes the run incomplete. So does a required reviewer recorded as "timed out after N min" under
 the terminal-state rule: it never finished reviewing the code, so the code has not had that review.
 
 An incomplete run:
@@ -306,9 +306,7 @@ An incomplete run:
 
 The developer learns of it from that first line and from the walkaround's own question
 (`walkaround` step 4), never from a row or a note further down. Doing a step's work some other
-way does not count as running it, with one exception: the light local review may be done inline
-after its sub-agent stalls (Phase 1), because it is a single read of the diff. `/simplify` has no
-such fallback.
+way, such as reading the diff yourself in place of a reviewer, does not count as running it.
 
 ## Autonomy line — when to REPORT instead of act
 
@@ -347,8 +345,9 @@ phase says "each reviewer" and means this list:
 1. **The local review** (Phase 1) — runs in-session at the user's chosen level. Its outcome
  (level ran, findings raised / fixed / escalated / dismissed, or "clean", or "skipped at
  user request") is captured and reported as a reviewer row like any other — never silently
- omitted. The walkaround (Phase 1) gets a row of its own, written from the walkaround's report
- in this run: what it changed, what went to the decision report, or "nothing to change". With no
+ omitted. The row names each finding that you dismissed, with the reason, because no PR thread
+ records it. The walkaround (Phase 1) gets a row of its own, written from the walkaround's report
+ in this run: what it changed, what you undid and why, what went to the decision report, or "nothing to change". With no
  walkaround run on this PR's checkout in this run, the row says "not run", never a result.
  "Do we need this?" (Phase 1) gets a row too: its verdicts in a few words, or why it did not apply.
 2. **Devin** — available for **every** GitHub PR in a public repository via its review page
@@ -520,8 +519,8 @@ Run each one as the change happens and go on at once: it is quick and never fail
 ## Phase 0 — Discover
 
 **First, confirm that this session can start sub-agents**: the Agent tool is in your tool list.
-The local review, the walkaround's `/simplify` and a substitute for Devin all start agents, so a
-session without the Agent tool (a fork, or a sub-agent that cannot start agents of its own)
+Agents that did not write the code do the light review, the walkaround and a substitute for
+Devin, so a session without the Agent tool (a fork, or a sub-agent that cannot start agents of its own)
 cannot run preflight. If the Agent tool is missing, stop at once, before any other step, and tell
 the developer with a mini-decider or `AskUserQuestion` that preflight cannot run in this session and why.
 
@@ -610,9 +609,9 @@ unintended behavior changes) — no style points, no nits, no refactor ideas, no
 and return a short structured list (file:line, what breaks, why it's wrong). One pass, no
 verification loop, no re-review after fixes (typecheck/lint/tests are the re-check).
 **Budget it: ~15 minutes.** A stalled sub-agent looks like a slow one and silently blocks the
-phase. If it hasn't returned by then, **stop waiting and do the review pass inline yourself**,
-say so in the reviewer row ("light review, done inline after the sub-agent stalled"), and do not
-dispatch a second agent.
+phase. If it hasn't returned by then, **stop it and start one new agent**, with the same budget. If
+that one fails too, the local review did not run ("A required step that did not run"). Never do the
+review yourself: you wrote the code.
 - **Thorough** — only when the user asked for a **"thorough review"** or **"expensive
 review"** (both phrasings mean the same thing — since preflight always includes *a* review,
 "with code-review" would be ambiguous). Each cycle: run the `/code-review` skill at `high`
@@ -631,7 +630,7 @@ request ('without review')".
 Cap the loop at **4 cycles** to avoid churn; note in the report if capped.
 
 **The walkaround — after the local review, at every level except "without review".** Run the
-`walkaround` skill, which looks at the whole PR for code that fixes made one at a time leave
+`walkaround` skill, which has a fresh agent look at the whole PR for code that fixes made one at a time leave
 behind. Its proposals that would change behavior go to the decision report. Then run the fast
 gate.
 

@@ -14,7 +14,29 @@ collects code that no single fix's review sees: two mechanisms doing one job, na
 that describe an earlier version, code that a later commit made dead. Only a look at the whole PR
 catches these, so the walkaround always covers the whole PR, never the latest fix.
 
+## Who does it
+
+One fresh agent does the whole walkaround, edits included, because a session defends the code that
+it wrote. This holds every time: inside preflight, on its repeat after fixes, and on its own.
+
+**The calling session** starts that agent (never a fork) on its own model, or the strongest that the
+developer's rules allow, and leaves the tree alone until it reports. The prompt says that it is the
+walkaround agent and that it follows the Steps in this file, and gives it the worktree, the base,
+the PR's purpose and, when an earlier walkaround covered the PR, that walkaround's report and the
+developer's answers to its proposals. It does not explain or defend the code.
+
+Then the calling session reads the report and `git diff`. It undoes a change only when the change
+broke behavior, never because it prefers its own version. It then repeats steps 6 and 8, and
+adds the undone change to the report with the reason.
+
+**When the walkaround agent has no Agent tool**, because agents nested that deep cannot start more,
+it stops after step 3 and says so. The calling session then starts `/simplify`'s review agents as
+step 4 says, and sends their findings, unedited, to the same walkaround agent, which goes on from
+there.
+
 ## Steps
+
+The walkaround agent does these.
 
 1. **Find the base.** The argument if given; otherwise the PR's base
    (`gh pr view --json baseRefName`); otherwise the repo's default branch. `git fetch origin <base>`.
@@ -73,14 +95,14 @@ catches these, so the walkaround always covers the whole PR, never the latest fi
    or restructured no code, skip it and say so in the report, with the reason.
 
    When `/simplify` cannot run (this session cannot start agents, the Skill tool is missing, or it
-   fails), the walkaround is incomplete. Stop there: record nothing, go no further, and ask the
-   developer with a mini-decider or `AskUserQuestion`, saying that the walkaround is incomplete because `/simplify`
-   did not run, and why. Reading the diff yourself in place of its agents is not a run of
+   fails), the walkaround is incomplete. Stop there: record nothing, go no further, and report why.
+   The calling session then asks the developer with a mini-decider or `AskUserQuestion`, saying that
+   the walkaround is incomplete because `/simplify` did not run, and why. Reading the diff yourself in place of its agents is not a run of
    `/simplify`.
 
    Every agent that the walkaround starts to read the code and judge it, for `/simplify` or to
-   review the PR in any other way, runs on the model of the session that invoked the
-   walkaround, so that a walkaround run from the strongest model gets that model's judgment.
+   review the PR in any other way, runs on the walkaround agent's own model, so that a walkaround
+   run from the strongest model gets that model's judgment.
    Name that model when you start each agent; leaving it out can give the agent a weaker
    default. This is about agents that judge code; the typecheck, lint and tests of step 6 are
    commands, and any model can run them.
@@ -111,7 +133,7 @@ catches these, so the walkaround always covers the whole PR, never the latest fi
    against a proposal are that it adds failure modes, is harder to test, harder to understand. For an efficiency
    proposal, make clear what improvement is expected for people on old slow computers, and if you didn't test, offer to test and find out.
 
-   Inside `preflight`, proposals go to its decision report. Run on its own, ask with a full decider (the `decider` skill), one question per proposal; outside an Orca chat, use `AskUserQuestion` for 2 or fewer proposals. This skill never commits; once the proposals are settled, run `preflight` without asking (see "Finished changes go straight to preflight" in `TEAM-AGENTS.md`).
+   Inside `preflight`, proposals go to its decision report. Run on its own, the calling session asks with a full decider (the `decider` skill), one question per proposal; outside an Orca chat, use `AskUserQuestion` for 2 or fewer proposals. This skill never commits; once the proposals are settled, the calling session runs `preflight` without asking (see "Finished changes go straight to preflight" in `TEAM-AGENTS.md`).
 
 8. **Record the walkaround**, in the checkout of the PR you walked around, after the fast checks:
    `node ~/.claude/skills/walkaround/record.mjs --simplify ran "<n> changes, <n> proposals"` (or
