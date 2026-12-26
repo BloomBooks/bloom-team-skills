@@ -8,16 +8,17 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { writeJsonFile } from "../orca-bloom-dashboard-plugin/server/env.mjs";
 
 const WATCHER = fileURLToPath(new URL("./watcher.mjs", import.meta.url));
 
-/** The folder in the OS temp folder that holds the watchers' files and the answers they send. */
+/** The folder in the OS temp folder that holds the pending deciders and the watcher's files for each. */
 export const deciderTemp = (tmp = os.tmpdir()) => path.join(tmp, "bloom-decider");
 
 /**
  * The pending deciders, one file each in the OS temp folder.
  * @typedef {{ id: string, name: string, topic: string, cwd: string, orcaSession: string, orcaEnv: Record<string, string>, createdAt: number, askedAt?: number }} Pending
- *   `orcaEnv` holds the variables that say which Orca the chat is in (withoutOrcaSession keeps them).
+ *   `orcaEnv` holds the variables that say which Orca the chat is in.
  *   `askedAt` is when the developer last asked to be told more; the next watcher needs it too.
  */
 export function pendingStore(tmp = os.tmpdir()) {
@@ -28,9 +29,7 @@ export function pendingStore(tmp = os.tmpdir()) {
     /** @param {Pending} pending */
     add(pending) {
       fs.mkdirSync(dir, { recursive: true });
-      const part = path.join(dir, pending.id + ".part");
-      fs.writeFileSync(part, JSON.stringify(pending));
-      fs.renameSync(part, fileOf(pending.id));
+      writeJsonFile(fileOf(pending.id), pending);
     },
     ids() {
       try { return fs.readdirSync(dir).filter(n => n.endsWith(".json")).map(n => n.slice(0, -5)); } catch { return []; }

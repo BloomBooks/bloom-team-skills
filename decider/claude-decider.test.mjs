@@ -65,7 +65,7 @@ test("settling one form stops only that form's watcher, and leaves no file behin
 });
 
 // The line that --settled adds when the answers that the developer sent reached nobody.
-const copyAgain = "\nIf the developer pressed Send on the form, its answers reached nobody: ask them to press Copy answers on the form and paste the answers into this chat.";
+const copyAgain = "\nIf the developer pressed Send on the form and the answers are not in this chat, they reached nobody: ask them to press Copy answers on the form and paste the answers into this chat.";
 
 test("settling a form that no watcher takes within one and a half ticks says that no watcher answered, and removes the file", async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "settle-test-"));

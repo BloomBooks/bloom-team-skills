@@ -27,7 +27,7 @@ function start(sessions, more = {}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "watcher-test-"));
   const store = pendingStore(tmp), events = eventQueue(), w = { store, events, sent: [], replies: [], records: [], log: [], settled: new Set(), clock: 0, n: 0 };
   w.add = (id, orcaSession) => store.add({ id, name: "mini-decider", topic: "Sure?", orcaSession, orcaEnv: {}, createdAt: w.clock });
-  w.copy = text => events.push({ text, n: String(++w.n) });
+  w.copy = text => { const n = ++w.n; events.push({ text, reply: word => { w.replies.push(`${word} ${n}`); } }); };
   w.click = id => w.copy("before\n" + block(id));
   w.tick = async () => { events.push({ tick: true }); await settle(); };
   for (const [id, session] of Object.entries(sessions)) w.add(id, session);
@@ -37,7 +37,6 @@ function start(sessions, more = {}) {
   const done = watch({
     store, events, now: () => w.clock,
     send: async (pending, text) => { w.sent.push([pending.orcaSession, text]); return "m1"; },
-    reply: word => { w.replies.push(word); },
     sessionAlive: async () => true,
     settled: id => w.settled.delete(id),
     serviceFor: pending => ({ start: () => w.records.push("start " + pending.id), end: async delivered => { w.records.push(`end ${pending.id} ${delivered}`); } }),
@@ -68,13 +67,26 @@ test("a click that comes while Orca is still taking the last answer is taken at 
   });
   for (const id of [A, B, C]) w.click(id);
   await settle();
-  assert.deepEqual(w.store.ids(), [], "all three were taken");
+  assert.deepEqual(w.store.ids(), [B], "the one that waits its turn stays pending, for the next watcher when this one is killed");
   assert.deepEqual(began.sort(), [A, C]);
   release[A]();
   await settle();
   assert.deepEqual(began.sort(), [A, B, C]);
   release[B](); release[C]();
   await w.finish();
+});
+
+test("an answer that waits its turn is not sent once the session settled its question", async () => {
+  const release = {};
+  const w = start({ [A]: "chat-1", [B]: "chat-1" }, { send: ({ id }) => new Promise(r => { release[id] = () => r("m"); }) });
+  w.click(A); w.click(B);
+  await settle();
+  w.settled.add(B);
+  await w.tick();
+  release[A]();
+  await w.finish();
+  assert.deepEqual(Object.keys(release), [A]);
+  assert.deepEqual(w.replies, ["restore 1", "keep 2"]);
 });
 
 test("a question that is asked while the watcher runs is listened for, even when its click comes before the next tick", async () => {
@@ -251,6 +263,16 @@ test("while an answer is being sent, its log's last line is the one that --settl
   w.click(A);
   await w.finish();
   assert.equal(lastWhileSending, `${A} ${SENDING}`);
+});
+
+test("a decider whose answer is being sent is still one whose log says how the watcher died", async () => {
+  const listening = new Map();
+  let whileSending;
+  const w = start({ [A]: "chat-1" }, { listening, send: async () => { whileSending = [...listening.keys()]; return "m"; } });
+  w.click(A);
+  await w.finish();
+  assert.deepEqual(whileSending, [A]);
+  assert.equal(listening.size, 0);
 });
 
 test("a dashboard service that cannot be told does not stop the answer from being delivered", async () => {

@@ -11,8 +11,9 @@
 // in the same way and leaves the question pending.
 //
 // Each pending decider is a file in the OS temp folder (pending.mjs), which claude-decider.mjs
-// writes before it starts this. The watcher takes the file away when it takes the answer, so an
-// answer is sent only once. The files outlive the watcher, which Windows kills without a word when
+// writes before it starts this. The watcher takes the file away as it starts to send the answer, so an
+// answer is sent only once, and one that still waited its turn when a watcher was killed is sent by the
+// next one. The files outlive the watcher, which Windows kills without a word when
 // it shuts down. So whoever finds pending files and no watcher starts one (ensureWatcher): the
 // dashboard service looks every few seconds, from the moment Orca starts it, and
 // claude-decider.mjs looks each time it shows a decider. What was clicked meanwhile is still on the
@@ -67,10 +68,10 @@ export const TICK_MS = 2000;
 const CLIPBOARD_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), "clipboard.ps1");
 
 /**
- * The files of the watcher of the form `id`, in the OS temp folder: its log, the file by which the
- * session settles the form (see the top of this file), and the file that holds the dashboard
- * service's id for the form while the service has a record of it that the watcher has not ended.
- * The service's id differs from the form's id, and `claude-decider.mjs --settled` reads it from
+ * The watcher's files for the decider `id`, in the OS temp folder: its log, the file by which the
+ * session settles the decider (see the top of this file), and the file that holds the dashboard
+ * service's id for the decider while the service has a record of it that the watcher has not ended.
+ * The service's id differs from the decider's id, and `claude-decider.mjs --settled` reads it from
  * that file to end a record that the watcher left behind.
  */
 export function watcherFiles(id, tmp = os.tmpdir()) {
@@ -116,7 +117,7 @@ const DELIVERED = "delivered the answers to the chat", NOT_SENT = "could not sen
 const SENDING_MS = ORCA_TIMEOUT_MS + 30_000;
 
 /**
- * What the session is told about a watcher that did not take its form's settled file in time,
+ * What the session is told about a watcher that did not take a decider's settled file in time,
  * from the watcher's log (`logText`, or null when there is none): `how`, a sentence about the
  * watcher, `then`, what to do about the answers, or "" when the watcher delivered them, and
  * `sending`, whether the watcher is still sending them. It counts as still sending only while no
@@ -140,7 +141,7 @@ export function describeWatcherLog(logText, { isRunning = processRunning, now = 
       then: "Wait a few minutes for the answers to arrive in this chat; if none do, run this command again." };
   }
   const then = lines.some(l => starts(l, DELIVERED)) ? ""
-    : "If the developer pressed Send on the form, its answers reached nobody: ask them to press Copy answers on the form and paste the answers into this chat.";
+    : "If the developer pressed Send on the form and the answers are not in this chat, they reached nobody: ask them to press Copy answers on the form and paste the answers into this chat.";
   if (!lines.length) return { how: "its watcher left no log, so it never started", then };
   // A watcher may log more after a decider's end line, such as what the dashboard service answered,
   // and when it was killed, the next one starts for the decider in the same log.
@@ -270,8 +271,8 @@ export function serviceClient({ origin, key, decider, fetch = globalThis.fetch, 
 /**
  * Starts clipboard.ps1, with the words that a block starts with and its last line from
  * decider-format.mjs, the one place that defines them. The texts that hold blocks come out of
- * `onAnswers`, each with its number; its other lines go to `log`. Returns the child process and
- * `reply`, which answers it on its stdin.
+ * `onAnswers`, each with the function that answers clipboard.ps1 about that text ("restore", "keep" or
+ * "ignore"); its other lines go to `log`. Returns the child process.
  */
 export function startClipboardReader({ onAnswers, onEnd, log, parentPid = process.pid }) {
   const args = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", CLIPBOARD_SCRIPT, "-Start", BLOCK_MARK, "-End", BLOCK_END, "-ParentPid", String(parentPid)];
@@ -279,7 +280,7 @@ export function startClipboardReader({ onAnswers, onEnd, log, parentPid = proces
   child.stdin.on("error", e => log("could not write to clipboard.ps1: " + e.message));
   readline.createInterface({ input: child.stdout }).on("line", line => {
     const found = /^ANSWERS (\d+) (\S+)$/.exec(line.trim());
-    if (found) onAnswers(Buffer.from(found[2], "base64").toString("utf8"), found[1]);
+    if (found) onAnswers(Buffer.from(found[2], "base64").toString("utf8"), word => reply(`${word} ${found[1]}`));
     else if (line === "READY") log("clipboard.ps1 is watching the clipboard");
     else if (line.startsWith("ERROR ")) log("clipboard.ps1: " + line.slice(6));
   });
@@ -290,7 +291,7 @@ export function startClipboardReader({ onAnswers, onEnd, log, parentPid = proces
   child.on("close", code => { if (code) log(`clipboard.ps1 exited ${code}: ${err.trim().split("\n")[0] || "no message"}`); onEnd(); });
   // Resolves once the word is written, so that the watcher does not exit before clipboard.ps1 has it.
   const reply = word => new Promise((resolve, reject) => child.stdin.write(word + "\n", e => e ? reject(e) : resolve()));
-  return { child, reply };
+  return child;
 }
 
 /**
@@ -303,7 +304,7 @@ export const rememberIn = (file, log) => sid => {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, sid);
   }
-  catch (e) { log("could not write the file that holds the dashboard service's id for the form: " + e.message); }
+  catch (e) { log("could not write the file that holds the dashboard service's id for the decider: " + e.message); }
 };
 
 /** A queue of events that `watch` reads with `for await`. */
@@ -371,19 +372,20 @@ export const SAME_REQUEST_MS = 5000;
  *
  * @param {object} o
  * @param {ReturnType<typeof pendingStore>} o.store
- * @param {AsyncIterable<{ text?: string, n?: string, tick?: true }>} o.events What clipboard.ps1
- *   reported, with its number, and the timer's ticks.
+ * @param {AsyncIterable<{ text?: string, reply?: (word: "restore" | "keep" | "ignore") => void | Promise<void>, tick?: true }>} o.events
+ *   What clipboard.ps1 reported, with the function that answers it about that text, and the timer's ticks.
  * @param {(pending: Pending, block: string) => Promise<string>} o.send
- * @param {(word: string) => void | Promise<void>} o.reply Answers clipboard.ps1 about the text with a number.
  * @param {(pending: Pending) => Promise<boolean>} o.sessionAlive
  * @param {(id: string) => boolean} o.settled
  * @param {(pending: Pending, log: (line: string) => void) => { start: () => void, end: (delivered: boolean) => Promise<void> }} o.serviceFor
  *   The dashboard service's record of one decider.
  * @param {(id: string, line: string) => void} o.log Writes to the log of the decider `id`.
+ * @param {Map<string, object>} o.listening Starts empty, and holds each decider, by its id, while this listens
+ *   for it or sends its answer.
  */
-export async function watch({ store, events, send, reply, sessionAlive, settled, serviceFor, log, now = Date.now, maxAgeMs = MAX_AGE_MS, sessionCheckMs = SESSION_CHECK_MS }) {
-  // id -> { pending, service, sending }: `sending` is whether its answer is on its way
-  const listening = new Map();
+export async function watch({ store, events, send, sessionAlive, settled, serviceFor, log, listening = new Map(), now = Date.now, maxAgeMs = MAX_AGE_MS, sessionCheckMs = SESSION_CHECK_MS }) {
+  // In `listening`, id -> { pending, service, answer }: `answer` is null until an answer came, "queued" while that
+  // waits for what went to the chat before it, and then "sending"
   const working = new Set();     // promises of answers on their way, and of records being ended
   const lastSend = new Map();    // Orca session -> the promise of its latest answer
   const sends = new Map();       // id -> the promise of whether its latest block reached the chat
@@ -391,12 +393,12 @@ export async function watch({ store, events, send, reply, sessionAlive, settled,
   let checkedAt = now(), checking = null;
   // Work that goes on while the clipboard is read; the watcher ends only once it is all done.
   const meanwhile = promise => { working.add(promise); promise.finally(() => working.delete(promise)); return promise; };
-  const answer = async word => { try { await reply(word); } catch {} };
+  const tellReader = async (reply, word) => { try { await reply(word); } catch {} };
 
   const listen = id => {
     const pending = store.read(id);
     if (!pending) return null;
-    const heard = { pending, service: serviceFor(pending, line => log(id, line)) };
+    const heard = { pending, service: serviceFor(pending, line => log(id, line)), answer: null };
     listening.set(id, heard);
     log(id, `${STARTED}decider ${id} ("${pending.name}")`);
     heard.service.start();
@@ -409,18 +411,36 @@ export async function watch({ store, events, send, reply, sessionAlive, settled,
     log(id, `ended: ${why}`);
     meanwhile(service.end(delivered).catch(e => log(id, "could not tell the dashboard service: " + e.message)));
   };
-  // Sends `text` once `before`, the chat's last one, is done, and resolves to whether it reached the
-  // chat. An answer ends its decider either way.
-  const sendAfter = async (before, id, pending, text, more) => {
-    await before;
+  // These two send `text` to the chat that asked, and resolve to whether it reached the chat. Each runs
+  // when its turn comes, and sends nothing when its decider has ended meanwhile.
+  const sendAnswer = async (heard, text) => {
+    const { pending } = heard, { id } = pending;
+    // Taking the decider away here is what makes an answer go once. Until then the next watcher
+    // would find it, when this one is killed.
+    if (!store.take(id)) return false;
+    heard.answer = "sending";
+    log(id, SENDING);
     try {
       const requestId = await send(pending, text);
-      log(id, more ? `delivered a request to be told more (Orca request ${requestId}); still waiting for the answer` : `${DELIVERED} (Orca request ${requestId})`);
-      if (!more) end(id, "the answers were delivered", true);
+      log(id, `${DELIVERED} (Orca request ${requestId})`);
+      end(id, "the answers were delivered", true);
       return true;
     } catch (e) {
-      log(id, `${more ? "could not send a request to be told more" : NOT_SENT}: ${e.message}`);
-      if (!more) end(id, "the send failed");
+      log(id, `${NOT_SENT}: ${e.message}`);
+      end(id, "the send failed");
+      return false;
+    }
+  };
+  const sendRequest = async ({ pending }, text) => {
+    const { id } = pending;
+    if (!store.read(id)) return false;
+    try {
+      store.add(pending);   // with its new askedAt
+      const requestId = await send(pending, text);
+      log(id, `delivered a request to be told more (Orca request ${requestId}); still waiting for the answer`);
+      return true;
+    } catch (e) {
+      log(id, `could not send a request to be told more: ${e.message}`);
       return false;
     }
   };
@@ -430,23 +450,22 @@ export async function watch({ store, events, send, reply, sessionAlive, settled,
   const take = ({ id, block }, isLast) => {
     const heard = listening.get(id) || listen(id);
     if (!heard) return false;
-    const more = isTellMore(block);
-    const { pending } = heard, session = pending.orcaSession;
+    const { pending } = heard, more = isTellMore(block);
+    if (heard.answer || !store.read(id)) return false;
     if (more && (isLast ? now() - pending.askedAt < SAME_REQUEST_MS : pending.askedAt !== undefined)) return false;
-    // Taking the decider away here, before anything is awaited, is what makes an answer go once.
-    if (more ? !store.read(id) : !store.take(id)) return false;
-    if (more) { pending.askedAt = now(); store.add(pending); }
-    else { heard.sending = true; log(id, SENDING); }
-    const sent = sendAfter(lastSend.get(session), id, pending, asWritten(block), more);
+    if (more) pending.askedAt = now();
+    else heard.answer = "queued";
+    const session = pending.orcaSession, before = lastSend.get(session) ?? Promise.resolve();
+    const sent = before.then(() => (more ? sendRequest : sendAnswer)(heard, asWritten(block)));
     lastSend.set(session, sent);
     sends.set(id, sent);
     return true;
   };
-  // Text `n` stays on the clipboard when any answer in it did not reach its chat, also one that was
+  // The text stays on the clipboard when any answer in it did not reach its chat, also one that was
   // taken from an earlier text, since this text may be the only place that still holds it.
-  const finish = async (blocks, n) => {
+  const finish = async (blocks, reply) => {
     const reached = await Promise.all(blocks.map(b => sends.get(b.id)));
-    await answer((reached.includes(false) ? "keep " : "restore ") + n);
+    await tellReader(reply, reached.includes(false) ? "keep" : "restore");
   };
   const checkSessions = async () => {
     const bySession = new Map([...listening.values()].map(h => [h.pending.orcaSession, h.pending]));
@@ -460,8 +479,8 @@ export async function watch({ store, events, send, reply, sessionAlive, settled,
   const tick = () => {
     const ids = store.ids(), t = now();
     for (const id of ids) if (!listening.has(id)) listen(id);
-    for (const [id, { pending, sending }] of [...listening]) {
-      if (sending) continue;
+    for (const [id, { pending, answer }] of [...listening]) {
+      if (answer === "sending") continue;
       // `--settled` takes the file away itself when this did not see the settling in time.
       if (settled(id) || !ids.includes(id)) end(id, "the session settled the question another way");
       else if (t - pending.createdAt >= maxAgeMs) end(id, "no answer came in time");
@@ -483,8 +502,8 @@ export async function watch({ store, events, send, reply, sessionAlive, settled,
       const lastAnswer = new Map(all.filter(isAnswer).map(b => [b.id, b]));
       const blocks = all.filter(b => !isAnswer(b) || lastAnswer.get(b.id) === b);
       const taken = blocks.map((b, k) => take(b, k === blocks.length - 1));
-      if (taken.includes(true)) meanwhile(finish(blocks, e.n));
-      else await answer("ignore " + e.n);
+      if (taken.includes(true)) meanwhile(finish(blocks, e.reply));
+      else await tellReader(e.reply, "ignore");
     }
     if (!listening.size && !working.size) break;
   }
@@ -495,14 +514,14 @@ export async function watch({ store, events, send, reply, sessionAlive, settled,
 const READER_RESTART_MS = 5000;
 
 /** Serves the deciders in `store` until none is pending, with the real clipboard, Orca and service. */
-async function serve(store, log) {
+async function serve(store, log, listening) {
   const events = eventQueue();
   let reader, over = false;
-  const sayAll = line => { for (const id of store.ids()) log(id, line); };
+  const sayAll = line => { for (const id of listening.keys()) log(id, line); };
   const startReader = () => {
     reader = startClipboardReader({
       log: sayAll,
-      onAnswers: (text, n) => events.push({ text, n }),
+      onAnswers: (text, reply) => events.push({ text, reply }),
       onEnd: () => { if (!over) setTimeout(() => { if (!over) startReader(); }, READER_RESTART_MS); },
     });
   };
@@ -512,48 +531,44 @@ async function serve(store, log) {
   const { origin, key } = serviceAddress();
 
   await watch({
-    store, events, log,
+    store, events, log, listening,
     send: (pending, block) => sendToChat(pending.orcaSession, block, orcaOf(pending)),
-    reply: word => reader.reply(word),
     sessionAlive: pending => sessionThere(pending.orcaSession, orcaOf(pending)),
     settled: id => takeSettled(watcherFiles(id).settled),
     serviceFor(pending, say) {
       // The chat's title is for the dashboard's "In the chat ... of ..." line.
       const chat = { orcaSession: pending.orcaSession, title: null };
       const client = serviceClient({ origin, key, log: say, remember: rememberIn(watcherFiles(pending.id).service, say), decider: { name: pending.name, topic: pending.topic, cwd: pending.cwd, chat } });
-      let ended = false;
       return {
         start() {
           orcaOf(pending)("agent", "show", "orca_session_id:" + pending.orcaSession).then(r => { chat.title = r.places?.[0]?.title || null; })
             .catch(e => say("could not read the chat's title from Orca: " + e.message))
-            .then(() => { if (!ended) client.start(); });
+            .then(() => client.start());   // which does nothing after `end`
         },
-        end(delivered) { ended = true; return client.end(delivered); },
+        end: client.end,
       };
     },
   });
   over = true;
   clearInterval(timer);
   // clipboard.ps1 acts on what it was told, then exits when its stdin closes.
-  if (reader.child.exitCode === null) {
-    const closed = new Promise(r => reader.child.once("close", r));
-    reader.child.stdin.end();
+  if (reader.exitCode === null) {
+    const closed = new Promise(r => reader.once("close", r));
+    reader.stdin.end();
     await Promise.race([closed, new Promise(r => setTimeout(r, 10_000).unref())]);
-    reader.child.kill();
+    reader.kill();
   }
 }
 
 if (isMain(import.meta.url)) {
   const store = pendingStore();
   const log = (id, line) => { try { fs.appendFileSync(watcherFiles(id).log, `${new Date().toISOString()} [${process.pid}] ${line}\n`); } catch {} };
-  let holds = false;
-  logDeath(process, line => { if (holds) for (const id of store.ids()) log(id, line); });
+  const listening = new Map();
+  logDeath(process, line => { for (const id of listening.keys()) log(id, line); });
   while (store.ids().length) {
     const release = await onlyOne(pipeOf(store.dir));
     if (!release) break;
-    holds = true;
-    await serve(store, log);
-    holds = false;
+    await serve(store, log, listening);
     await release();
   }
   process.exit(0);

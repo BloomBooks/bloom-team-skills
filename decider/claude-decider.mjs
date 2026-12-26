@@ -51,7 +51,6 @@ import { describeWatcherLog, processRunning, serviceAddress, serviceHeaders, wat
 import { pendingStore, ensureWatcher } from "./pending.mjs";
 import { FORM_ID } from "./decider-format.mjs";
 import { escapeHtml } from "./decider-view.mjs";
-import { withoutOrcaSession } from "../orca-bloom-dashboard-plugin/server/orca-call.mjs";
 import { isMain } from "../is-main.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -99,7 +98,7 @@ export const visualTitle = (topic, before = "Decisions: ") => (before + topic).r
 
 /** The pending record (pending.mjs) of a decider shown in the chat that `env` is the environment of. */
 function pendingIn(env, { id, name, topic, cwd, createdAt }) {
-  const { ORCA_USER_DATA_PATH, ORCA_CLI_COMMAND } = withoutOrcaSession(env);
+  const { ORCA_USER_DATA_PATH, ORCA_CLI_COMMAND } = env;
   return { id, name, topic, cwd, orcaSession: env.ORCA_AGENT_SESSION_ID, orcaEnv: { ORCA_USER_DATA_PATH, ORCA_CLI_COMMAND }, createdAt };
 }
 

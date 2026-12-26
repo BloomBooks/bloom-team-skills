@@ -47,7 +47,7 @@ async function reader(parentPid = process.pid) {
   const texts = [], log = [];
   let ready;
   const isReady = new Promise(r => { ready = r; });
-  const { child, reply } = startClipboardReader({ parentPid, onAnswers: (text, n) => texts.push([text, n]), onEnd() {}, log: line => (/is watching/.test(line) ? ready() : log.push(line)) });
+  const child = startClipboardReader({ parentPid, onAnswers: (text, reply) => texts.push([text, reply]), onEnd() {}, log: line => (/is watching/.test(line) ? ready() : log.push(line)) });
   children.push(child);
   const exited = new Promise(r => child.on("close", r));
   await isReady;
@@ -55,7 +55,7 @@ async function reader(parentPid = process.pid) {
     for (let i = 0; i < 40 && !texts.length; i++) await wait(150);
     return texts.at(-1)?.[0].replace(/\r\n/g, "\n") ?? null;
   };
-  return { texts, log, answers, reply, end: async word => { await reply(`${word} ${texts.at(-1)[1]}`); child.stdin.end(); return exited; } };
+  return { texts, log, answers, end: async word => { await texts.at(-1)[1](word); child.stdin.end(); return exited; } };
 }
 
 // An earlier trial may have left something, since every trial's clipboard is the same one.

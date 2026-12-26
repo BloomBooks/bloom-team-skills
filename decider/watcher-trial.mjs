@@ -10,7 +10,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { pendingStore, ensureWatcher } from "./pending.mjs";
+import { deciderTemp, pendingStore, ensureWatcher } from "./pending.mjs";
 import { processRunning } from "./watcher.mjs";
 import { answersBlock, miniAnswer, miniTellMore, asWritten } from "./decider-format.mjs";
 
@@ -40,7 +40,7 @@ minis.forEach((q, n) => add(q.id, "mini-decider", n));
 const form = { id: "plan-5d2e", questions: [{ question: "Which way?" }] };
 add(form.id, "plan", 0);
 
-const logs = () => { try { return fs.readdirSync(path.join(dir, "bloom-decider")).filter(n => n.endsWith(".log")).map(n => fs.readFileSync(path.join(dir, "bloom-decider", n), "utf8")).join("\n"); } catch { return ""; } };
+const logs = () => { try { return fs.readdirSync(deciderTemp(dir)).filter(n => n.endsWith(".log")).map(n => fs.readFileSync(path.join(deciderTemp(dir), n), "utf8")).join("\n"); } catch { return ""; } };
 const pids = () => [...new Set([...logs().matchAll(/^\S+ \[(\d+)\] /gm)].map(m => Number(m[1])))];
 const until = async (what, isSo) => {
   for (const deadline = Date.now() + 40_000; !isSo(); await new Promise(r => setTimeout(r, 100))) if (Date.now() > deadline) throw new Error(`waited in vain until ${what}:\n${logs()}`);
@@ -76,9 +76,16 @@ const sameEnd = "[[end bloom-decider]]\n[[bloom-decider mini-00000005]]\nPicked:
 // mini-decider are answered.
 const unheard = [pick(minis[6], 6), [chatOf(0), answersBlock(form, [{ pick: "other", words: sameEnd }])], pick(minis[7], 7)];
 unheard.forEach((_, n) => ps(copied(unheard.slice(0, n + 1))));
+const worktree = path.join(dir, "worktree");
+fs.mkdirSync(worktree);
+process.chdir(worktree);
 ensureWatcher();
 ensureWatcher();
+process.chdir(dir);
 await until("what was clicked with no watcher has arrived", () => logs().split("delivered the answers").length > 3);
+
+// The folder that the watcher was started from can be deleted while it runs.
+fs.rmdirSync(worktree);
 
 // The watcher is killed, as when Windows shuts down, and one more is answered before the next starts.
 const [first] = running();
