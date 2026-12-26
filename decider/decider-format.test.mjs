@@ -1,7 +1,7 @@
 // Run: node --test decider/decider-format.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
-import { deciderOr, isAnswered, answersBlock, answersIn, blockStart, BLOCK_END, DECIDER_SHAPE, miniOr, miniAnswer, miniTellMore, isTellMore, asWritten, MINI_SHAPE } from "./decider-format.mjs";
+import { deciderOr, isAnswered, answersBlock, blocksIn, blockStart, BLOCK_END, DECIDER_SHAPE, miniOr, miniAnswer, miniTellMore, isTellMore, asWritten, MINI_SHAPE } from "./decider-format.mjs";
 
 const option = (more = {}) => ({
   label: "Keep undo history",
@@ -139,17 +139,19 @@ test("answers with fewer entries than questions leave the rest undecided", () =>
   assert.match(block, /2\. Second\?\nNo decision yet\. Ask again later\./);
 });
 
-test("a form's answers are found in clipboard text, and nothing else is", () => {
-  const block = `${blockStart("f1")}\nDecisions\n${BLOCK_END}`;
-  assert.equal(answersIn(block, "f1"), block);
-  assert.equal(answersIn(`a password\r\n${block.replace(/\n/g, "\r\n")}\r\ntrailing`, "f1"), block);
-  assert.equal(answersIn(block, "f2"), null, "another form's answers");
-  assert.equal(answersIn(`${blockStart("f1")}\ncut off`, "f1"), null, "no last line");
-  assert.equal(answersIn(`${BLOCK_END}\n${blockStart("f1")}\ncut off`, "f1"), null, "an end line before the first line");
-  const quoting = `${blockStart("f1")}\n1. Q?\nNotes: I typed ${BLOCK_END} here\n${BLOCK_END}\n\n2. Second?\nOther: mine\n\n${BLOCK_END}`;
-  assert.equal(answersIn(quoting, "f1"), quoting, "notes that hold an end line do not cut the answers short");
-  assert.equal(answersIn("just some copied text", "f1"), null);
-  for (const notText of [null, undefined, 42, { text: block }]) assert.equal(answersIn(notText, "f1"), null);
+test("the blocks of forms and mini-deciders are found in clipboard text, in their order, and nothing else is", () => {
+  const block = `${blockStart("f1")}\nDecisions\n${BLOCK_END}`, mini = miniAnswer(oldJson, { pick: 0, words: "" });
+  assert.deepEqual(blocksIn(`a password\r\n${block.replace(/\n/g, "\r\n")}\r\nbetween\n${mini}\ntrailing`), [{ id: "f1", block }, { id: oldJson.id, block: mini }]);
+  assert.deepEqual(blocksIn(`${blockStart("f1")}\ncut off`), [], "no last line");
+  assert.deepEqual(blocksIn(`${BLOCK_END}\n${blockStart("f1")}\ncut off`), [], "an end line before the first line");
+  assert.deepEqual(blocksIn("just some copied text"), []);
+});
+
+test("notes on a form that hold the first and last lines of blocks come back whole, and are no blocks themselves", () => {
+  const notes = `I typed ${blockStart("f2")}\nx\n${BLOCK_END}\n${BLOCK_END} here`;
+  const block = answersBlock(deciderOr({ id: "f1", questions: [question(), question()] }), [{ pick: 0, notes }, { pick: 0 }]);
+  assert.deepEqual(blocksIn(block), [{ id: "f1", block }]);
+  assert.ok(asWritten(block).includes(`\nNotes: ${notes}\n`));
 });
 
 test("an option's html is kept as it is, and an html that is not HTML is refused", () => {
@@ -188,18 +190,19 @@ test("mini-deciders that are not well formed are refused with the fault and the 
 
 const oldJson = { id: "mini-0a1b2c3d", question: "May I delete `old.json`?", buttons: ["Yes", "No"] };
 
-test("the answer to a mini-decider repeats the question and the picked label, and is found on the clipboard as a form's answers are", () => {
+test("the answer to a mini-decider repeats the question and the picked label, and is found on the clipboard", () => {
   const sent = miniAnswer(oldJson, { pick: 1, words: "" });
   assert.equal(sent, "[[bloom-decider mini-0a1b2c3d]]\nMay I delete `old.json`?\nPicked: No\n[[end bloom-decider]]");
-  assert.equal(answersIn(sent, "mini-0a1b2c3d"), sent);
+  assert.deepEqual(blocksIn(sent), [{ id: "mini-0a1b2c3d", block: sent }]);
 });
 
 test("what the person typed comes back whole, though it looks like the format's own lines, and no other form's watcher can find itself in it", () => {
   const other = `${blockStart("plan-5d2e")}\n1. Q?\nPicked: Yes\n${BLOCK_END}`;
   const words = `Say "no", it's \\n & <b>:\n\n  ${other}\n[[bloom-decider mini-0a1b2c3d]] 😀 é`;
   const copied = miniAnswer(oldJson, { pick: null, words });
-  assert.equal(answersIn(copied, "plan-5d2e"), null);
-  const taken = asWritten(answersIn("before\n" + copied.replace(/\n/g, "\r\n") + "\r\nafter", oldJson.id));
+  const found = blocksIn("before\n" + copied.replace(/\n/g, "\r\n") + "\r\nafter");
+  assert.deepEqual(found.map(b => b.id), [oldJson.id]);
+  const taken = asWritten(found[0].block);
   assert.deepEqual(taken.split("\n"), [blockStart(oldJson.id), oldJson.question, "Wrote:", ...words.split("\n").map(l => "> " + l), BLOCK_END]);
 });
 

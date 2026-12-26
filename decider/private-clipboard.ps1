@@ -50,4 +50,7 @@ public static class PrivateClipboard {
   }
 }
 '@
+# Without administrator rights, every run gets the same window station, so the runs take turns.
+$turn = New-Object System.Threading.Mutex $false, 'bloom-private-clipboard'
+try { [void]$turn.WaitOne() } catch [System.Threading.AbandonedMutexException] {}
 exit [PrivateClipboard]::Run($CommandLine)

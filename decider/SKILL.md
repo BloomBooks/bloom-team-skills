@@ -178,7 +178,9 @@ reader the answers to paste wherever the work continues.
 
 The answers come as text between `[[bloom-decider <id>]]` and `[[end bloom-decider]]`, whether
 they arrived by themselves, were pasted, or were printed by the script. An answer in the
-developer's own words in the chat counts the same. Start your reply by repeating what was
+developer's own words in the chat counts the same. Pasted text may hold several such blocks, since
+a page copies the chat's earlier answers before its own: act once on each that answers a question of
+yours. Start your reply by repeating what was
 picked, one line per question, so that the developer sees what you took from the answers.
 
 The answers carry the authority of the request that produced the form, so act on them without

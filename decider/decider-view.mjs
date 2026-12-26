@@ -373,6 +373,35 @@ export async function copyText(text, { execFirst = false } = {}) {
   return execFirst ? viaExec() || (await viaClipboard()) : (await viaClipboard()) || viaExec();
 }
 
+// The blocks that the pages in this chat have copied for the watcher, as far as this page has heard.
+const copiedBlocks = new Set();
+// Orca shows each page in a sandboxed frame, which can neither read the clipboard nor store
+// anything, but can post messages to the frames beside it.
+const tellNeighbours = message => { for (let n = 0; n < parent.length; n++) if (parent[n] !== window) parent[n].postMessage(message, "*"); };
+
+/** Hears from the chat's other pages what they copy for the watcher, and what they copied before this page was drawn. */
+export function hearNeighbours() {
+  addEventListener("message", ({ data, source }) => {
+    if (!Array.isArray(data?.deciderBlocks)) return;
+    for (const block of data.deciderBlocks) copiedBlocks.add(block);
+    if (data.asks) source.postMessage({ deciderBlocks: [...copiedBlocks] }, "*");
+  });
+  tellNeighbours({ deciderBlocks: [], asks: true });
+}
+
+/**
+ * Copies `block` for the watcher, after the blocks that the chat's other pages copied before it, and
+ * resolves to whether that worked. While no watcher runs, each copy replaces the last one, so without
+ * those blocks only the last click would be left. The watcher skips the ones that it delivered.
+ */
+export async function copyForWatcher(block) {
+  copiedBlocks.delete(block);
+  if (!(await copyText([...copiedBlocks, block].join("\n"), { execFirst: true }))) return false;
+  copiedBlocks.add(block);
+  tellNeighbours({ deciderBlocks: [...copiedBlocks] });
+  return true;
+}
+
 /**
  * Draws `decider` into `element` and keeps it drawn as the person answers. A pick, a click or a
  * send draws the view again from its state, keeping the focus; typing in a text box draws only

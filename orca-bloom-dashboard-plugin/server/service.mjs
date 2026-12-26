@@ -69,6 +69,7 @@ import { quickRead, applyQuick } from "./quick-check.mjs";
 import { yt } from "./gather.mjs";
 import { writeProse, writeStanding, writeReleaseNotes, digestOf, proseUsage, config, llmDir, SETTLE_MS } from "./prose.mjs";
 import { addDecider, getDecider, deciderPage, answerDecider, waitForAnswers, waitingDeciders, dropDecider, endDecider, isAbandoned } from "./deciders.mjs";
+import { ensureWatcher } from "../../decider/watcher.mjs";
 import { cardOf, questionOf, agentState, readProgress, progressDir } from "./row-facts.mjs";
 import { ownReview, pool } from "./own-review.mjs";
 import { prComments } from "./pr-comments.mjs";
@@ -2292,6 +2293,8 @@ server.on("listening", () => {
   for (const key of new Set(runs.runs.filter(r => r.skill === "preflight").map(r => r.worktree))) if (key) refreshGit(key);
   resumeBloompub();
   setInterval(tick, 5000);
+  // Windows kills the watcher of the chats' deciders when it shuts down, while questions wait.
+  if (!TRIAL) setInterval(() => ensureWatcher(), 5000);
   setInterval(saveCache, 30_000);
   if (!args.includes("--no-window") && args.includes("--show")) showWindow().catch(e => log("window: " + e.message));
 });
