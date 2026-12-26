@@ -576,8 +576,11 @@ code that should go.
   go on, and make these the first questions of the decision report.
 - **Record it** in one line above the `Test of the change:` line, wherever that line goes: `Do we
   need this? Judged: <things>. Kept by the developer's decision: <thing>, <their reason>. Awaiting
-  the developer's decision: <thing>, <its lines and what would be lost>.` Phase 3 writes it, and
-  later runs and the developer's answers update it.
+  the developer's decision: <thing>, <its lines and what would be lost>.` When the step applied but
+  did not run: `Do we need this? Not run: <why>.` Phase 3 writes the line, and later runs and the
+  developer's answers update it.
+- **Judge again before the report** when a later step of this run added something that this step
+  applies to, such as a hook in the product for a test.
 
 **The fast gate — run at every level, and before every push:** repeat until **typecheck**,
 then **lint**, then **fast tests** (only changed/related tests, non-watch) all pass. Fix

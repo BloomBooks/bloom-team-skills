@@ -43,6 +43,8 @@ Check all of the following. **Any failure → go no further** (see "Not clean" b
   description. Pass when it names the tests, or says `test-only change` (and the diff touches no
   product code), and any behavior it leaves untested says `untested by developer's decision`.
   Bounce when it says `awaiting` or there is no such line. Never supply a reason yourself.
+- **No addition still needs a judgment or a decision** (preflight's "Do we need this?"). Bounce when the `Do we
+  need this?` line, above that one, says `Awaiting` or `Not run`.
 - **The developer has reviewed every file.** Run `node <bloom-team-skills clone>/orca-bloom-dashboard-plugin/server/own-review.mjs <PR URL>`.
   It counts a file as reviewed when the developer marked it Viewed on GitHub's Files changed page,
   or reviewed in Reviewable, for the file's current content. When `left` lists files, name them,
