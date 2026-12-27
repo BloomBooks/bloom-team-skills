@@ -42,5 +42,6 @@ seen it, so never mark one that they did not mean.
 for their list. Publishing sends all their drafts, and tells everybody that they reviewed files
 that they did not read. Leave the tab open for them.
 
-When the script finds no files, Reviewable has changed its page. It relies on `table.files`,
+When the script finds no files, press "Show all files" on the page and run it again. If it still finds
+none, Reviewable has changed its page. It relies on `table.files`,
 `.file-name`, `i.reviewed` and `.review.toggle`: look at a row, and correct the script here.
