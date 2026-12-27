@@ -14,8 +14,9 @@ Reviewable keeps marks for each person. Marks made there leave the developer's o
 
 Get the paths from `gh pr diff <number> --name-only`, or from `git diff --name-only <base>...HEAD`
 for a PR of more than 300 files. Sort them by what the developer said: "no tests or skills" means
-those kinds go, and a list in the PR description of what to read means that all others go. Leave a
-file that fits neither, and name it in your report. Marking a file says that the developer has
+those kinds go, and nothing else. A list of what to read in the PR description is its author's
+opinion: use it only when the developer says so. Leave a file that you are unsure of, and name it in
+your report. Marking a file says that the developer has
 seen it, so never mark one that they did not mean.
 
 ## 2. Mark the others
@@ -27,7 +28,8 @@ seen it, so never mark one that they did not mean.
    you expect and `keepNotInTheReview` is empty: a path there is misspelled or renamed, and its
    file would be marked.
 3. Run it again with `dryRun = false`. It returns at once and works at about three files a second.
-   Read `JSON.stringify(window.markViewed)` until `done` is true; `stillOpen` must be your list.
+   Read `JSON.stringify(window.markViewed)` until `done` is true. If it has an `error`, only some
+   files are marked: find out why, and run it again. `stillOpen` must be your list.
 4. Reload the page. The tab's title says how many are left ("37 to review"). That is a few more
    than your list, because the commit list and some other entries count too.
 

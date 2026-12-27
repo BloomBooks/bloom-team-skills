@@ -54,7 +54,7 @@ await (async () => {
     if (result.keepNotInTheReview.length) return "Marked nothing: " + JSON.stringify(result);
 
     // Not awaited, since it can take minutes: about three files a second.
-    (async () => {
+    const markAll = async () => {
         for (const { path, isMarked } of files) {
             if (isMarked || keep.has(path)) continue;
             // The page makes new rows as it goes, so find this one again.
@@ -69,7 +69,9 @@ await (async () => {
         window.markViewed.stillOpen = readRows()
             .filter((f) => !f.isMarked)
             .map((f) => f.path);
-        window.markViewed.done = true;
-    })();
+    };
+    markAll()
+        .catch((e) => (window.markViewed.error = String(e)))
+        .finally(() => (window.markViewed.done = true));
     return "Started: " + JSON.stringify(result);
 })();
