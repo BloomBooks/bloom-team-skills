@@ -87,6 +87,9 @@ if (isMain(import.meta.url)) {
     const pid = readJsonFile(dataFile("service.json"))?.pid;
     try { if (pid) process.kill(pid); } catch {}
     console.log("The service: stopped");
+    // Windows keeps the Greenhouse worker's wake timer whether or not the service runs.
+    const { removeWakeTimer } = await import("./server/wake-timer.mjs");
+    console.log("The wake timer for the Greenhouse worker: " + await removeWakeTimer());
   } else {
     // A service that runs this checkout's code is left alone: it restarts itself when that code
     // changes. One that runs another checkout's is replaced.

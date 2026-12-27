@@ -269,7 +269,7 @@ input:disabled { opacity: 0.5; }
       <div><div class="line"><input type="time" name="workerStart" aria-label="The worker's hours start"> to <input type="time" name="workerEnd" aria-label="The worker's hours end"></div></div>
 
       <span class="name">If the machine is asleep</span>
-      <div><label class="check"><input type="checkbox" name="wakeForWorkerHours"> Wake it when these hours begin</label></div>
+      <div><label class="check"><input type="checkbox" name="wakeForWorkerHours"> Wake it when these hours begin</label><p class="notice" id="wake-problem" hidden></p><p class="hint" id="wake-next" hidden></p></div>
 
       <span class="name">When the worker is done<span class="info" tabindex="0" role="button" aria-label="When the machine shuts down" aria-describedby="shutdown-tip"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg><span class="tip" role="tooltip" id="shutdown-tip">When these hours end, or when the worker stops in them because your offer is used up or the Greenhouse has no work. Not while you have sent a prompt in the last 20 minutes. Windows warns 5 minutes ahead, and <code>shutdown /a</code> cancels it.</span></span></span>
       <div><label class="check"><input type="checkbox" name="shutDownAfterWorker"> Shut the machine down</label></div>
@@ -530,6 +530,27 @@ async function load() {
 function drawAll() {
   drawValues();
   drawPlan();
+  drawWake();
+}
+
+/** Under "Wake it when these hours begin": when the machine will next be woken, or why Windows will
+ * not wake it. */
+function drawWake() {
+  const w = state.wake ?? {};
+  const on = state.settings.wakeForWorkerHours;
+  const problem = !on ? ""
+    : w.supported === false ? "Only a Windows machine can be woken for the worker."
+    : w.wakeTimers === "off" || w.wakeTimers === "important"
+      ? `Windows will not wake this machine: "Allow wake timers" is ${w.wakeTimers === "off" ? "disabled" : "set to Important Wake Timers Only"} for when it is plugged in. Set it to Enable in Control Panel > Power Options > Change plan settings > Change advanced power settings > Sleep > Allow wake timers.`
+    : w.error ? "The wake timer could not be set: " + w.error
+    : "";
+  $("wake-problem").textContent = problem;
+  $("wake-problem").hidden = !problem;
+  const next = on && !problem
+    ? (w.next ? "Next wake: " + dayAndClock(new Date(w.next)) + "." : "No wake is due in the coming week.")
+    : "";
+  $("wake-next").innerHTML = next && esc(next) + info("While these hours run, it also wakes the machine every two hours, so that work added after they began is taken the same night. The machine stays awake while a session of the worker is at work. The timer is the task \"Bloom Greenhouse worker wake\" in Task Scheduler.");
+  $("wake-next").hidden = !next;
 }
 
 // The share that the worker's slider is being dragged to, until the drag's save comes back.

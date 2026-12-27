@@ -2238,7 +2238,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (pathname === "/greenhouse-worker/settings") {
       if (!keyed && !fromPage(req)) return send(res, 403, { ok: false, error: "forbidden" });
-      saveSettings(json(await readBody(req, 1e5)));
+      await saveSettings(json(await readBody(req, 1e5)));
       return send(res, 200, { ok: true, ...(await workerState({ read: false })) });
     }
     if (pathname === "/greenhouse-worker/developer-settings") {
