@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { applySetupChoice, withSkillOverrides, withoutTeamAgentsImport, ensureTeamAgentsImport, releaseAttribution } from "./setup-choice.mjs";
+import { applySetupChoice, withSkillOverrides, withoutTeamAgentsImport, ensureTeamAgentsImport, attributionNote } from "./setup-choice.mjs";
 import { readSetup, writeSetup } from "../machine-setup.mjs";
 
 /** A temporary home folder, a clone with three skills, and an Orca bot named "Greenhouse Worker". */
@@ -84,8 +84,8 @@ test("switching to Greenhouse only moves the rules and skills to the worker, and
   m.writeUser({ ...m.user(), skillOverrides: { walkaround: "name-only" }, model: "opus" });
 
   writeSetup({ use: "greenhouse-only" });
-  assert.match(releaseAttribution(), /took out/, "the update recorded that it set the attribution");
-  applySetupChoice(m.repo);
+  assert.equal(attributionNote(), "", "the update recorded that it set the attribution");
+  assert.ok(applySetupChoice(m.repo).some(l => /took out the attribution setting/.test(l)));
   assert.equal(m.claudeMd(), null, "CLAUDE.md held only the update's import");
   assert.match(m.rules(), /# Team-wide agent guidance/);
   assert.deepEqual(m.user(), { skillOverrides: { walkaround: "name-only", preflight: "off" }, model: "opus" });
@@ -112,7 +112,7 @@ test("an attribution setting that the update did not record setting stays, and t
   const m = machine(t);
   m.writeUser({ attribution: { commit: "", pr: "", sessionUrl: false } });
   writeSetup({ use: "greenhouse-only" });
-  assert.match(releaseAttribution(), /may be your own choice/);
+  assert.match(attributionNote(), /may be your own choice/);
   applySetupChoice(m.repo);
   assert.deepEqual(m.user().attribution, { commit: "", pr: "", sessionUrl: false });
 });
@@ -124,4 +124,59 @@ test("a Greenhouse-only machine with no worker yet turns the skills off and says
   assert.deepEqual(m.user(), { skillOverrides: { preflight: "off", walkaround: "off" } });
   assert.equal(m.claudeMd(), null);
   assert.match(lines.at(-1), /no Orca bot named "Greenhouse Worker"/);
+});
+
+test("an override that someone put in the worker's own settings stays, whichever the answer", t => {
+  const m = machine(t);
+  fs.mkdirSync(path.join(m.bot, ".claude"), { recursive: true });
+  fs.writeFileSync(path.join(m.bot, ".claude", "settings.json"), JSON.stringify({ skillOverrides: { "some-skill": "off", walkaround: "name-only" } }));
+  applySetupChoice(m.repo);
+  assert.deepEqual(m.inWorker(), { skillOverrides: { "some-skill": "off", walkaround: "name-only" } });
+  writeSetup({ use: "greenhouse-only" });
+  applySetupChoice(m.repo);
+  assert.deepEqual(m.inWorker(), { skillOverrides: { "some-skill": "off", walkaround: "name-only", preflight: "on" } });
+  writeSetup({ use: "bloom-developer" });
+  applySetupChoice(m.repo);
+  assert.deepEqual(m.inWorker(), { skillOverrides: { "some-skill": "off", walkaround: "name-only" } });
+});
+
+test("an attribution setting that was already there is not recorded as the update's, even when the update rewrites the file", t => {
+  const m = machine(t);
+  // The person's own setting, in a file laid out differently from how the update writes it.
+  fs.writeFileSync(path.join(m.home, ".claude", "settings.json"), '{"attribution":{"commit":"","pr":"","sessionUrl":false}}');
+  applySetupChoice(m.repo);
+  assert.equal(readSetup().attributionSet, undefined);
+});
+
+test("the update's skill overrides are recorded even when the worker's settings cannot be read, so switching back removes them", t => {
+  const m = machine(t);
+  fs.mkdirSync(path.join(m.bot, ".claude"), { recursive: true });
+  fs.writeFileSync(path.join(m.bot, ".claude", "settings.json"), "{ not json");
+  writeSetup({ use: "greenhouse-only" });
+  assert.match(applySetupChoice(m.repo).join("\n"), /skill overrides not set/);
+  assert.deepEqual(m.user().skillOverrides, { preflight: "off", walkaround: "off" });
+  writeSetup({ use: "bloom-developer" });
+  applySetupChoice(m.repo);
+  assert.equal(m.user().skillOverrides, undefined);
+});
+
+test("a Greenhouse-only run that could not take out the update's attribution setting takes it out on a later run", t => {
+  const m = machine(t);
+  fs.writeFileSync(path.join(m.home, ".claude", "settings.json"), "{ not json");
+  writeSetup({ use: "greenhouse-only", attributionSet: true });
+  assert.ok(applySetupChoice(m.repo).some(l => /could not read .*attribution stays/.test(l)));
+  assert.equal(readSetup().attributionSet, true);
+  m.writeUser({ attribution: { commit: "", pr: "", sessionUrl: false }, model: "opus" });
+  applySetupChoice(m.repo);
+  assert.equal(m.user().attribution, undefined);
+  assert.equal(readSetup().attributionSet, undefined);
+});
+
+test("an attribution setting that the person changed after the update set it stays, and the update forgets it", t => {
+  const m = machine(t);
+  m.writeUser({ attribution: { commit: "mine", pr: "", sessionUrl: false } });
+  writeSetup({ use: "greenhouse-only", attributionSet: true });
+  applySetupChoice(m.repo);
+  assert.deepEqual(m.user().attribution, { commit: "mine", pr: "", sessionUrl: false });
+  assert.equal(readSetup().attributionSet, undefined);
 });

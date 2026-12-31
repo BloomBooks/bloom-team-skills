@@ -8,6 +8,8 @@
 //                        it is set, the automatic runs of the installer leave the dashboard out.
 //   skillsOff            the team skills that greenhouse-only turned off in ~/.claude/settings.json
 //                        (skillOverrides), so that switching back removes those entries and no others
+//   skillsOn             the team skills that greenhouse-only turned on in the Greenhouse Worker's
+//                        folder, for the same reason
 //   attributionSet       true when the update itself turned off Claude's attribution in
 //                        ~/.claude/settings.json
 //
@@ -58,7 +60,7 @@ export function workerFolder() {
   return folder ? path.join(bots, folder) : null;
 }
 
-/** The Claude Code settings in the worker's folder, which hold only what this repository puts there. */
+/** The Claude Code settings in the worker's folder, where this repository puts the hooks and skill overrides. */
 export const workerSettingsFile = folder => path.join(folder, ".claude", "settings.json");
 
 /** The parsed JSON settings in `file`: {} when it is missing. Throws when it is not valid JSON. */

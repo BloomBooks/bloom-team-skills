@@ -62,6 +62,8 @@ export function withSkillOverrides(settings, { want, value, ours = [] }) {
 }
 
 const RULES_HEADING = "# Team-wide agent rules";
+// A line of ~/.claude/CLAUDE.md that imports a TEAM-AGENTS.md, this clone's or another.
+const ANY_IMPORT = /^@\S*TEAM-AGENTS\.md\s*$/;
 const importLine = repo => `@${path.join(repo, "TEAM-AGENTS.md").replaceAll("\\", "/")}`;
 const escape = s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -77,7 +79,7 @@ export function withoutTeamAgentsImport(text, repo) {
   // ensureTeamAgentsImport writes a blank line, the heading, a blank line and the import.
   let out = text.replace(new RegExp(`(?:\\r?\\n)?^${escape(RULES_HEADING)}\\r?\\n\\r?\\n${line}[ \\t]*(?:\\r?\\n|$)`, flags), "");
   if (out === text) out = text.replace(new RegExp(`^${line}[ \\t]*(?:\\r?\\n|$)`, flags), "");
-  const others = out.split(/\r?\n/).filter(l => /^@\S*TEAM-AGENTS\.md\s*$/.test(l));
+  const others = out.split(/\r?\n/).filter(l => ANY_IMPORT.test(l));
   return { text: out, removed: out !== text, others };
 }
 
@@ -90,7 +92,7 @@ export function ensureTeamAgentsImport(repo) {
   } catch (e) {
     if (e.code !== "ENOENT") return `could not read ${file}: ${e.message}`;
   }
-  if (/^@\S*TEAM-AGENTS\.md\s*$/m.test(text)) return "";
+  if (text.split(/\r?\n/).some(l => ANY_IMPORT.test(l))) return "";
   const eol = text.includes("\r\n") ? "\r\n" : "\n";
   const gap = text === "" ? "" : text.endsWith(eol) ? eol : eol + eol;
   fs.mkdirSync(claudeDir(), { recursive: true });
@@ -135,32 +137,45 @@ function removeWorkerRules(folder) {
 /** Turns off Claude's attribution in ~/.claude/settings.json unless the person set it (attribution.mjs). */
 export function ensureNoClaudeAttribution() {
   const file = userSettingsFile();
-  let changed;
+  let next;
   try {
-    changed = updateSettings(file, s => withoutClaudeAttribution(s) ?? s);
+    // Only an update that adds the setting owns it, not one that merely rewrites the file.
+    next = withoutClaudeAttribution(readSettings(file));
+    if (next) updateSettings(file, () => next);
   } catch (e) {
     return `could not read ${file}, so Claude's attribution stays: ${e.message}`;
   }
-  if (!changed) return "";
+  if (!next) return "";
   writeSetup({ attributionSet: true });
   return `turned off Claude's co-author line in ${file}`;
 }
 
 /**
- * On switching to Greenhouse only: takes out the attribution setting when the update wrote it. One
- * that only an update before this record could have written may as well be the person's choice,
- * so it stays, and the line says so.
+ * On a Greenhouse-only machine: takes out the attribution setting when the update recorded writing
+ * it, and drops the record once the setting is no longer the update's. Runs on every update, so
+ * that it gets there even when a run fails on the way.
  */
-export function releaseAttribution() {
+function removeOurAttribution() {
+  if (!readSetup().attributionSet) return "";
+  const file = userSettingsFile();
+  let settings;
+  try { settings = readSettings(file); } catch (e) { return `could not read ${file}, so Claude's attribution stays: ${e.message}`; }
+  const ours = JSON.stringify(settings.attribution) === JSON.stringify(NO_ATTRIBUTION);
+  if (ours) updateSettings(file, s => { const { attribution, ...rest } = s; return rest; });
+  writeSetup({ attributionSet: undefined });
+  return ours ? `took out the attribution setting that the update had put in ${file}` : "";
+}
+
+/**
+ * On switching to Greenhouse only, the line to show about an attribution setting that the update
+ * has no record of writing: an update before the record could have written it, but it may as well
+ * be the person's choice, so it stays.
+ */
+export function attributionNote() {
   const file = userSettingsFile();
   let settings;
   try { settings = readSettings(file); } catch { return ""; }
-  if (JSON.stringify(settings.attribution) !== JSON.stringify(NO_ATTRIBUTION)) return "";
-  if (readSetup().attributionSet) {
-    updateSettings(file, s => { const { attribution, ...rest } = s; return rest; });
-    writeSetup({ attributionSet: undefined });
-    return `took out the attribution setting that the update had put in ${file}`;
-  }
+  if (readSetup().attributionSet || JSON.stringify(settings.attribution) !== JSON.stringify(NO_ATTRIBUTION)) return "";
   return `left "attribution" in ${file} as it is, since it may be your own choice: with it, Claude adds no co-author line to your commits. Remove it there if the update put it in and you want Claude's line`;
 }
 
@@ -177,25 +192,27 @@ export function applySetupChoice(repo) {
   if (gh) {
     say(removeTeamAgentsImport(repo));
     if (worker) say(writeWorkerRules(repo, worker));
+    say(removeOurAttribution());
   } else {
     say(ensureTeamAgentsImport(repo));
     if (worker) say(removeWorkerRules(worker));
     say(ensureNoClaudeAttribution());
   }
 
-  const skills = teamSkills(repo).filter(s => !ALWAYS_ON.includes(s));
+  const want = gh ? teamSkills(repo).filter(s => !ALWAYS_ON.includes(s)) : [];
+  // Sets `value` for the skills in `want` in `file`, recording the update's own entries under
+  // `record`, and says what it changed. The record is saved as soon as its file is written, so that
+  // a later failure cannot leave an entry of the update's that the next run takes for the person's own.
+  const placeOverrides = (file, value, record) => {
+    let result;
+    const changed = updateSettings(file, s => (result = withSkillOverrides(s, { want, value, ours: readSetup()[record] || [] })).settings);
+    writeSetup({ [record]: result.ours.length ? result.ours : undefined });
+    if (!changed) return "";
+    return gh ? `turned the team skills ${value} in ${file}${value === "off" ? ` (all but ${ALWAYS_ON.join(", ")})` : ""}` : `took the update's skill overrides out of ${file}`;
+  };
   try {
-    const overrides = withSkillOverrides(readSettings(userSettingsFile()), { want: gh ? skills : [], value: "off", ours: readSetup().skillsOff || [] });
-    const user = updateSettings(userSettingsFile(), () => overrides.settings);
-    // The worker's settings.json holds only what this repository writes, so its overrides are
-    // exactly the team skills, or none.
-    const inWorker = worker ? updateSettings(workerSettingsFile(worker), s => {
-      const { skillOverrides, ...rest } = s;
-      return gh && skills.length ? { ...rest, skillOverrides: Object.fromEntries(skills.map(name => [name, "on"])) } : rest;
-    }) : false;
-    writeSetup({ skillsOff: overrides.ours.length ? overrides.ours : undefined });
-    if (user) lines.push(gh ? `turned the team skills off in ${userSettingsFile()} (all but ${ALWAYS_ON.join(", ")})` : `took the update's skill overrides out of ${userSettingsFile()}`);
-    if (inWorker) lines.push(gh ? `turned the team skills on in ${workerSettingsFile(worker)}` : `took the update's skill overrides out of ${workerSettingsFile(worker)}`);
+    say(placeOverrides(userSettingsFile(), "off", "skillsOff"));
+    if (worker) say(placeOverrides(workerSettingsFile(worker), "on", "skillsOn"));
   } catch (e) {
     lines.push(`skill overrides not set: ${e.message}`);
   }

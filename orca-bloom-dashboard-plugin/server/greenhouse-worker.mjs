@@ -17,7 +17,7 @@ import path from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { dataFile, readJsonFile, writeJsonFile, log, TRIAL } from "./env.mjs";
 import { withoutOrcaSession, orcaFailure } from "./orca-call.mjs";
-import { isGreenhouseWorker as isWorkerFolder } from "../../machine-setup.mjs";
+import { isGreenhouseWorker as isWorkerFolder, workerFolder } from "../../machine-setup.mjs";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { cleanSettings, withValues, plan, shutDownReason, hoursBegan, restBegan, restWindow, restNow, supervisorOf, workerShareBeside, workerGate, mayWorkBeforeUsage, workToTake, startDecision, startsInFlight, slept, workerWeekLeft, workerChatIds, START_PROMPT } from "./greenhouse-worker-plan.mjs";
@@ -341,15 +341,11 @@ function gateNoAt() {
 }
 // A session at work writes its transcript at least this often (greenhouse.mjs's AT_WORK_MS).
 const AT_WORK_MS = 60 * 60_000;
-/** The worker bot's folder under the bots folder, or null. */
-function workerFolder() {
-  try { return fs.readdirSync(botsDir()).find(isGreenhouseWorker) ?? null; } catch { return null; }
-}
 /** When the transcripts of Claude session `session` in the worker's folder last changed, or 0. */
 function lastWritten(session) {
   const folder = workerFolder();
   if (!folder) return 0;
-  const projects = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude"), "projects", path.join(botsDir(), folder).replace(/[^a-zA-Z0-9]/g, "-"));
+  const projects = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude"), "projects", folder.replace(/[^a-zA-Z0-9]/g, "-"));
   let latest = 0;
   for (const name of [session + ".jsonl", session]) {
     try {
@@ -383,7 +379,7 @@ async function liveWorkerChats({ people = false } = {}) {
  * once would count each other's tokens. */
 function workerNewEnough() {
   const folder = workerFolder();
-  try { return !!folder && fs.readFileSync(path.join(botsDir(), folder, ".claude", "skills", "greenhouse-api", "greenhouse.mjs"), "utf8").includes("--this-session"); }
+  try { return !!folder && fs.readFileSync(path.join(folder, ".claude", "skills", "greenhouse-api", "greenhouse.mjs"), "utf8").includes("--this-session"); }
   catch { return false; }
 }
 /** Whether the worker has used what the gate would allocate it: its share of the week, or, while it

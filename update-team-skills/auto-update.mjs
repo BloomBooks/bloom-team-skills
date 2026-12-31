@@ -47,7 +47,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { applySetupChoice, releaseAttribution, teamSkills } from "./setup-choice.mjs";
+import { applySetupChoice, attributionNote, teamSkills } from "./setup-choice.mjs";
 import { readSetup, writeSetup, BLOOM_DEVELOPER, GREENHOUSE_ONLY } from "../machine-setup.mjs";
 
 const scriptPath = fileURLToPath(import.meta.url);
@@ -293,8 +293,8 @@ if (arg === "--install") {
         writeSetup({ use: choice });
         console.log(`This machine is set up as ${choice === GREENHOUSE_ONLY ? "Greenhouse only" : "a Bloom developer's"}.`);
         if (choice === GREENHOUSE_ONLY && was !== GREENHOUSE_ONLY) {
-            const kept = releaseAttribution();
-            if (kept) console.log(kept);
+            const note = attributionNote();
+            if (note) console.log(note);
             if (process.platform !== "win32") {
                 console.log("Note: the worker's gate reads the keyboard and mouse only on Windows, and on a Greenhouse-only machine it no longer sees the prompts of your own Claude sessions. So on this machine nothing tells the gate that you are working: the worker may run during the hours that you give it on My Worker, even while you use Claude yourself.");
             }
