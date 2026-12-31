@@ -20,6 +20,7 @@ import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMain } from "../is-main.mjs";
+import { readSetup } from "../machine-setup.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -78,8 +79,12 @@ export function readLoadReply(reply) {
  * Sets up the dashboard service (unless `setUp` is false) and loads the plugin. Returns { orca: false } when the orca CLI is not installed, otherwise
  * { orca: true, plugins: [{ key, name, dir, state, access?, message? }] }. With `approve`, a
  * plugin that waits for approval is loaded again with the fingerprint that Orca gave for it.
+ * After `install.mjs --uninstall` it does nothing and returns { orca: null, uninstalled, plugins: [] },
+ * until a developer runs install.mjs again.
  */
 export function loadOrcaPlugins({ approve = false, setUp = true } = {}) {
+    const uninstalled = readSetup().dashboardUninstalled;
+    if (uninstalled) return { orca: null, uninstalled, plugins: [] };
     // The plugin is only the Orca side of the dashboard service, so loading it also sets up the
     // service (its hooks, the service itself). The daily auto-update of a
     // version from before the service calls only this function, and this is what sets a
@@ -110,6 +115,7 @@ export function unloadOrcaPlugins() {
 
 /** One line per plugin, for a log or a report. */
 export function describe(result) {
+    if (result.uninstalled) return [`left out, since install.mjs --uninstall took the dashboard out (${result.uninstalled}); to put it back: node "${path.join(here, "install.mjs")}"`];
     if (!result.orca) return ["orca is not installed, so its plugins were not loaded"];
     return result.plugins.map((p) => {
         if (p.state === "running") return `${p.name}: ${p.approved ? "approved and running" : "running"}`;

@@ -26,7 +26,9 @@ function cloneBehindMain({ conflicting }) {
   spawnSync("git", ["init", "--bare", "-b", "main", origin]);
   spawnSync("git", ["init", "-b", "main", clone]);
   fs.mkdirSync(path.join(clone, "update-team-skills"));
-  for (const f of ["auto-update.mjs", "attribution.mjs"]) fs.copyFileSync(path.join(here, f), path.join(clone, "update-team-skills", f));
+  for (const f of ["auto-update.mjs", "attribution.mjs", "setup-choice.mjs"]) fs.copyFileSync(path.join(here, f), path.join(clone, "update-team-skills", f));
+  fs.copyFileSync(path.join(here, "..", "machine-setup.mjs"), path.join(clone, "machine-setup.mjs"));
+  fs.writeFileSync(path.join(clone, "TEAM-AGENTS.md"), "# rules\n");
   fs.writeFileSync(path.join(clone, "a.txt"), "base\n");
   git(clone, "add", ".");
   git(clone, "commit", "-m", "base");
@@ -93,4 +95,49 @@ test("a merge of main that goes through records the day with no problem", t => {
   const stamp = runNow(c);
   assert.deepEqual(stamp, { day: new Date().toISOString().slice(0, 10) });
   assert.equal(fs.readFileSync(path.join(c.clone, "a.txt"), "utf8").replace(/\r/g, ""), "main\n");
+});
+
+// A dashboard installer in the throwaway clone that records the arguments of each run, committed on
+// main so that the update finds it after its merge.
+function withRecordingInstaller(c) {
+  const calls = path.join(c.root, "installer-calls.txt");
+  const dir = path.join(c.clone, "orca-bloom-dashboard-plugin");
+  fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir, "install.mjs"), `import fs from "node:fs"; fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify(process.argv.slice(2)) + "\\n"); console.log("recorded");`);
+  git(c.clone, "add", ".");
+  git(c.clone, "commit", "-q", "-m", "installer");
+  return () => fs.readFileSync(calls, "utf8").trim().split("\n").map(l => JSON.parse(l));
+}
+
+test("the daily update runs the dashboard's installer with --unless-uninstalled, so that an --uninstall lasts", t => {
+  const c = cloneBehindMain({ conflicting: false });
+  t.after(() => fs.rmSync(c.root, { recursive: true, force: true, maxRetries: 5 }));
+  const calls = withRecordingInstaller(c);
+  runNow(c);
+  assert.deepEqual(calls(), [["--unless-uninstalled"]]);
+});
+
+test("--use records the answer and puts the machine in its state at once; with no value it prints the answer", t => {
+  const c = cloneBehindMain({ conflicting: false });
+  t.after(() => fs.rmSync(c.root, { recursive: true, force: true, maxRetries: 5 }));
+  fs.mkdirSync(path.join(c.clone, "preflight"));
+  fs.writeFileSync(path.join(c.clone, "preflight", "SKILL.md"), "#\n");
+  git(c.clone, "add", ".");
+  git(c.clone, "commit", "-q", "-m", "skill");
+  const use = (...args) => spawnSync(process.execPath, [path.join(c.clone, "update-team-skills", "auto-update.mjs"), "--use", ...args], {
+    encoding: "utf8",
+    env: { ...process.env, ...identity, HOME: c.home, USERPROFILE: c.home },
+  });
+  assert.equal(use().stdout.trim(), "unset");
+  assert.equal(use("something-else").status, 2);
+  const r = use("greenhouse-only");
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(use().stdout.trim(), "greenhouse-only");
+  const settings = JSON.parse(fs.readFileSync(path.join(c.home, ".claude", "settings.json"), "utf8"));
+  assert.deepEqual(settings.skillOverrides, { preflight: "off" });
+  assert.equal(fs.existsSync(path.join(c.home, ".claude", "CLAUDE.md")), false);
+  assert.equal(fs.lstatSync(path.join(c.home, ".claude", "skills", "preflight")).isSymbolicLink() || process.platform === "win32", true, "the skill stays linked");
+  assert.equal(use("bloom-developer").status, 0);
+  assert.match(fs.readFileSync(path.join(c.home, ".claude", "CLAUDE.md"), "utf8"), /TEAM-AGENTS\.md/);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(c.home, ".claude", "settings.json"), "utf8")).skillOverrides, undefined);
 });

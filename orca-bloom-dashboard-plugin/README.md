@@ -30,7 +30,7 @@ Orca loads, with everything it needs, and it is no skill: no command opens the d
 ```mermaid
 flowchart TB
   Svc["The dashboard service<br/>server/service.mjs, 127.0.0.1:47600"]
-  Hooks["Claude Code hooks<br/>in every session"]
+  Hooks["Claude Code hooks<br/>in every session, or only the<br/>Greenhouse Worker's"]
   Skills["report/progress.mjs, report/tell.mjs<br/>run by the skills"]
   Plugin["The Bloom plugin's worker<br/>worker.ts, in Orca"]
   Panel["Worktree panel"]
@@ -230,9 +230,8 @@ stateDiagram-v2
   dashboard itself types.
 - Claude Code runs no `Stop` hook when the developer interrupts a turn, so an interrupt comes from
   Orca (`mainAgent.outcome` of `interruption`).
-- The `SessionStart` hook is a command (`server/hook-session.mjs`) so that it can send the
-  session's process id, which the HTTP hooks cannot carry. A session that began before the hooks
-  were installed has none; it ends when Orca shows no agent in its worktree.
+- Every hook sends the session's process id with its payload (`server/hook.mjs`). A session that
+  began before the hooks were installed has none; it ends when Orca shows no agent in its worktree.
 - A phase that preflight never reported has no state on the stepper. Nothing but the stepper
   depends on phase reports.
 
@@ -376,7 +375,24 @@ error, never another session.
 
 - **Install**: `install.mjs` merges the hooks into `~/.claude/settings.json` (keeping a
   copy as `settings.before-hooks.json`), starts the service when Orca is running, and loads the
-  Orca plugin. Run again, it replaces what it made.
+  Orca plugin. Run again, it replaces what it made, including hooks in the forms that earlier
+  versions wrote, and never a hook of the developer's own. On a machine set up as Greenhouse only
+  (`../update-team-skills/SKILL.md`), the hooks go into the Greenhouse Worker's folder,
+  `~/.orca/bots/<folder>/.claude/settings.json`, and out of `~/.claude/settings.json`, so that only
+  the worker's sessions run them.
+- **The hooks**: one command hook per event, each running `node server/hook.mjs <address> <key>`.
+  The script posts the payload to the service and always exits 0 with nothing printed, so a
+  session shows nothing while the service is not running; Claude Code shows "hook failed" for an
+  HTTP hook that cannot connect, which is why the hooks are not HTTP hooks. Each is exec form
+  (`args`), which starts `node` with no shell (shell form starts Git Bash first on Windows), and
+  `async`, so that no tool call waits for it, except `SessionEnd`, which Claude Code might end
+  before it sends. The cost is one node process per event, `PostToolUse` after each Bash or edit
+  among them: about 30 ms of a background process on an Apple M4, against 17 ms for `node -e 0`.
+- **Uninstall**: `node install.mjs --uninstall` takes the hooks out (of both places), unloads the
+  plugin, stops the service and records the time in `~/.claude/bloom-team-skills-setup.json`.
+  update-team-skills' runs pass `--unless-uninstalled`, and `loadOrcaPlugins` checks the record,
+  so neither the daily update, `--if-behind` nor `orca-plugins.mjs` puts the dashboard back. A
+  run of `node install.mjs` without that flag is the developer's own, and puts it back.
 - **With Orca**: the plugin's worker starts the service whenever it does not answer, and nothing
   starts it at login. Each of the worker's requests for the state names Orca's process, and every
   15 seconds the service checks that the process is alive. With no process named, or once it is
@@ -602,6 +618,13 @@ The history is `greenhouse-history.jsonl` in the data folder: the time of each p
 hooks, for the minutes before the developer counts as away, and the times when an Orca bot's session
 (a folder under `~/.orca/bots`) was at work. Lines older than 60 days
 are dropped.
+
+On a machine set up as Greenhouse only, only the worker's sessions have the hooks, so the history
+holds no prompts and the gate and the shutdown see the person at work only through the keyboard and
+mouse (`presence.ps1`), which they read only on Windows. Typing a prompt is keyboard use, so on
+Windows what is lost is a prompt sent without this machine's keyboard, such as one sent from a
+phone to a session on this machine. On macOS and Linux nothing tells the gate that
+the person is working, and `auto-update.mjs --use greenhouse-only` says so.
 
 `plan` in `server/greenhouse-worker-plan.mjs` turns the settings and the plan's usage into what
 the page draws:

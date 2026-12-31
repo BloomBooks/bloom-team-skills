@@ -17,6 +17,7 @@ import path from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { dataFile, readJsonFile, writeJsonFile, log, TRIAL } from "./env.mjs";
 import { withoutOrcaSession, orcaFailure } from "./orca-call.mjs";
+import { isGreenhouseWorker as isWorkerFolder } from "../../machine-setup.mjs";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { cleanSettings, withValues, plan, shutDownReason, hoursBegan, restBegan, restWindow, restNow, supervisorOf, workerShareBeside, workerGate, mayWorkBeforeUsage, workToTake, startDecision, startsInFlight, slept, workerWeekLeft, workerChatIds, START_PROMPT } from "./greenhouse-worker-plan.mjs";
@@ -214,12 +215,8 @@ export function recordHook(payload) {
 }
 
 // ---- shutting the machine down after the worker ---------------------------------------------
-/** Whether the Orca bot in `folder` under the bots folder is the Greenhouse worker, by the name
- * that its bot.json gives it. */
-function isGreenhouseWorker(folder) {
-  const bot = readJsonFile(path.join(botsDir(), folder, "bot.json"), null);
-  return /^greenhouse worker$/i.test(bot?.name ?? "");
-}
+/** Whether the Orca bot in `folder` under the bots folder is the Greenhouse worker. */
+const isGreenhouseWorker = folder => isWorkerFolder(path.join(botsDir(), folder));
 
 const SHUT_DOWN_WARNING_S = 300;
 let shutDownStarted = false;
