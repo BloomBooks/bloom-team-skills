@@ -41,26 +41,43 @@ overwrites an existing link or touches skills that aren't part of this repo.
    longer exists or no longer holds a `SKILL.md` (a skill was renamed/removed upstream), remove that
    link. Never
    remove links that point outside this repo — those are the developer's own / other skills.
-5. **Install the daily auto-update.** Run `node <repo>/update-team-skills/auto-update.mjs --install`.
+5. **Ask once what the machine is for.** Run `node <repo>/update-team-skills/auto-update.mjs --use`.
+   When it prints `unset`, ask the developer, once: "Do you develop Bloom, or only run a Greenhouse
+   Worker?" (a mini-decider or `AskUserQuestion`, with the options **I develop Bloom** and **I
+   only run a Greenhouse Worker**), and record the answer with `--use bloom-developer` or
+   `--use greenhouse-only`; pass on what that prints. When it prints an answer, do not ask again:
+   the daily update and every later run keep to it. The developer changes it later by asking for
+   it, with the same command. Greenhouse only keeps the team's setup out of their own sessions:
+   only the Greenhouse Worker's sessions get the dashboard's hooks, `TEAM-AGENTS.md` (copied into
+   the worker's folder) and the team skills (turned off in `~/.claude/settings.json` with
+   `skillOverrides` and on in the worker's folder; `update-team-skills` stays on everywhere).
+   Switching either way takes out only what the setup put in. On macOS and Linux, choosing
+   Greenhouse only prints that nothing then tells the worker's gate that the person is working;
+   pass that on.
+6. **Install the daily auto-update.** Run `node <repo>/update-team-skills/auto-update.mjs --install`.
    It adds a SessionStart hook to `~/.claude/settings.json` (or reports it is already there). From
    then on, the first Claude Code session each day starts a background pull as in step 2, links
    new skill folders and removes the links of step 4, without delaying the session. It pulls only
-   when the clone has no uncommitted changes to tracked files. It also sets up the dashboard as in step 6, without
+   when the clone has no uncommitted changes to tracked files. It also sets up the dashboard as in step 7 (leaving it out after `install.mjs --uninstall`), without
    approving its Orca plugin. Results go to `~/.claude/bloom-team-skills-update.log`.
-   The same command, and each daily run, also adds `@<repo>/TEAM-AGENTS.md` to
-   `~/.claude/CLAUDE.md` when no line there imports a `TEAM-AGENTS.md` yet, so the team-wide rules
-   load in every session. It also sets Claude Code's `attribution` in `~/.claude/settings.json` to
-   empty when the developer has not set it, so that their commits carry no `Co-Authored-By: Claude`
-   line and their pull requests no Claude Code line.
-6. **Set up the dashboard.** Run `node <repo>/orca-bloom-dashboard-plugin/install.mjs`. It writes the
-   dashboard service's Claude Code hooks into `~/.claude/settings.json`, starts the service from
-   the clone when Orca is running, and loads its Orca plugin (the Bloom
-   Dashboard button in Orca's status bar and the Worktree panel in its right sidebar). It says so
-   when `orca` is not installed. Exit code 3 means that Orca has not approved the plugin (a first
-   load, or a pull changed its access, its button or its panel), and the output lists the access it
-   asks for. Show the developer that list and ask once whether to approve it, since the plugin runs
-   code under their account. On a yes, run the same command with `--approve`.
-7. **Set up the Greenhouse worker.** The worker is an Orca bot that does the Bloom test
+   On a Bloom developer's machine, the same command and each daily run also add
+   `@<repo>/TEAM-AGENTS.md` to `~/.claude/CLAUDE.md` when no line there imports a
+   `TEAM-AGENTS.md` yet, so the team-wide rules load in every session, and set Claude Code's
+   `attribution` in `~/.claude/settings.json` to empty when the developer has not set it, so that
+   their commits carry no `Co-Authored-By: Claude` line and their pull requests no Claude Code line.
+   On a Greenhouse-only machine they do what step 5 says instead.
+7. **Set up the dashboard.** Run `node <repo>/orca-bloom-dashboard-plugin/install.mjs --unless-uninstalled`.
+   It writes the dashboard service's Claude Code hooks (into `~/.claude/settings.json`, or on a
+   Greenhouse-only machine into the worker's folder), starts the service from the clone when Orca
+   is running, and loads its Orca plugin (the Bloom Dashboard button in Orca's status bar and the
+   Worktree panel in its right sidebar). It says so when `orca` is not installed. When it prints
+   that the dashboard is left out, the developer took it out with `install.mjs --uninstall`: report
+   that line and skip the rest of this step; only the developer's own run of `install.mjs`, without
+   `--unless-uninstalled`, puts it back. Exit code 3 means that Orca has not approved the plugin (a
+   first load, or a pull changed its access, its button or its panel), and the output lists the
+   access it asks for. Show the developer that list and ask once whether to approve it, since the
+   plugin runs code under their account. On a yes, run the same command with `--approve`.
+8. **Set up the Greenhouse worker.** The worker is an Orca bot that does the Bloom test
    Greenhouse's work items on the part of the developer's Claude plan that they allocate to it. Its
    instructions live in the private repository BloomBooks/greenhouse, kept in
    `~/.claude/greenhouse-repo`, which nobody edits. Reach it through the developer's `gh` login,
@@ -84,9 +101,9 @@ overwrites an existing link or touches skills that aren't part of this repo.
        The output says what that is. Ask them with a mini-decider or `AskUserQuestion`, quoting it. On a yes, run the
        same command with `--authorize`. On a no, leave it; the worker is not installed.
      - **1**: the output lists what is missing on this machine. Report it.
-8. **Report.** Summarise: pull result, which links were newly created, which already existed, any
-   removed, whether the hook was installed, whether the TEAM-AGENTS.md import was added, and
-   what steps 6 and 7 printed. A running session notices changed and newly linked
+9. **Report.** Summarise: pull result, which links were newly created, which already existed, any
+   removed, the machine's answer from step 5, whether the hook was installed, whether the
+   TEAM-AGENTS.md import was added, and what steps 7 and 8 printed. A running session notices changed and newly linked
    skills within a few seconds, so no restart is needed.
 
 ## Commands

@@ -5,8 +5,13 @@
 //                                   been updated today, it starts a detached copy with --now and
 //                                   exits at once, so the session never waits for the network.
 //   node auto-update.mjs --now      Pull and link, in the foreground. Prints what it did.
-//   node auto-update.mjs --install  Add the SessionStart hook to ~/.claude/settings.json, and the
-//                                   TEAM-AGENTS.md import to ~/.claude/CLAUDE.md.
+//   node auto-update.mjs --install  Add the SessionStart hook to ~/.claude/settings.json, and what
+//                                   the machine's answer below gives (setup-choice.mjs).
+//   node auto-update.mjs --use [bloom-developer|greenhouse-only]
+//                                   The answer to "Do you develop Bloom, or only run a Greenhouse
+//                                   Worker?", kept in ~/.claude/bloom-team-skills-setup.json
+//                                   (../machine-setup.mjs). With no value it prints the answer, or
+//                                   "unset". With one it records it and does what --now does.
 //   node auto-update.mjs --pull     Only the pull (see pull()), even with uncommitted changes; for
 //                                   /update-team-skills. Exit code 1 when it did not happen.
 //   node auto-update.mjs --if-behind
@@ -21,12 +26,16 @@
 // Any skill folder that has no link in ~/.claude/skills gets one. A running Claude Code session
 // notices changed and newly linked skills within a few seconds, so the session that started the
 // pull gets the new text too.
+// Each run then puts the machine in the state of its answer (setup-choice.mjs): on a Bloom
+// developer's machine, or one with no answer, ~/.claude/CLAUDE.md imports this clone's TEAM-AGENTS.md
+// and Claude Code adds no co-author line of its own to commits (attribution.mjs); on a Greenhouse-only
+// one the team's rules and skills reach only the Greenhouse Worker's sessions.
 // The dashboard service is then set up from the clone (orca-bloom-dashboard-plugin/install.mjs): its Claude
 // Code hooks, the service itself, and its Orca plugin, which starts the service with Orca. Orca does not run the
-// plugin until the developer approves its access, which /update-team-skills asks for.
-// Each run also makes sure ~/.claude/CLAUDE.md imports this clone's TEAM-AGENTS.md, that Claude Code
-// adds no co-author line of its own to commits (attribution.mjs), and, where
-// /update-team-skills set up the Greenhouse worker, pulls its instructions and installs it again.
+// plugin until the developer approves its access, which /update-team-skills asks for. After
+// `install.mjs --uninstall` the dashboard is left out, until the developer runs install.mjs again.
+// Where /update-team-skills set up the Greenhouse worker, each run also pulls its instructions and
+// installs it again.
 //
 // ~/.claude/bloom-team-skills-update.json records the last day that an update ran to an end, with
 // `problem` and the clone's `head` when merging main conflicted (the dashboard shows the problem
@@ -38,7 +47,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { withoutClaudeAttribution } from "./attribution.mjs";
+import { applySetupChoice, attributionNote, teamSkills } from "./setup-choice.mjs";
+import { readSetup, writeSetup, BLOOM_DEVELOPER, GREENHOUSE_ONLY } from "../machine-setup.mjs";
 
 const scriptPath = fileURLToPath(import.meta.url);
 const repo = path.dirname(path.dirname(scriptPath));
@@ -47,7 +57,6 @@ const skillsDir = path.join(claudeDir, "skills");
 const stampFile = path.join(claudeDir, "bloom-team-skills-update.json");
 const logFile = path.join(claudeDir, "bloom-team-skills-update.log");
 const settingsFile = path.join(claudeDir, "settings.json");
-const claudeMdFile = path.join(claudeDir, "CLAUDE.md");
 
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -142,11 +151,9 @@ function mergeMain(branch) {
 function linkNewSkills() {
     const linked = [];
     fs.mkdirSync(skillsDir, { recursive: true });
-    for (const entry of fs.readdirSync(repo, { withFileTypes: true })) {
-        if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
-        const target = path.join(repo, entry.name);
-        if (!fs.existsSync(path.join(target, "SKILL.md"))) continue;
-        const link = path.join(skillsDir, entry.name);
+    for (const name of teamSkills(repo)) {
+        const target = path.join(repo, name);
+        const link = path.join(skillsDir, name);
         let present = true;
         try {
             fs.lstatSync(link);
@@ -157,9 +164,9 @@ function linkNewSkills() {
         try {
             // A junction needs neither Developer Mode nor an elevated shell; other systems ignore the type.
             fs.symlinkSync(target, link, process.platform === "win32" ? "junction" : "dir");
-            linked.push(entry.name);
+            linked.push(name);
         } catch (e) {
-            log(`could not link ${entry.name}: ${e.message}`);
+            log(`could not link ${name}: ${e.message}`);
         }
     }
     return linked;
@@ -195,7 +202,8 @@ function unlinkGoneSkills() {
 function installDashboard() {
     const script = path.join(repo, "orca-bloom-dashboard-plugin", "install.mjs");
     if (!fs.existsSync(script)) return "";
-    const r = spawnSync(process.execPath, [script], { encoding: "utf8", timeout: 120_000, windowsHide: true });
+    // After `install.mjs --uninstall`, --unless-uninstalled has it leave the dashboard out.
+    const r = spawnSync(process.execPath, [script, "--unless-uninstalled"], { encoding: "utf8", timeout: 120_000, windowsHide: true });
     if (r.error) return `dashboard not set up: ${r.error.message}`;
     const lines = `${r.stdout || ""}${r.stderr || ""}`.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
     return r.status === 0 || r.status === 3 ? `dashboard: ${lines.filter((l) => !l.startsWith("To approve")).join("; ")}` : `dashboard not set up: ${lines.at(-1) || "exit " + r.status}`;
@@ -220,49 +228,14 @@ function installGreenhouseWorker() {
     return ["greenhouse worker installed", ...memory].join("; ");
 }
 
-// TEAM-AGENTS.md holds the rules that apply in every session, and Claude Code only loads it through
-// an @-import in the developer's global CLAUDE.md. Adds that import when no line imports a
-// TEAM-AGENTS.md yet; an existing one, wherever it points, is the developer's and is left alone.
-// Returns what it did, or "" when the import was already there.
-function ensureTeamAgentsImport() {
-    let text = "";
-    try {
-        text = fs.readFileSync(claudeMdFile, "utf8");
-    } catch (e) {
-        if (e.code !== "ENOENT") return `could not read ${claudeMdFile}: ${e.message}`;
-    }
-    if (/^@\S*TEAM-AGENTS\.md\s*$/m.test(text)) return "";
-    const eol = text.includes("\r\n") ? "\r\n" : "\n";
-    const gap = text === "" ? "" : text.endsWith(eol) ? eol : eol + eol;
-    const line = `@${path.join(repo, "TEAM-AGENTS.md").replaceAll("\\", "/")}`;
-    fs.writeFileSync(claudeMdFile, `${text}${gap}# Team-wide agent rules${eol}${eol}${line}${eol}`);
-    return `added ${line} to ${claudeMdFile}`;
-}
-
-// Turns off Claude Code's co-author line and pull request text in ~/.claude/settings.json
-// (attribution.mjs says when). Returns what it did, or "" when nothing changed.
-function ensureNoClaudeAttribution() {
-    let settings = {};
-    try {
-        settings = JSON.parse(fs.readFileSync(settingsFile, "utf8"));
-    } catch (e) {
-        if (e.code !== "ENOENT") return `could not read ${settingsFile}, so Claude's attribution stays: ${e.message}`;
-    }
-    const changed = withoutClaudeAttribution(settings);
-    if (!changed) return "";
-    fs.writeFileSync(settingsFile, JSON.stringify(changed, null, 2) + "\n");
-    return `turned off Claude's co-author line in ${settingsFile}`;
-}
-
 async function runNow() {
     const result = pull();
     const linked = linkNewSkills();
     const unlinked = unlinkGoneSkills();
-    const imported = ensureTeamAgentsImport();
-    const unattributed = ensureNoClaudeAttribution();
+    const choice = applySetupChoice(repo);
     const plugins = installDashboard();
     const worker = installGreenhouseWorker();
-    log(`${result.msg}${linked.length ? `; linked ${linked.join(", ")}` : ""}${unlinked.length ? `; removed the links of ${unlinked.join(", ")}` : ""}${imported ? `; ${imported}` : ""}${unattributed ? `; ${unattributed}` : ""}${plugins ? `; ${plugins}` : ""}${worker ? `; ${worker}` : ""}`);
+    log(`${result.msg}${linked.length ? `; linked ${linked.join(", ")}` : ""}${unlinked.length ? `; removed the links of ${unlinked.join(", ")}` : ""}${choice.map((l) => `; ${l}`).join("")}${plugins ? `; ${plugins}` : ""}${worker ? `; ${worker}` : ""}`);
     // A skipped or failed pull leaves the day unrecorded, so the next session tries again. A merge
     // that conflicts would conflict again at every session start, so a conflict records the day
     // too, with the conflict as the problem that the dashboard shows.
@@ -307,8 +280,27 @@ function install() {
 const arg = process.argv[2];
 if (arg === "--install") {
     install();
-    console.log(ensureTeamAgentsImport() || "TEAM-AGENTS.md import already in CLAUDE.md");
-    console.log(ensureNoClaudeAttribution() || "Claude's attribution already set in settings.json");
+    for (const line of applySetupChoice(repo)) console.log(line);
+} else if (arg === "--use") {
+    const choice = process.argv[3];
+    if (!choice) {
+        console.log(readSetup().use ?? "unset");
+    } else if (![BLOOM_DEVELOPER, GREENHOUSE_ONLY].includes(choice)) {
+        console.error(`usage: node auto-update.mjs --use [${BLOOM_DEVELOPER}|${GREENHOUSE_ONLY}]`);
+        process.exit(2);
+    } else {
+        const was = readSetup().use;
+        writeSetup({ use: choice });
+        console.log(`This machine is set up as ${choice === GREENHOUSE_ONLY ? "Greenhouse only" : "a Bloom developer's"}.`);
+        if (choice === GREENHOUSE_ONLY && was !== GREENHOUSE_ONLY) {
+            const note = attributionNote();
+            if (note) console.log(note);
+            if (process.platform !== "win32") {
+                console.log("Note: the worker's gate reads the keyboard and mouse only on Windows, and on a Greenhouse-only machine it no longer sees the prompts of your own Claude sessions. So on this machine nothing tells the gate that you are working: the worker may run during the hours that you give it on My Worker, even while you use Claude yourself.");
+            }
+        }
+        await runNow();
+    }
 } else if (arg === "--now") {
     await runNow();
 } else if (arg === "--pull") {

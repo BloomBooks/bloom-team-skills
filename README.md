@@ -200,15 +200,52 @@ plugin, both in [`orca-bloom-dashboard-plugin/`](orca-bloom-dashboard-plugin):
 auto-update sets it up too, and leaves the approval to you. To do it yourself:
 
 ```bash
-node <your clone>/orca-bloom-dashboard-plugin/install.mjs            # hooks, the service, the plugin
-node <your clone>/orca-bloom-dashboard-plugin/install.mjs --approve  # the same, and approve the plugin's access
+node <your clone>/orca-bloom-dashboard-plugin/install.mjs              # hooks, the service, the plugin
+node <your clone>/orca-bloom-dashboard-plugin/install.mjs --approve    # the same, and approve the plugin's access
+node <your clone>/orca-bloom-dashboard-plugin/install.mjs --uninstall  # take the hooks and the plugin out, stop the service
 ```
+
+The service's Claude Code hooks run in every Claude session on the machine (on a Greenhouse-only
+machine, only in the Greenhouse Worker's; see below). While the service is not running they do
+nothing and show nothing. After `--uninstall`, the daily auto-update and `/update-team-skills` go
+on updating the skills but leave the dashboard out, until you run `install.mjs` yourself again.
 
 The button may read your workspaces, open them, type into the terminal that it starts, and keep
 its own storage. The panel may read your focused workspace and its agents' status; its worker runs
 git, `gh`, `orca` and YouTrack calls as you, and types `/preflight` (or the review skills) into the
 worktree's Claude when you press those buttons. Orca asks again only when a pull changes a
 plugin's access, its button or its panel.
+
+### Greenhouse only: running a Greenhouse Worker without developing Bloom
+
+Someone who runs a Greenhouse Worker but does not develop Bloom can keep the team's setup out of
+their own Claude sessions. `/update-team-skills` asks once, "Do you develop Bloom, or only run a
+Greenhouse Worker?", and keeps the answer in `~/.claude/bloom-team-skills-setup.json`. A machine
+with no answer is set up as a Bloom developer's. To change the answer later, either way:
+
+```bash
+node <your clone>/update-team-skills/auto-update.mjs --use greenhouse-only   # or bloom-developer
+node <your clone>/update-team-skills/auto-update.mjs --use                   # prints the answer
+```
+
+On a Greenhouse-only machine only the Greenhouse Worker's sessions get the dashboard's hooks,
+`TEAM-AGENTS.md` (copied into the worker's folder, `~/.orca/bots/<folder>/.claude/rules/`) and the
+team skills. The skills stay linked in `~/.claude/skills`, because several of them run their
+scripts from there, but each is turned off in `~/.claude/settings.json` (`skillOverrides`) and on
+in the worker's `.claude/settings.json`. `update-team-skills` stays on everywhere, and the clone
+still updates itself each day through its SessionStart hook, which prints nothing. Claude's
+attribution setting in your own settings is left alone; the worker's commits still carry no
+co-author line, from its own settings. Switching takes out only what the setup itself put in,
+never a skill override or a CLAUDE.md line of your own. The one setting that it cannot tell apart
+from your own is `attribution`: an update before this choice existed may have written it, and the
+output says so when it leaves it.
+
+What the worker loses: the gate that lets it work only while you are away no longer sees the
+prompts of your own sessions, only the keyboard and mouse, which it reads only on Windows. On
+Windows that misses only a prompt sent without this machine's keyboard, such as one from a phone.
+On macOS and Linux nothing tells the gate that you are working, so the worker may run during the
+hours that you give it on My Worker while you use Claude yourself; choosing Greenhouse only there
+says so.
 
 ### Load the team-wide agent rules
 
@@ -225,6 +262,8 @@ your clone, such as:
 
 This import reaches Claude Code only; agents that don't read your global CLAUDE.md (Copilot,
 Devin, …) get the same guidance from per-repo `AGENTS.md` rules where those exist.
+On a Greenhouse-only machine (above) the update takes that import out again, if it pointed at your
+clone, and gives the worker a copy of `TEAM-AGENTS.md` instead.
 
 ## Making the review skills actually autonomous (auto-mode setup)
 

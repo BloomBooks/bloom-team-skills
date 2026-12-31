@@ -2,36 +2,41 @@
 // Sets up the dashboard service on this machine, from this checkout. Safe to run again: each step
 // replaces what an earlier run made.
 //
-//   node install.mjs               1. Claude Code hooks in ~/.claude/settings.json that tell the
-//                                     service what each session is doing (HOOKS below)
+//   node install.mjs               1. Claude Code hooks that tell the service what each session is
+//                                     doing (HOOKS below): in ~/.claude/settings.json, or, on a
+//                                     machine set up as Greenhouse only (../machine-setup.mjs),
+//                                     only in the Greenhouse Worker's folder
 //                                  2. the service itself, started now when Orca runs (replacing
 //                                     one that runs from another checkout)
 //                                  3. the Bloom plugin loaded into Orca (orca-plugins.mjs),
 //                                     which starts the service whenever Orca runs
 //   node install.mjs --approve     the same, and approves the access the Orca plugin asks for
-//   node install.mjs --no-plugin   steps 1 and 2 only (orca-plugins.mjs runs this before it loads
-//                                  the plugin)
+//   node install.mjs --no-plugin   steps 1 and 2 only
 //   node install.mjs --uninstall   removes the hooks, takes the plugin out of Orca and stops the
-//                                  service
+//                                  service, and records that it did, so that the automatic runs
+//                                  below leave the dashboard out until a developer runs
+//                                  install.mjs again without --unless-uninstalled
+//   --unless-uninstalled           with any of the above but --uninstall: nothing at all after
+//                                  --uninstall. update-team-skills and its daily auto-update pass
+//                                  it; orca-plugins.mjs checks the record itself.
 //
 // update-team-skills and its daily auto-update run this, so a pull that changes any of it takes
 // effect without the developer doing anything.
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { ORIGIN, dataDir, dataFile, serviceKey, readJsonFile } from "./server/env.mjs";
 import { isMain } from "../is-main.mjs";
+import { readSetup, writeSetup, greenhouseOnly, workerFolder, workerSettingsFile, userSettingsFile, updateSettings } from "../machine-setup.mjs";
 
 const here = path.dirname(fs.realpathSync(fileURLToPath(import.meta.url)));
-const settingsFile = path.join(os.homedir(), ".claude", "settings.json");
 
-// The hook events the service listens to. Each is an HTTP hook, which starts no process and which
-// Claude Code treats as a non-blocking error when the service is not running. `matcher` narrows
-// the two tool events to the tools that matter: the Skill tool (a skill that the model invokes),
-// and the tools that can change files (after which the service reads git in that worktree).
+// The hook events the service listens to. `matcher` narrows the two tool events to the tools that
+// matter: the Skill tool (a skill that the model invokes), and the tools that can change files
+// (after which the service reads git in that worktree).
 export const HOOKS = [
+  { event: "SessionStart" },
   { event: "UserPromptSubmit" },
   { event: "UserPromptExpansion" },
   { event: "PreToolUse", matcher: "Skill" },
@@ -41,9 +46,17 @@ export const HOOKS = [
   { event: "Notification" },
   { event: "SessionEnd" },
 ];
-// A hook of ours, by its address or its script, so that a later run finds and replaces it.
-const isOurs = h => (h.type === "http" && /^http:\/\/127\.0\.0\.1:\d+\/hook$/.test(h.url || "") && h.headers?.["x-bloom-key"] !== undefined)
-  || (h.type === "command" && /[\\/]hook-session\.mjs/.test(h.command || ""));
+// Each hook runs server/hook.mjs, which says nothing and exits 0 when the service is not running;
+// an HTTP hook would show "hook failed" in every session then. It is exec form (`args`), which
+// starts node.exe with no shell: in shell form Claude Code would start Git Bash first on Windows.
+// It is `async`, so that no tool call waits for node to start. SessionEnd is not: Claude Code
+// may end before an async hook of the session's last moment has sent anything.
+const ADDRESS = /^http:\/\/127\.0\.0\.1:\d+\/hook$/;
+// A hook of ours, in any form that a version of this installer wrote, so that a later run finds and
+// replaces it: an HTTP hook to the service, or a command that runs hook-session.mjs or hook.mjs.
+const isOurs = h => (h.type === "http" && ADDRESS.test(h.url || "") && h.headers?.["x-bloom-key"] !== undefined)
+  || (h.type === "command" && /[\\/]hook-session\.mjs/.test(h.command || ""))
+  || (h.type === "command" && Array.isArray(h.args) && /[\\/]server[\\/]hook\.mjs$/.test(h.args[0] || "") && ADDRESS.test(h.args[1] || ""));
 
 /** `settings` with the service's hooks removed and, unless `remove`, added again as they are now. */
 export function withHooks(settings, { key, dir, remove = false }) {
@@ -53,34 +66,60 @@ export function withHooks(settings, { key, dir, remove = false }) {
     if (kept.length) out.hooks[event] = kept; else delete out.hooks[event];
   }
   if (!remove) {
-    const http = { type: "http", url: ORIGIN + "/hook", headers: { "x-bloom-key": key }, timeout: 2 };
-    for (const { event, matcher } of HOOKS) (out.hooks[event] ??= []).push({ ...(matcher ? { matcher } : {}), hooks: [http] });
-    (out.hooks.SessionStart ??= []).push({ hooks: [{ type: "command", command: `node "${path.join(dir, "hook-session.mjs").replace(/\\/g, "/")}"`, timeout: 5 }] });
+    for (const { event, matcher } of HOOKS) {
+      const hook = { type: "command", command: "node", args: [path.join(dir, "hook.mjs"), ORIGIN + "/hook", key], timeout: 5, ...(event === "SessionEnd" ? {} : { async: true }) };
+      (out.hooks[event] ??= []).push({ ...(matcher ? { matcher } : {}), hooks: [hook] });
+    }
   }
   if (!Object.keys(out.hooks).length) delete out.hooks;
   return out;
 }
 
-function installHooks(remove) {
-  const text = fs.existsSync(settingsFile) ? fs.readFileSync(settingsFile, "utf8") : "{}";
-  let settings;
-  try { settings = JSON.parse(text.trimStart() || "{}"); }
-  catch (e) { throw new Error(`${settingsFile} is not valid JSON, so the hooks were not written: ${e.message}`); }
-  const next = JSON.stringify(withHooks(settings, { key: serviceKey(), dir: path.join(here, "server"), remove }), null, 2) + "\n";
-  if (next === text) return "unchanged";
-  if (fs.existsSync(settingsFile)) fs.copyFileSync(settingsFile, dataFile("settings.before-hooks.json"));
-  fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
-  const tmp = settingsFile + ".bloom-tmp";
-  fs.writeFileSync(tmp, next);
-  fs.renameSync(tmp, settingsFile);
-  return remove ? "removed" : "written";
+/**
+ * Writes the hooks where they belong and takes them out of everywhere else: ~/.claude/settings.json
+ * on a Bloom developer's machine, the Greenhouse Worker's folder on a Greenhouse-only one, nowhere
+ * with `remove`. Returns a line for each place.
+ */
+export function installHooks(remove) {
+  const inWorker = !remove && greenhouseOnly();
+  const worker = workerFolder();
+  const key = serviceKey(), dir = path.join(here, "server");
+  // Writes the hooks into `file`, or takes them out when `gone`, and says which.
+  const place = (file, gone, options) => {
+    const changed = updateSettings(file, s => withHooks(s, { key, dir, remove: gone }), options);
+    return `Claude Code hooks in ${file}: ${changed ? (gone ? "removed" : "written") : "unchanged"}`;
+  };
+  const lines = [place(userSettingsFile(), remove || inWorker, { backup: dataFile("settings.before-hooks.json") })];
+  if (worker) lines.push(place(workerSettingsFile(worker), !inWorker));
+  else if (inWorker) lines.push("Claude Code hooks: none yet, since there is no Orca bot named \"Greenhouse Worker\" on this machine; its folder gets them on the first run after it is created");
+  return lines;
+}
+
+/**
+ * What a run with `args` does about an earlier --uninstall: the line to print when it leaves the
+ * dashboard out, or "" when it goes on. --uninstall records the time; any run that goes on clears
+ * it, so a developer's own run of install.mjs puts the dashboard back.
+ */
+export function leftOut(args) {
+  const remove = args.includes("--uninstall");
+  const uninstalled = readSetup().dashboardUninstalled;
+  if (!remove && uninstalled && args.includes("--unless-uninstalled")) {
+    return `The dashboard: left out, since install.mjs --uninstall took it out (${uninstalled}). To put it back: node "${fileURLToPath(import.meta.url)}"`;
+  }
+  writeSetup({ dashboardUninstalled: remove ? new Date().toISOString() : undefined });
+  return "";
 }
 
 if (isMain(import.meta.url)) {
   const args = process.argv.slice(2);
   const remove = args.includes("--uninstall");
+  const skip = leftOut(args);
+  if (skip) {
+    console.log(skip);
+    process.exit(0);
+  }
   fs.mkdirSync(dataDir(), { recursive: true });
-  console.log(`Claude Code hooks in ${settingsFile}: ${installHooks(remove)}`);
+  for (const line of installHooks(remove)) console.log(line);
   if (remove) {
     const { unloadOrcaPlugins } = await import("./orca-plugins.mjs");
     console.log("Orca: " + (unloadOrcaPlugins().orca ? "the Bloom plugin was removed" : "orca is not installed, so no plugin was removed"));
