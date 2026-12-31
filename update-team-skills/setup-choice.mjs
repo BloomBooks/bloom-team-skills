@@ -137,15 +137,14 @@ function removeWorkerRules(folder) {
 /** Turns off Claude's attribution in ~/.claude/settings.json unless the person set it (attribution.mjs). */
 export function ensureNoClaudeAttribution() {
   const file = userSettingsFile();
-  let next;
+  let added = false;
   try {
     // Only an update that adds the setting owns it, not one that merely rewrites the file.
-    next = withoutClaudeAttribution(readSettings(file));
-    if (next) updateSettings(file, () => next);
+    updateSettings(file, s => { const next = withoutClaudeAttribution(s); added = !!next; return next ?? s; });
   } catch (e) {
     return `could not read ${file}, so Claude's attribution stays: ${e.message}`;
   }
-  if (!next) return "";
+  if (!added) return "";
   writeSetup({ attributionSet: true });
   return `turned off Claude's co-author line in ${file}`;
 }
